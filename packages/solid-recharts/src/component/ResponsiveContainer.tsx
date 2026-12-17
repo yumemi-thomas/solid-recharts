@@ -102,6 +102,19 @@ function cssValue(value: string | number | undefined): string | undefined {
   return typeof value === "number" ? `${value}px` : value;
 }
 
+/**
+ * recharts renders `style={{ ...style, width, height, minWidth, minHeight, maxHeight }}`
+ * (ResponsiveContainer.tsx:195): those keys always come from the props, and a prop that is
+ * `undefined` drops the key from `style`.
+ */
+const SIZE_STYLE_KEYS: ReadonlySet<string> = new Set([
+  "width",
+  "height",
+  "min-width",
+  "min-height",
+  "max-height",
+]);
+
 function styleObjectToString(style: JSX.CSSProperties | undefined): string {
   if (style == null) {
     return "";
@@ -110,7 +123,8 @@ function styleObjectToString(style: JSX.CSSProperties | undefined): string {
     Object.entries(style)
       .filter(
         (entry): entry is [string, string | number] =>
-          typeof entry[1] === "string" || typeof entry[1] === "number",
+          (typeof entry[1] === "string" || typeof entry[1] === "number") &&
+          !SIZE_STYLE_KEYS.has(kebabCaseStyleName(entry[0])),
       )
       // A Solid style value is written as given, as React keeps a unitless property unitless
       // (recharts spreads `style` into the div's style). Only the dimension props get `px`.

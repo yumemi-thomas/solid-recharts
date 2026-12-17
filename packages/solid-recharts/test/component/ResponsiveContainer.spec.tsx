@@ -571,3 +571,60 @@ describe("<ResponsiveContainer />", () => {
     );
   });
 });
+
+// Parity: recharts renders the wrapper with `style={{ ...style, width, height, minWidth, minHeight, maxHeight }}`
+// (vendor/recharts-reference/src/component/ResponsiveContainer.tsx:195), so the size props always replace the
+// keys of `style` (an undefined prop drops the key), and the inner div gets `overflow-x` / `overflow-y`
+// (src/component/responsiveContainerUtils.ts:61-68). Expected DOM captured from recharts 3.11.3 in Chromium.
+describe("ResponsiveContainer style parity", () => {
+  it("drops style min-height / max-height when the minHeight / maxHeight props are not set", () => {
+    // recharts 3.11.3 DOM: "border: 2px solid red; padding: 5px; width: 100%; height: 100%; min-width: 0px;"
+    // (the undefined minHeight/maxHeight keys override the ones spread from `style`, so React drops them)
+    const { container } = render(() => (
+      <ResponsiveContainer
+        width="100%"
+        height="100%"
+        style={{ "min-height": "180px", "max-height": "300px", border: "2px solid red" }}
+      >
+        <div />
+      </ResponsiveContainer>
+    ));
+    const el = container.querySelector<HTMLElement>(".recharts-responsive-container");
+    expect(el?.style.minHeight).toBe("");
+    expect(el?.style.maxHeight).toBe("");
+    expect(el?.style.border).toBe("2px solid red");
+  });
+
+  it("drops style height when aspect leaves the height prop undefined", () => {
+    // width="100%" aspect={2}: recharts renders "width: 100%; min-width: 0px;" - style.height is overridden by height=undefined
+    const { container } = render(() => (
+      <ResponsiveContainer width="100%" aspect={2} style={{ height: "500px" }}>
+        <div />
+      </ResponsiveContainer>
+    ));
+    const el = container.querySelector<HTMLElement>(".recharts-responsive-container");
+    expect(el?.style.height).toBe("");
+  });
+
+  it("writes overflow-x: visible on the inner div when only the width is a percentage", () => {
+    // recharts 3.11.3 DOM (Chromium): inner div style "width: 0px; overflow-x: visible;"
+    const { container } = render(() => (
+      <ResponsiveContainer width="100%" height={300}>
+        <div />
+      </ResponsiveContainer>
+    ));
+    const inner = container.querySelector<HTMLElement>(".recharts-responsive-container > div");
+    expect(inner?.style.overflowX).toBe("visible");
+  });
+
+  it("writes overflow-y: visible on the inner div when only the height is a percentage", () => {
+    // recharts 3.11.3 DOM (Chromium): inner div style "height: 0px; overflow-y: visible;"
+    const { container } = render(() => (
+      <ResponsiveContainer height="50%" aspect={2}>
+        <div />
+      </ResponsiveContainer>
+    ));
+    const inner = container.querySelector<HTMLElement>(".recharts-responsive-container > div");
+    expect(inner?.style.overflowY).toBe("visible");
+  });
+});

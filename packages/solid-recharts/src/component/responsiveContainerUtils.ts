@@ -55,10 +55,12 @@ export const calculateChartDimensions = (
   return { calculatedWidth, calculatedHeight };
 };
 
-type ResponsiveInnerDivStyle = JSX.CSSProperties & {
-  overflowX?: "visible";
-  overflowY?: "visible";
-};
+// recharts writes `overflowX` / `overflowY` (responsiveContainerUtils.ts:61-68), which React renders as
+// `overflow-x` / `overflow-y`; Solid writes a style key verbatim, so the port uses the CSS names.
+type ResponsiveInnerDivStyle = Pick<
+  JSX.CSSProperties,
+  "width" | "height" | "overflow" | "overflow-x" | "overflow-y"
+>;
 
 const bothOverflow: ResponsiveInnerDivStyle = {
   width: 0,
@@ -67,11 +69,11 @@ const bothOverflow: ResponsiveInnerDivStyle = {
 };
 const overflowX: ResponsiveInnerDivStyle = {
   width: 0,
-  overflowX: "visible",
+  "overflow-x": "visible",
 };
 const overflowY: ResponsiveInnerDivStyle = {
   height: 0,
-  overflowY: "visible",
+  "overflow-y": "visible",
 };
 const noStyle: ResponsiveInnerDivStyle = {};
 
