@@ -83,6 +83,7 @@ import {
 import { type ColorStyles2D, getColorGraphicalItems } from "../theme/themeFill";
 import { useRechartsTheme } from "../theme/RechartsThemeContext";
 import { getActiveStyleOverrides } from "../theme/activeStyles";
+import { getEntryClassFromUnknown } from "../util/getClassFromUnknown";
 import {
   getOwnStyles,
   hasOwnColors,
@@ -737,6 +738,8 @@ export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Elemen
                             const trapezoidProps = (): FunnelTrapezoidItem &
                               ShapeAnimationProps => ({
                               ...omitId(entry()),
+                              // A data entry may spell its class `className`, as in recharts.
+                              class: getEntryClassFromUnknown(entry()),
                               fill:
                                 trapezoidFillObjects()[i] == null
                                   ? entry().fill

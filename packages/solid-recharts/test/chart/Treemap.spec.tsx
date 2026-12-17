@@ -1897,3 +1897,28 @@ describe("Treemap with numeric names", () => {
     expect(crumbs).toEqual(["", "root"]);
   });
 });
+
+// recharts passes a node's className through (Treemap.tsx:939, omit(nodeProps, ['children', 'id'])).
+describe("Treemap with a className in a data entry", () => {
+  it("puts it on the tile", () => {
+    const { container } = render(() => (
+      <Treemap
+        width={300}
+        height={200}
+        data={[
+          { name: "A", size: 3, className: "ta" },
+          { name: "B", size: 5 },
+        ]}
+        dataKey="size"
+        isAnimationActive={false}
+      />
+    ));
+    flush();
+    expect(container.querySelector('path[name="A"]')?.getAttribute("class")).toBe(
+      "recharts-rectangle ta",
+    );
+    expect(container.querySelector('path[name="B"]')?.getAttribute("class")).toBe(
+      "recharts-rectangle",
+    );
+  });
+});

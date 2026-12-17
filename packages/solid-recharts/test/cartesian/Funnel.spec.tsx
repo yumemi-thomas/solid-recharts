@@ -339,4 +339,28 @@ describe("<Funnel />", () => {
     expect(clicked[0]?.id).toBe("my-funnel");
     expect(container.querySelectorAll(".recharts-funnel-trapezoid [id]")).toHaveLength(0);
   });
+
+  // recharts spreads the data entry into the trapezoid (Funnel.tsx:918), and Trapezoid applies its
+  // className (Trapezoid.tsx:134, 173). Data keeps recharts' shape, so `className` works.
+  it("puts the className of a data entry on its trapezoid", () => {
+    const { container } = render(() => (
+      <FunnelChart width={300} height={200}>
+        <Funnel
+          dataKey="value"
+          data={[
+            { name: "A", value: 3, className: "fa" },
+            { name: "B", value: 2, class: "fb", className: "ignored" },
+          ]}
+          isAnimationActive={false}
+        />
+      </FunnelChart>
+    ));
+    flush();
+    expect(container.querySelector('path[name="A"]')?.getAttribute("class")).toBe(
+      "recharts-trapezoid fa",
+    );
+    expect(container.querySelector('path[name="B"]')?.getAttribute("class")).toBe(
+      "recharts-trapezoid fb",
+    );
+  });
 });

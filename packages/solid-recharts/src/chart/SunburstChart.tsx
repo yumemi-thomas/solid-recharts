@@ -45,6 +45,7 @@ import { getEffectivePageBackground } from "../theme/pageBackground";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { readEntryFill, splitFill } from "../fill/fillDefinitions";
 import { AllZIndexPortals } from "../zIndex/ZIndexPortal";
+import { getEntryClassFromUnknown } from "../util/getClassFromUnknown";
 import {
   DataLabelColorsContextProvider,
   DataLabelThemeContextProvider,
@@ -449,8 +450,8 @@ type SectorPropsInput = {
  */
 function entrySvgProps(entry: SunburstData): Partial<SectorProps> {
   const svgProps = omit(svgPropertiesNoEventsFromUnknownKeepCase(entry) ?? {}, "id", "className");
-  const className = entry.class ?? entry.className;
-  return typeof className === "string" ? { ...svgProps, class: className } : svgProps;
+  const className = getEntryClassFromUnknown(entry);
+  return className == null ? svgProps : { ...svgProps, class: className };
 }
 
 /**

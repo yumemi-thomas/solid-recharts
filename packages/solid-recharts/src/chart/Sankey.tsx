@@ -61,6 +61,7 @@ import { useRechartsTheme } from "../theme/RechartsThemeContext";
 import { getOwnStyles, hasOwnColors, withoutColors } from "../theme/dataEntryStyles";
 import type { RechartsFill, RechartsFillDefinition } from "../fill/RechartsFill";
 import { readEntryFill, useThemeFillObjects } from "../fill/fillDefinitions";
+import { getEntryClassFromUnknown } from "../util/getClassFromUnknown";
 
 // ---- Types ----
 type PathProps = Omit<
@@ -792,8 +793,8 @@ type ResolvedNodeStyles = ResolvedStyles & {
 function pickSvgProps(input: unknown): EntrySvgProps {
   const svgProps = svgPropertiesNoEventsFromUnknownKeepCase(input) ?? {};
   delete svgProps.className;
-  const classValue = isObj(input) ? (input.class ?? input.className) : undefined;
-  if (typeof classValue === "string") {
+  const classValue = getEntryClassFromUnknown(input);
+  if (classValue != null) {
     svgProps.class = classValue;
   }
   return svgProps;

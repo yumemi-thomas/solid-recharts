@@ -66,6 +66,7 @@ import {
 } from "../theme/labelTheme";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { readEntryFill, splitFill } from "../fill/fillDefinitions";
+import { getEntryClassFromUnknown } from "../util/getClassFromUnknown";
 
 const NODE_VALUE_KEY = "value";
 const NEST_INDEX_HEIGHT = 30;
@@ -939,11 +940,12 @@ function TreemapTile(props: {
             ?.definition
         : undefined;
     const definition = nodeFill.fillObject?.definition ?? branchDefinition;
-    const className = nodeProps.class;
+    // A data entry may spell its class `className`, as in recharts.
+    const className = getEntryClassFromUnknown(nodeProps);
     return {
       fill,
       stroke,
-      ...svgPropertiesNoEventsKeepCase(omit(nodeProps, "children", "id", "class")),
+      ...svgPropertiesNoEventsKeepCase(omit(nodeProps, "children", "id", "class", "className")),
       ...(typeof className === "string" ? { class: className } : undefined),
       ...(definition == null ? undefined : { fill: { color: nodeFill.color ?? fill, definition } }),
       [DATA_ITEM_INDEX_ATTRIBUTE_NAME]: nodeProps.tooltipIndex,

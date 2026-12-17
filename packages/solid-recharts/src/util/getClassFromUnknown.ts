@@ -7,3 +7,16 @@ export function getClassFromUnknown(u: unknown): string | undefined {
     ? u.class
     : undefined;
 }
+
+/**
+ * The class of a data entry, spelled `class` or `className` (data keeps recharts' shape; `class`
+ * wins when both are set), if it is a string.
+ */
+export function getEntryClassFromUnknown(u: unknown): string | undefined {
+  if (typeof u !== "object" || u == null) {
+    return undefined;
+  }
+  const value =
+    "class" in u && u.class != null ? u.class : "className" in u ? u.className : undefined;
+  return typeof value === "string" ? value : undefined;
+}
