@@ -33,7 +33,7 @@ import "./helper/expectFunctionReturning";
 import { afterEach, aroundEach, expect, vi } from "vitest";
 import { captureArtifact } from "@solidjs/diagnostics";
 import { cleanup } from "@solidjs/testing-library";
-import { acceptedDiagnosticsFor } from "./utils/diagnostics-allowlist";
+import { takeAcceptedDiagnostics } from "./utils/diagnostics-allowlist";
 import { restoreHTMLElementProperties } from "./helper/mockHTMLElementProperty";
 
 // GLOBAL DIAGNOSTICS GUARD — always on, every test, no opt-out.
@@ -49,14 +49,15 @@ import { restoreHTMLElementProperties } from "./helper/mockHTMLElementProperty";
 // `captureArtifact` window. `attribution: false` keeps this to the diagnostics
 // channel (no per-run bookkeeping across ~5400 tests) and `autoFlush: false`
 // leaves the reactive queue exactly as the test left it. The only escape hatch
-// is the allowlist in test/utils/diagnostics-allowlist.ts.
+// is a budget scenario's `allow` in test/performance/budgets.json (see
+// test/utils/diagnostics-allowlist.ts).
 aroundEach(async (runTest, { task }) => {
   const { artifact } = await captureArtifact(() => runTest(), {
     scenario: task.name,
     attribution: false,
     autoFlush: false,
   });
-  expect(artifact).toHaveNoDiagnostics({ allow: acceptedDiagnosticsFor(task.file.name) });
+  expect(artifact).toHaveNoDiagnostics({ allow: takeAcceptedDiagnostics() });
 });
 
 afterEach(() => {

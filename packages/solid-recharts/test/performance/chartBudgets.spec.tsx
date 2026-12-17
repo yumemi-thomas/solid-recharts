@@ -15,22 +15,18 @@
 // re-runs no scope. (It used to re-run ~30: the freshly built interaction node and its
 // `coordinate` replaced the current ones every time.)
 //
-// Diagnostics: the scenarios that really change the tooltip state report one
-// `IMMUTABLE_UPDATE_IN_STORE` — the by-design cost of the immutability contract
-// (ADR-0002, "Diagnostics") — and a data update of a bar chart reports one
-// `WIDE_SCOPE_DEPS` (the tooltip payload chain, ~230 slice leaves regardless of the
-// number of data points). Each scenario lists exactly what it may emit in budgets.json.
+// Diagnostics: no scenario reports any, except one `EFFECT_RELAY_TEAR` in two (the
+// only code budgets.json still allows, and only there): a Sankey mount, whose computed
+// data is derived from its props and reaches the store from an effect one flush later,
+// and a move between the items of a 1000-point Bar with an active shape (ADR-0002,
+// "Diagnostics"). The scenario asserts its capture, then the global guard accepts what
+// its entry allows (`assertScenarioBudget`).
 //
-// Two more groups pin the other findings of the diagnostics:
-//  - series that bring their own data (Scatter, Pie) and a Sankey report one
-//    `EFFECT_RELAY_TEAR` on mount: their tooltip entry / computed data is derived from
-//    the registered item, so it reaches the store from an effect one flush after the
-//    item (ADR-0002, "Diagnostics");
+// Two more groups pin other properties:
 //  - 1000-point charts mount in the same number of re-runs as 5-point ones and report
 //    no wide-scope or fan-in findings — the data arrays are stored opaque (frozen), so
-//    the many scopes that read the rows subscribe to the array, not to each row. The
-//    exception is a bar chart: 1000 conditionally rendered rows exceed the runtime's
-//    2000-source backstop (`HUGE_FAN_IN`; a `<Show>` per row costs 2-4 sources).
+//    the many scopes that read the rows subscribe to the array, not to each row, and
+//    each row of a list draws its own element, so the list's insertion tracks no row.
 //  - an axis that shows every tick (`interval={0}`) updates in the same number of re-runs
 //    for 5 and 50 points: new data gives new tick objects with the same values, and the
 //    axis keeps the ticks it drew. When one label of 1000 changes, only that tick renders again.
@@ -68,10 +64,21 @@ import {
 } from "../../src";
 import { exampleSankeyData } from "../_data";
 import budgetsJson from "./budgets.json";
+import { acceptInRunningTest } from "../utils/diagnostics-allowlist";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
 
 // Round-tripped through `parseBudgetFile`, which validates the file's shape.
 const budgets = parseBudgetFile(JSON.stringify(budgetsJson));
+
+/**
+ * Asserts the capture against the entry of its scenario in budgets.json, then lets the global
+ * guard (test/setup.ts) accept the codes that entry allows, in this test only.
+ */
+function assertScenarioBudget(artifact: DiagnosticsArtifact): void {
+  assertBudgetFile(artifact, budgets);
+  const scenario = artifact.scenario;
+  acceptInRunningTest((scenario == null ? undefined : budgets.scenarios[scenario]?.allow) ?? []);
+}
 
 type ChartKind = "line-chart" | "bar-chart";
 type Datum = { name: string; uv: number; pv: number };
@@ -201,7 +208,7 @@ describe.each<ChartKind>(["line-chart", "bar-chart"])("%s update budgets", (kind
     for (const size of SIZES) {
       const artifact = await capture(kind, size, scenario);
       expect(artifact.scenario).toBe(`${kind}/${scenario}`);
-      assertBudgetFile(artifact, budgets);
+      assertScenarioBudget(artifact);
     }
   });
 });
@@ -234,7 +241,7 @@ describe("series with their own data", () => {
         <Scatter data={data} isAnimationActive={false} />
       </ScatterChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it.each(SIZES)("pie-chart/mount stays within its budget (%i points)", async (size) => {
@@ -245,7 +252,7 @@ describe("series with their own data", () => {
         <Pie data={data} dataKey="uv" isAnimationActive={false} />
       </PieChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("sankey/mount stays within its budget", async () => {
@@ -254,7 +261,7 @@ describe("series with their own data", () => {
         <Tooltip />
       </Sankey>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 });
 
@@ -274,7 +281,7 @@ describe(`${LARGE}-point charts`, () => {
         <Line dataKey="uv" dot={false} isAnimationActive={false} />
       </LineChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("area-chart/mount-large stays within its budget", async () => {
@@ -286,7 +293,7 @@ describe(`${LARGE}-point charts`, () => {
         <Area dataKey="uv" isAnimationActive={false} />
       </AreaChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("bar-chart/mount-large stays within its budget", async () => {
@@ -298,7 +305,7 @@ describe(`${LARGE}-point charts`, () => {
         <Bar dataKey="uv" isAnimationActive={false} />
       </BarChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("scatter-chart/mount-large stays within its budget", async () => {
@@ -310,7 +317,7 @@ describe(`${LARGE}-point charts`, () => {
         <Scatter data={data} isAnimationActive={false} />
       </ScatterChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("pie-chart/mount-large stays within its budget", async () => {
@@ -320,7 +327,7 @@ describe(`${LARGE}-point charts`, () => {
         <Pie data={data} dataKey="uv" isAnimationActive={false} />
       </PieChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   // A data update re-creates every bar, as recharts remounts them (`key={animationId}`,
@@ -351,7 +358,7 @@ describe(`${LARGE}-point charts`, () => {
         },
         { scenario: `bar-chart/${update}` },
       );
-      assertBudgetFile(artifact, budgets);
+      assertScenarioBudget(artifact);
     },
   );
 
@@ -368,7 +375,7 @@ describe(`${LARGE}-point charts`, () => {
         </Pie>
       </PieChart>
     ));
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 });
 
@@ -393,7 +400,7 @@ describe("an axis that shows every tick", () => {
         },
         { scenario: "line-chart/data-update-dense-axis" },
       );
-      assertBudgetFile(artifact, budgets);
+      assertScenarioBudget(artifact);
     },
   );
 });
@@ -447,7 +454,7 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
         </FunnelChart>
       ),
     );
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("pie-chart/mouse-move-large stays within its budget", async () => {
@@ -461,7 +468,7 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
         </PieChart>
       ),
     );
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   // The selection is written as a draft (`createSelection`): moving the active sector of a 20 000-slice
@@ -479,7 +486,7 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
         </PieChart>
       ),
     );
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("scatter-chart/mouse-move-large stays within its budget", async () => {
@@ -495,7 +502,7 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
         </ScatterChart>
       ),
     );
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 
   it("bar-chart/mouse-move-large-active-bar stays within its budget", async () => {
@@ -520,7 +527,7 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
       },
       { scenario: "bar-chart/mouse-move-large-active-bar" },
     );
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 });
 
@@ -544,7 +551,7 @@ describe(`one changed label on an axis that shows ${LARGE} ticks`, () => {
       },
       { scenario: "line-chart/one-label-update-dense-axis" },
     );
-    assertBudgetFile(artifact, budgets);
+    assertScenarioBudget(artifact);
   });
 });
 
@@ -586,7 +593,7 @@ describe("moving between active shapes on large charts", () => {
       });
       expect(container.querySelectorAll(selector)).toHaveLength(1);
       expect(container.querySelector(selector)).not.toBe(first);
-      assertBudgetFile(artifact, budgets);
+      assertScenarioBudget(artifact);
     },
   );
 });
@@ -612,7 +619,7 @@ it("line-chart/resize stays within its budget", async () => {
     { scenario: "line-chart/resize" },
   );
   expect(container.querySelector(".recharts-surface")).toHaveAttribute("width", "600");
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 // With 24 series only the Tooltip itself reads the wide payload (WIDE_SCOPE_DEPS).
@@ -647,7 +654,7 @@ it("line-chart/many-disabled-active-dots skips inactive series subscriptions", a
   setEnabled(true);
   flush();
   expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(keys.length);
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 it("line-chart/mouse-move-many-series builds the tooltip payload once per move", async () => {
@@ -672,7 +679,7 @@ it("line-chart/mouse-move-many-series builds the tooltip payload once per move",
     attribution: { historyLimit: 2000 },
   });
   expect(container.querySelectorAll(".recharts-tooltip-item")).toHaveLength(keys.length);
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 // Every series reads the active tooltip index: one memo per chart, not per series, so a move costs
@@ -699,7 +706,7 @@ it("bar-chart/mouse-move-many-series shares the active index of its series", asy
     attribution: { historyLimit: 2000 },
   });
   expect(container.querySelectorAll(".recharts-tooltip-item")).toHaveLength(keys.length);
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 it("line-chart/label-one-value-update updates only the changed label", async () => {
@@ -724,7 +731,7 @@ it("line-chart/label-one-value-update updates only the changed label", async () 
   const texts = container.querySelectorAll(".recharts-label-list text");
   expect(texts).toHaveLength(100);
   expect(texts[50]?.textContent).toBe(String((initial[50]?.uv ?? 0) + 1));
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 it("radar-chart/one-value-update keeps the angle-axis ticks", async () => {
@@ -747,7 +754,7 @@ it("radar-chart/one-value-update keeps the angle-axis ticks", async () => {
     { scenario: "radar-chart/one-value-update", attribution: { historyLimit: 8000 } },
   );
   expect(container.querySelectorAll(".recharts-polar-angle-axis-tick")[50]).toBe(tick);
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 it("bar-chart/animation-frame updates the paths in place", async () => {
@@ -776,7 +783,7 @@ it("bar-chart/animation-frame updates the paths in place", async () => {
   );
   expect(path).toBeInTheDocument();
   expect(path?.getAttribute("d")).not.toBe(before);
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 it("line-chart/dots-animation-frame keeps the dots in place", async () => {
@@ -803,7 +810,7 @@ it("line-chart/dots-animation-frame keeps the dots in place", async () => {
   );
   expect(dot).toBeInTheDocument();
   expect(container.querySelectorAll(".recharts-line-dot")[10]).toBe(dot);
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });
 
 it("line-chart/resize-with-tooltip keeps the active point when resized", async () => {
@@ -837,5 +844,5 @@ it("line-chart/resize-with-tooltip keeps the active point when resized", async (
   expect(container.querySelector(".custom-tooltip")?.textContent).toBe(label);
   const moved = container.querySelector(".recharts-active-dot circle")?.getAttribute("cx");
   expect(Number(moved)).toBeGreaterThan(Number(x));
-  assertBudgetFile(artifact, budgets);
+  assertScenarioBudget(artifact);
 });

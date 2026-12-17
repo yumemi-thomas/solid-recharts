@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use this skill whenever you write, run, or debug tests in the solid-recharts repo — porting a recharts spec, adding a `.spec.ts(x)` file, choosing render/query helpers, adding a re-run budget, or interpreting a test failure. Covers the three pillars of this repo's test setup — (1) the Solid 2.0 **diagnostics discipline** built on `@solidjs/diagnostics` (the global zero-tolerance guard in `test/setup.ts`, `captureArtifact`, `toHaveNoDiagnostics`, the per-spec allowlist), (2) **update-granularity budgets** (`expectRerunBudget`/`expectNoWaste`/`assertBudgetFile`, `test/performance/budgets.json`) plus the browser bridge used by the Playwright gate, and (3) **@solidjs/testing-library** (`render`, `renderHook`, `renderRef`, `testEffect`, `screen`, `fireEvent`, `waitFor`). Trigger on `captureArtifact`, `expectNoDiagnostics`, `toHaveNoDiagnostics`, `expectRerunBudget`, `OBSERVE.diagnostics`, `STRICT_READ_UNTRACKED`, `FLUSH_IN_EFFECT_CALLBACK`, `HUGE_FAN_IN`, `vp test`, `renderHook`, `testEffect`, "why is my test failing with a diagnostic", or "how do I test a Solid component/hook here".
+description: Use this skill whenever you write, run, or debug tests in the solid-recharts repo — porting a recharts spec, adding a `.spec.ts(x)` file, choosing render/query helpers, adding a re-run budget, or interpreting a test failure. Covers the three pillars of this repo's test setup — (1) the Solid 2.0 **diagnostics discipline** built on `@solidjs/diagnostics` (the global zero-tolerance guard in `test/setup.ts`, `captureArtifact`, `toHaveNoDiagnostics`, the per-scenario budget `allow`), (2) **update-granularity budgets** (`expectRerunBudget`/`expectNoWaste`/`assertBudgetFile`, `test/performance/budgets.json`) plus the browser bridge used by the Playwright gate, and (3) **@solidjs/testing-library** (`render`, `renderHook`, `renderRef`, `testEffect`, `screen`, `fireEvent`, `waitFor`). Trigger on `captureArtifact`, `expectNoDiagnostics`, `toHaveNoDiagnostics`, `expectRerunBudget`, `OBSERVE.diagnostics`, `STRICT_READ_UNTRACKED`, `FLUSH_IN_EFFECT_CALLBACK`, `HUGE_FAN_IN`, `vp test`, `renderHook`, `testEffect`, "why is my test failing with a diagnostic", or "how do I test a Solid component/hook here".
 ---
 
 # Testing in solid-recharts
@@ -74,11 +74,13 @@ code, message, `ownerPath` (root-first component chain) and `loc` (`file:line:co
 
 ### The allowlist (`test/utils/diagnostics-allowlist.ts`)
 
-`GLOBALLY_ACCEPTED_DIAGNOSTICS` is **empty** — keep it that way. `SPEC_ACCEPTED_DIAGNOSTICS` maps a
-spec file to extra accepted codes, each with a justification (currently: `HUGE_FAN_IN` for the
-1000-category sparsity stress spec, and the two engine-only findings the budget spec pins). **Adding
-a code requires a justification in the commit/PR** that references the diagnostics catalog or the
-recharts behavior being matched. Prefer fixing the code under test.
+There is **no accepted code**, global or per spec: `GLOBALLY_ACCEPTED_DIAGNOSTICS` is empty — keep it
+that way. The one exception is a budget scenario: `test/performance/budgets.json` lists the codes each
+scenario may emit (`allow`), the budget spec asserts the capture against that entry and then calls
+`acceptInRunningTest(allow)`, so the guard accepts exactly those codes for that one test. Today only
+`EFFECT_RELAY_TEAR` is allowed, in `sankey/mount` and `bar-chart/mouse-move-large-active-bar`
+(ADR-0002, "Diagnostics"). **Adding a code requires a justification in the commit/PR** that references
+the diagnostics catalog or the recharts behavior being matched. Prefer fixing the code under test.
 
 ### Testing that a misuse produces a diagnostic
 
@@ -90,7 +92,8 @@ const { artifact } = await captureArtifact(() => render(() => <Bad />), { attrib
 expect(artifact).toHaveDiagnostic("STRICT_READ_UNTRACKED");
 ```
 
-The global guard will also see that event, so such a spec needs an allowlist entry for the code.
+The global guard will also see that event, so such a test calls `acceptInRunningTest([code])` after
+asserting it.
 
 ---
 
