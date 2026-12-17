@@ -5,6 +5,7 @@
 import { RechartsRootState } from "../store";
 import {
   BaseAxisWithScale,
+  selectErrorBarsOfItem,
   selectAxisWithScale,
   selectCartesianAxisSize,
   selectStackGroups,
@@ -296,6 +297,8 @@ export const selectBarRectangles = (
   isPanorama: boolean,
   cells: ReadonlyArray<CellProps> | undefined,
 ): ReadonlyArray<BarRectangleItem> | undefined => {
+  // Computed again when an ErrorBar of the item is added or removed, as in recharts.
+  selectErrorBarsOfItem(state, id);
   const axisViewBox = selectAxisViewBox(state);
   const offset = selectChartOffsetInternal(state);
   const xAxis = selectAxisWithScaleForGraphicalItem(state, "xAxis", id, isPanorama);

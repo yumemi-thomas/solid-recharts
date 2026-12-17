@@ -461,7 +461,10 @@ export const selectActiveIndex = (
 // Memoized as in recharts (selectors.ts): an item-triggered tooltip filters the configurations into
 // a new array, which would defeat the payload cache below. recharts' input is the tooltip state,
 // which every write replaces; here a write replaces the node it changes (ADR-0002), so the inputs
-// are the nodes the combiner reads, and the combiner reads them through the tooltip state.
+// are what the combiner reads, and the combiner reads them through the tooltip state. Of the keyboard and the
+// sync interactions it reads only `active`, and of the item interaction the item of the trigger: a move to the
+// next item, which recharts' combiner answers with a new array of the same configurations, does not compute it
+// again.
 export const selectTooltipPayloadConfigurations: (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
@@ -471,9 +474,16 @@ export const selectTooltipPayloadConfigurations: (
   [
     selectTooltipState,
     (state: RechartsRootState) => state.tooltip.tooltipItemPayloads,
-    (state: RechartsRootState) => state.tooltip.itemInteraction,
-    (state: RechartsRootState) => state.tooltip.syncInteraction,
-    (state: RechartsRootState) => state.tooltip.keyboardInteraction,
+    (
+      state: RechartsRootState,
+      _tooltipEventType: TooltipEventType | undefined,
+      trigger: TooltipTrigger,
+    ) =>
+      trigger === "hover"
+        ? state.tooltip.itemInteraction.hover.graphicalItemId
+        : state.tooltip.itemInteraction.click.graphicalItemId,
+    (state: RechartsRootState) => state.tooltip.syncInteraction.active,
+    (state: RechartsRootState) => state.tooltip.keyboardInteraction.active,
     pickTooltipEventType,
     pickTrigger,
     pickDefaultIndex,

@@ -55,7 +55,7 @@ import {
 import { AngleAxisSettings, RadiusAxisSettings } from "../polarAxisSlice";
 import { RechartsRootState } from "../store";
 import { CartesianGraphicalItemSettings } from "../graphicalItemsSlice";
-import type { GraphicalItemSettings } from "../graphicalItemsSlice";
+import type { GraphicalItemId, GraphicalItemSettings } from "../graphicalItemsSlice";
 import {
   selectChartDataWithIndexes,
   selectChartDataWithIndexesIfNotInPanoramaPosition4,
@@ -665,6 +665,16 @@ export function getErrorDomainByDataKey(
 export const selectAllErrorBarSettings = (state: RechartsRootState): ErrorBarsState =>
   state.errorBars;
 
+/**
+ * The ErrorBars of a graphical item. In recharts, adding or removing an ErrorBar of an item gives it new shapes
+ * (the item animates again), also when the axis domain stays the same. The shape selectors of the port call this so
+ * that they are computed again then; `selectLinePoints` takes it as an input.
+ */
+export const selectErrorBarsOfItem = (
+  state: RechartsRootState,
+  id: GraphicalItemId,
+): ReadonlyArray<ErrorBarsSettings> | undefined => selectAllErrorBarSettings(state)[id];
+
 // The slice root keeps its reference when an ErrorBar registers, so it cannot be an input of a
 // wrapped selector (ADR-0002). Reading every entry here tracks them; each entry is an array that
 // is replaced as a whole, so a shallow comparison is enough to keep the snapshot stable.
@@ -1009,6 +1019,8 @@ export const selectStackedCartesianItemsSettings: (
   [selectCartesianItemsSettings],
   (cartesianItems): ReadonlyArray<StackedGraphicalItem> =>
     cartesianItems.filter(isStackedGraphicalItem),
+  // Not in recharts: see `selectStackGroups`.
+  { resultEqualityCheck: emptyArraysAreEqualCheck },
 );
 
 const selectTooltipAxisForStacks = (state: RechartsRootState): BaseCartesianAxis =>
@@ -1026,6 +1038,8 @@ export const selectDisplayedStackedData: (
     selectTooltipAxisForStacks,
   ],
   combineDisplayedStackedData,
+  // Not in recharts: see `selectStackGroups`.
+  { resultEqualityCheck: emptyArraysAreEqualCheck },
 );
 
 export const combineStackGroups = (
@@ -1078,6 +1092,13 @@ export const selectStackGroups: (
     selectReverseStackOrder,
   ],
   combineStackGroups,
+  /*
+   * Not in recharts, where a chart without stacks gets a new `[]` and `{}` from these three selectors whenever
+   * its items or its data change. Each selector is a memo here (createSelector.ts), and a memo that hands a new
+   * but equal value to its subscribers re-runs them for nothing (UNSTABLE_MEMO_OUTPUT): the empty results are
+   * kept. A stack group is a new object on each computation, so a chart with stacks is updated as in recharts.
+   */
+  { resultEqualityCheck: shallowEqual },
 );
 
 /**

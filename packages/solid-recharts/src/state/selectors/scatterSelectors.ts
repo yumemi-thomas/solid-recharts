@@ -8,6 +8,7 @@ import { AxisId } from "../cartesianAxisSlice";
 import { selectChartDataWithIndexesIfNotInPanoramaPosition4 } from "./dataSelectors";
 import { ChartData } from "../chartDataSlice";
 import {
+  selectErrorBarsOfItem,
   selectAxisWithScale,
   selectTicksOfGraphicalItem,
   selectUnfilteredCartesianItems,
@@ -38,6 +39,8 @@ export const selectScatterPoints = (
   seriesStroke?: string,
   unthemedColors?: UnthemedColors,
 ): ReadonlyArray<ScatterPointItem> | undefined => {
+  // Computed again when an ErrorBar of the item is added or removed, as in recharts.
+  selectErrorBarsOfItem(state, id);
   const scatterSettings = selectSynchronisedScatterSettings(state, id);
   if (scatterSettings == null) {
     return undefined;

@@ -12,12 +12,14 @@ import {
   createMemo,
   createRoot,
   getOwner,
+  onCleanup,
   runWithOwner,
   useContext,
   type Accessor,
   type Owner,
 } from "solid-js";
 import { RechartsStoreContext } from "./RechartsStoreContext";
+import { registerSelectorMemos } from "./createSelector";
 import type { RechartsRootState, RechartsStore } from "./store";
 
 /**
@@ -82,6 +84,7 @@ export function registerSharedSelectorOwner(store: RechartsStore): void {
   if (owner != null) {
     sharedSelectorOwners.set(store, owner);
   }
+  onCleanup(registerSelectorMemos(store.state));
 }
 
 /**
