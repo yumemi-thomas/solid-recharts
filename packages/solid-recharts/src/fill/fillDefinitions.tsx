@@ -493,22 +493,46 @@ export function getShapeBounds(width: unknown, height: unknown): FillBounds {
  * @param getFill the `fill` prop of the shape
  * @param getBounds the size of the shape, if the shape knows it
  * @returns `paint` for the `fill` attribute, and `renderDefinition` to place right before the shape:
- * it renders the definition in its own `<defs>`, or nothing for a plain color
+ * it renders the definition in its own `<defs>`, or nothing for a plain color. `hasDefinition` and
+ * `Definition` are for a shape whose elements are fixed when it mounts: `Definition` is the `<defs>`
+ * element, for a fill that is a fill object.
  */
 export function useShapeFill(
   getFill: Accessor<string | RechartsFill | undefined>,
   getBounds?: Accessor<FillBounds>,
-): { paint: Accessor<string | undefined>; renderDefinition: () => JSX.Element } {
+): {
+  paint: Accessor<string | undefined>;
+  hasDefinition: Accessor<boolean>;
+  Definition: () => JSX.Element;
+  renderDefinition: () => JSX.Element;
+} {
   let id: string | undefined;
   const getId = (): string => {
     id ??= useUniqueId("recharts-shape-fill");
     return id;
   };
+  const hasDefinition = (): boolean => splitFill(getFill()).fillObject != null;
+  const Definition = (): JSX.Element => (
+    <defs>
+      <Show when={splitFill(getFill()).fillObject}>
+        {(fillObject) => (
+          <FillObjectDefinition
+            id={getId()}
+            fillObject={fillObject()}
+            color={fillObject().color}
+            bounds={getBounds?.()}
+          />
+        )}
+      </Show>
+    </defs>
+  );
   return {
     paint: () => {
       const { color, fillObject } = splitFill(getFill());
       return fillObject == null ? color : getFillUrl(getId());
     },
+    hasDefinition,
+    Definition,
     renderDefinition: () => (
       <Show when={splitFill(getFill()).fillObject}>
         {(fillObject) => (

@@ -2,7 +2,7 @@
 // Deviation: a dot option is never an element (see DotType).
 import { omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Symbols } from "./Symbols";
+import { DrawnSymbols, isSymbolDrawn, Symbols } from "./Symbols";
 import type { DotProps } from "./Dot";
 import type { ActiveDotType, DotType, SymbolType } from "../util/types";
 import { adaptEventHandlers } from "../util/adaptEventHandlers";
@@ -108,11 +108,41 @@ export function DotSymbol(props: DotSymbolProps): JSX.Element {
     <Symbols
       {...svgPropertiesNoEventsKeepCase({ ...rest })}
       {...(adaptEventHandlers(props) ?? {})}
-      class={props.class == null ? "recharts-dot" : `recharts-dot ${props.class}`}
+      class={getDotSymbolClass(props.class)}
       type={props.type}
       cx={props.cx}
       cy={props.cy}
-      size={2 * Number(props.r)}
+      size={getDotSymbolSize(props.r)}
+      sizeType="diameter"
+    />
+  );
+}
+
+const getDotSymbolClass = (dotClass: string | undefined): string =>
+  dotClass == null ? "recharts-dot" : `recharts-dot ${dotClass}`;
+
+/** The symbol spans the diameter of the dot. */
+const getDotSymbolSize = (r: DotProps["r"]): number => 2 * Number(r);
+
+/** True if a DotSymbol with these props draws its symbol. */
+export const isDotSymbolDrawn = (dot: Pick<DotProps, "cx" | "cy" | "r">): boolean =>
+  isSymbolDrawn({ cx: dot.cx, cy: dot.cy, size: getDotSymbolSize(dot.r) });
+
+/**
+ * A DotSymbol that the caller has checked with `isDotSymbolDrawn`: it draws the same elements as
+ * `DotSymbol`, fixed when it mounts (see `DrawnSymbols`).
+ */
+export function DrawnDotSymbol(props: DotSymbolProps): JSX.Element {
+  const rest = omit(props, "type", "cx", "cy", "r", "class");
+  return (
+    <DrawnSymbols
+      {...svgPropertiesNoEventsKeepCase({ ...rest })}
+      {...(adaptEventHandlers(props) ?? {})}
+      class={getDotSymbolClass(props.class)}
+      type={props.type}
+      cx={props.cx}
+      cy={props.cy}
+      size={getDotSymbolSize(props.r)}
       sizeType="diameter"
     />
   );

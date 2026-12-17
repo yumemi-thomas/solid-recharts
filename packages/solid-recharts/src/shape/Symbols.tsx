@@ -8,7 +8,7 @@
  * `registerSymbol` static is attached via `Object.assign` (no `as`).
  */
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { Show, omit } from "solid-js";
+import { Show, omit, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
@@ -153,10 +153,12 @@ function getSymbolBounds(size: number | undefined, sizeType: SizeType | undefine
   return getShapeBounds(side, side);
 }
 
-/**
- * Renders a symbol from a set of predefined shapes.
- */
-const SymbolsComponent = (props: SymbolsProps): JSX.Element => {
+/** True if Symbols with these props draws its path: its center and size are numbers (recharts Symbols.tsx). */
+export const isSymbolDrawn = (symbol: Pick<SymbolsProps, "cx" | "cy" | "size">): boolean =>
+  isNumber(symbol.cx) && isNumber(symbol.cy) && isNumber(symbol.size ?? 64);
+
+/** The fill of a symbol, and the path it draws. */
+const createSymbol = (props: SymbolsProps) => {
   const type = (): SymbolType => props.type ?? "circle";
   const size = (): number => props.size ?? 64;
   const sizeType = (): SizeType => props.sizeType ?? "area";
@@ -191,17 +193,45 @@ const SymbolsComponent = (props: SymbolsProps): JSX.Element => {
     sizeType: sizeType(),
   });
 
+  const Path = (): JSX.Element => (
+    <path
+      {...svgPropertiesAndEvents(passthrough())}
+      class={["recharts-symbols", props.class]}
+      transform={`translate(${props.cx}, ${props.cy})`}
+      d={getPath()}
+    />
+  );
+
+  return { fill, Path };
+};
+
+/**
+ * Renders a symbol from a set of predefined shapes.
+ */
+const SymbolsComponent = (props: SymbolsProps): JSX.Element => {
+  const symbol = createSymbol(props);
   return (
     <>
-      {fill.renderDefinition()}
-      <Show when={isNumber(props.cx) && isNumber(props.cy) && isNumber(size())}>
-        <path
-          {...svgPropertiesAndEvents(passthrough())}
-          class={["recharts-symbols", props.class]}
-          transform={`translate(${props.cx}, ${props.cy})`}
-          d={getPath()}
-        />
+      {symbol.fill.renderDefinition()}
+      <Show when={isSymbolDrawn(props)}>
+        <symbol.Path />
       </Show>
+    </>
+  );
+};
+
+/**
+ * Symbols that the caller has checked with `isSymbolDrawn`. It draws the same elements as `Symbols`,
+ * fixed when it mounts: the path, after the `<defs>` of its fill if the fill is a fill object then. The
+ * caller mounts a new one when the fill changes between a color and a fill object.
+ */
+export const DrawnSymbols = (props: SymbolsProps): JSX.Element => {
+  const symbol = createSymbol(props);
+  const definition = untrack(symbol.fill.hasDefinition) ? <symbol.fill.Definition /> : undefined;
+  return (
+    <>
+      {definition}
+      <symbol.Path />
     </>
   );
 };
