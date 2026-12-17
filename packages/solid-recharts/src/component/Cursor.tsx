@@ -92,12 +92,14 @@ export type CursorConnectedProps = CursorProps & {
   chartName: string;
 };
 
-// Keep each chart's default cursor shapes reachable from that chart alone.
-// Line and area charts also accept radial layouts. The public standalone
-// cursor supports all shapes, including charts supplied by a custom store.
-export const allShapes = { Rectangle, Cross, Curve };
+// Keep each chart's default cursor shapes reachable from that chart alone. Only a polar chart draws the
+// sector: recharts has no polar view box, hence no polar coordinate, without polar options
+// (polarAxisSelectors.ts:157-174). The public standalone cursor supports all shapes, including charts
+// supplied by a custom store.
+export const allShapes = { Rectangle, Cross, Curve, Sector };
 export type CursorShapes = Partial<typeof allShapes>;
 export const axisCursorShapes = { Curve };
+export const polarCursorShapes = { Curve, Sector };
 
 const legacyCursorStyle: ColorStyles2D = {
   stroke: "#ccc",
@@ -316,17 +318,19 @@ function renderCursor(props: CursorConnectedProps, shapes: CursorShapes): JSX.El
             );
           case "sector":
             return (
-              <Sector
-                {...baseProps()}
-                cx={sector()?.cx}
-                cy={sector()?.cy}
-                startAngle={sector()?.startAngle}
-                endAngle={sector()?.endAngle}
-                innerRadius={sector()?.radius}
-                outerRadius={sector()?.radius}
-                {...ownProps()}
-                class={cls()}
-              />
+              shapes.Sector && (
+                <shapes.Sector
+                  {...baseProps()}
+                  cx={sector()?.cx}
+                  cy={sector()?.cy}
+                  startAngle={sector()?.startAngle}
+                  endAngle={sector()?.endAngle}
+                  innerRadius={sector()?.radius}
+                  outerRadius={sector()?.radius}
+                  {...ownProps()}
+                  class={cls()}
+                />
+              )
             );
         }
       }}

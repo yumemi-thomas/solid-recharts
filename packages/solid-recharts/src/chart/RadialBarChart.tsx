@@ -3,7 +3,7 @@
 // layout "radial", startAngle 0, endAngle 360 (PolarChart fills cx/cy/radii).
 import { omit } from "solid-js";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
-import { axisCursorShapes } from "../component/Cursor";
+import { polarCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
 import { PolarChartImpl } from "./PolarChart";
@@ -30,7 +30,7 @@ export function RadialBarChart<DataPointType = unknown>(
 
   return (
     <PolarChartImpl
-      cursorShapes={axisCursorShapes}
+      cursorShapes={polarCursorShapes}
       chartName="RadialBarChart"
       defaultTooltipEventType="axis"
       validateTooltipEventTypes={allowedTooltipTypes}

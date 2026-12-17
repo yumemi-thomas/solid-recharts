@@ -140,7 +140,7 @@ export interface CartesianChartProps<DataPointType = unknown> extends ExternalMo
   height?: number | Percent;
   data?: ReadonlyArray<DataPointType>;
   margin?: Partial<Margin>;
-  layout?: LayoutType;
+  layout?: CartesianLayout;
   responsive?: boolean;
   compact?: boolean;
   title?: string;

@@ -81,8 +81,9 @@ export const PolarChartImpl = (
   // children getter lazy.
   // recharts resolves the polar defaults before CategoricalChart, so the root <svg> also carries the
   // default cx/cy ("50%") (PolarChart.tsx:72-115).
+  // Without `layout`, which goes to the store only, as in recharts (PolarChart.tsx:74, 115).
   const chartProps = createMemo(() =>
-    merge(omit(cp(), "children"), {
+    merge(omit(cp(), "children", "layout"), {
       get cx() {
         return cp().cx ?? "50%";
       },

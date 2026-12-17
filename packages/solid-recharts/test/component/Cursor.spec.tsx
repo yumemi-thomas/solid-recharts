@@ -17,11 +17,14 @@ import {
   type CursorProps,
   type CustomCursorProps,
 } from "../../src/component/Cursor";
-import { Line, LineChart, Radar, RadarChart, Tooltip } from "../../src";
+import { Line, LineChart, Radar, RadarChart, RadialBar, RadialBarChart, Tooltip } from "../../src";
 import { DefaultZIndexes } from "../../src/zIndex/DefaultZIndexes";
 import { PageData } from "../_data";
 import { showTooltip } from "./Tooltip/tooltipTestHelpers";
-import { lineChartMouseHoverTooltipSelector } from "./Tooltip/tooltipMouseHoverSelectors";
+import {
+  lineChartMouseHoverTooltipSelector,
+  radialBarChartMouseHoverTooltipSelector,
+} from "./Tooltip/tooltipMouseHoverSelectors";
 import { assertNotNull } from "../helper/assertNotNull";
 import type { RechartsRootState } from "../../src/state/store";
 import { RechartsStoreProvider } from "../../src/state/RechartsStoreProvider";
@@ -348,4 +351,20 @@ it("draws a default curve for a custom centric chart", () => {
   flush();
   expect(container.querySelector(".recharts-tooltip-item")).toBeVisible();
   expect(container.querySelector(".recharts-tooltip-cursor.recharts-curve")).toBeVisible();
+});
+
+// Only the polar charts carry the Sector cursor shape (recharts draws it for a polar coordinate in a radial
+// layout, Cursor.tsx:124-134, which only a polar chart produces: polarAxisSelectors.ts:157-174).
+it("draws the default sector cursor in a RadialBarChart", () => {
+  mockGetBoundingClientRect({ width: 100, height: 100 });
+  const { container } = render(() => (
+    <RadialBarChart width={600} height={600} data={PageData} throttledEvents={[]}>
+      <RadialBar dataKey="uv" isAnimationActive={false} />
+      <Tooltip />
+    </RadialBarChart>
+  ));
+  showTooltip(container, radialBarChartMouseHoverTooltipSelector);
+  const cursor = container.querySelector(".recharts-tooltip-cursor");
+  assertNotNull(cursor);
+  expect(cursor).toHaveClass("recharts-sector");
 });
