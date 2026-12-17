@@ -12,11 +12,13 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "vp lint --type-aware --tsconfig ./packages/solid-recharts/tsconfig.json packages/solid-recharts/src",
     "dev": "pnpm --filter @solid-recharts/dev dev",
-    "build": "pnpm -r build"
+    "build": "pnpm -r build",
+    "smoke:package": "node scripts/smoke-package.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
     "@playwright/test": "^1.64.1",
+    "@solidjs/compiler": "^2.0.4",
     "@solidjs/diagnostics": "^2.0.5",
     "@solidjs/vite-plugin": "^3.0.1",
     "@solidjs/web": "^2.0.5",

@@ -1,6 +1,9 @@
 node_modules
 vendor/
 app/dev/dist/
+packages/solid-recharts/dist/
+# copied from the root README by the package build
+packages/solid-recharts/README.md
 test-results/
 
 # docs app (TanStack Start) generated artifacts
