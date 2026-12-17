@@ -140,6 +140,16 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
   const divHeight = (): number | string | undefined =>
     height() ?? styleDimension(props.style?.height) ?? themeDimension(theme()?.chart?.height);
 
+  // recharts spreads these onto the div as attributes (RechartsWrapper.tsx:418-420), which a div's JSX type
+  // does not list: a spread record is how they reach it.
+  const wrapperSizeAttributes = (): {
+    width: number | string | undefined;
+    height: number | string | undefined;
+  } => ({
+    width: divWidth(),
+    height: divHeight(),
+  });
+
   // Percentages and other CSS lengths are read from the DOM, once, unless the chart is responsive.
   // Without any size the chart renders no SVG (intentional for backwards compatibility).
   const isMeasured = (): boolean =>
@@ -433,6 +443,7 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
       <LegendPortalContext value={tooltipPortal}>
         <ReportChartSize width={reportedWidth()} height={reportedHeight()} />
         <div
+          {...wrapperSizeAttributes()}
           class={["recharts-wrapper", props.class]}
           style={wrapperStyle()}
           ref={setWrapperRef}

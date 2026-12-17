@@ -211,4 +211,39 @@ describe("RechartsWrapper", () => {
       expect(getSurfaceSize(container)).toEqual({ width: "440", height: "240" });
     });
   });
+
+  // Not an upstream spec case: recharts spreads `width` / `height` onto the wrapper div
+  // (src/chart/RechartsWrapper.tsx:418-420, then `<div {...props} />` at :118, :171, :191), and React renders
+  // them as attributes. Captured from recharts 3.11.3 in Chromium: `<div width="400" height="300" class="recharts-wrapper">`.
+  describe("width and height attributes of the wrapper div", () => {
+    const wrapperOf = (container: HTMLElement): Element => {
+      const wrapper = container.querySelector(".recharts-wrapper");
+      assertNotNull(wrapper);
+      return wrapper;
+    };
+
+    it("renders the numeric width and height props", () => {
+      const { container } = render(() => <BarChart width={400} height={300} />);
+      expect(wrapperOf(container).getAttribute("width")).toBe("400");
+      expect(wrapperOf(container).getAttribute("height")).toBe("300");
+    });
+
+    it("renders a percentage as it is given", () => {
+      const { container } = render(() => <BarChart width="100%" height="50%" />);
+      expect(wrapperOf(container).getAttribute("width")).toBe("100%");
+      expect(wrapperOf(container).getAttribute("height")).toBe("50%");
+    });
+
+    it("falls back to the style's width and height", () => {
+      const { container } = render(() => <BarChart style={{ width: "120px", height: "80%" }} />);
+      expect(wrapperOf(container).getAttribute("width")).toBe("120px");
+      expect(wrapperOf(container).getAttribute("height")).toBe("80%");
+    });
+
+    it("renders no attribute without a size", () => {
+      const { container } = render(() => <BarChart />);
+      expect(wrapperOf(container).hasAttribute("width")).toBe(false);
+      expect(wrapperOf(container).hasAttribute("height")).toBe(false);
+    });
+  });
 });
