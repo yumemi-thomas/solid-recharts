@@ -1,8 +1,8 @@
 // Ported from recharts 3.8.1 src/util/stacks/stackTypes.ts (commit 7a23854).
-import { Series } from "d3-shape";
-import { StackId } from "../ChartUtils";
-import { DataKey } from "../types";
-import { GraphicalItemId } from "../../state/graphicalItemsSlice";
+import type { Series } from "d3-shape";
+import type { StackId } from "../ChartUtils";
+import type { DataKey } from "../types";
+import type { GraphicalItemId } from "../../state/graphicalItemsSlice";
 import type { StackedGraphicalItem } from "../../state/types/StackedGraphicalItem";
 
 /*
