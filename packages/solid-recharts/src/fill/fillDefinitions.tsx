@@ -5,6 +5,7 @@
 import { type Accessor, createMemo, For, Show } from "solid-js";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { useUniqueId } from "../util/useUniqueId";
+import { shallowEqualItems } from "../util/ShallowEqual";
 import type {
   RechartsFill,
   RechartsFillDefinition,
@@ -278,18 +279,24 @@ export function EntryFillDefinitions(props: {
   id: string;
   entries: ReadonlyArray<{ index: number; payload: unknown; color: string | undefined }>;
 }): JSX.Element {
+  // The entries with a fill object of their own, found in one pass as recharts maps them; each definition is
+  // keyed by its entry index (`key={index}`, fillDefinitions.tsx:260-267).
+  const definitions = createMemo(
+    () =>
+      props.entries.flatMap((entry) => {
+        const { fillObject } = readEntryFill(entry.payload);
+        return fillObject == null ? [] : [{ index: entry.index, fillObject, color: entry.color }];
+      }),
+    { equals: shallowEqualItems },
+  );
   return (
-    <For each={props.entries} keyed={false}>
-      {(entry) => (
-        <Show when={readEntryFill(entry().payload).fillObject}>
-          {(fillObject) => (
-            <FillObjectDefinition
-              id={getEntryFillId(props.id, entry().index)}
-              fillObject={fillObject()}
-              color={entry().color}
-            />
-          )}
-        </Show>
+    <For each={definitions()} keyed={(definition) => definition.index}>
+      {(definition) => (
+        <FillObjectDefinition
+          id={getEntryFillId(props.id, definition().index)}
+          fillObject={definition().fillObject}
+          color={definition().color}
+        />
       )}
     </For>
   );

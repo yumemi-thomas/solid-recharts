@@ -177,3 +177,33 @@ export function withMouseBoundary<H extends ItemHandlers>(
     onMouseLeave: chain(undefined, boundary.onMouseLeave),
   };
 }
+
+/**
+ * One boundary per item index, for the items of a graphical item whose element moves to another layer
+ * while it is active (an active shape renders in a zIndex layer): the element in the layer and the one it
+ * replaces belong to the same item, so leaving one for the other is not a leave.
+ *
+ * @param onEnter called with the index of the item the pointer enters
+ * @param onLeave called with the index of the item the pointer leaves
+ * @param group the boundaries of the other items of the graphical item
+ */
+export function createItemMouseBoundaries(
+  onEnter: (index: number, event: MouseEvent) => void,
+  onLeave: (index: number, event: MouseEvent) => void,
+  group: MouseBoundaryGroup,
+): (index: number) => MouseBoundaryHandlers<MouseEvent> {
+  const boundaries = new Map<number, MouseBoundaryHandlers<MouseEvent>>();
+  return (index) => {
+    const existing = boundaries.get(index);
+    if (existing != null) {
+      return existing;
+    }
+    const boundary = createMouseBoundary(
+      (event: MouseEvent) => onEnter(index, event),
+      (event: MouseEvent) => onLeave(index, event),
+      group,
+    );
+    boundaries.set(index, boundary);
+    return boundary;
+  };
+}

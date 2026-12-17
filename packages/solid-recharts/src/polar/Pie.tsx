@@ -798,6 +798,13 @@ function getThemedPieSector(
   };
 }
 
+/** What a sector draws, without its active state. */
+type PieSectorRow = ShapeAnimationProps & {
+  entry: PieSectorDataItem;
+  index: number;
+  fill: string | undefined;
+};
+
 /** An `activeShape` object can set a static fill, and the Tooltip shows it. */
 function getActiveShapeFill(activeShape: PieShape | undefined): string | undefined {
   if (activeShape == null || typeof activeShape !== "object") {
@@ -1134,25 +1141,37 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     );
   };
 
-  // A fully collapsed sector renders only if it is the only one, so the first entrance frame is empty.
-  // Filtered here, and not with a <Show> per sector: the parent element would track each of them.
-  const visibleFrameSectors = ({
-    items,
-  }: AnimatedItemsFrame<PieSectorDataItem>): ReadonlyArray<{
-    entry: PieSectorDataItem;
-    index: number;
-  }> =>
-    items.flatMap((entry, index) =>
-      entry.startAngle !== 0 || entry.endAngle !== 0 || items.length === 1
-        ? [{ entry, index }]
-        : [],
-    );
-
-  const renderSector = (
-    entry: Accessor<PieSectorDataItem>,
-    index: number,
+  // What recharts' `PieSectors` computes for each sector in its render (Pie.tsx:949-1058), in one memo per
+  // frame: each sector reads only its own. A fully collapsed sector renders only if it is the only one, so
+  // the first entrance frame is empty; filtered here, and not with a <Show> per sector.
+  const createSectorRows = (
     frame: Accessor<AnimatedItemsFrame<PieSectorDataItem>>,
-  ): JSX.Element => {
+  ): Accessor<ReadonlyArray<PieSectorRow>> =>
+    createMemo(() => {
+      const { items, animationElapsedTime, isEntrance } = frame();
+      const animating = isAnimating() || animationElapsedTime < 1;
+      const fillObjects = sectorFillObjects();
+      return items.flatMap((entry, index) =>
+        entry.startAngle !== 0 || entry.endAngle !== 0 || items.length === 1
+          ? [
+              {
+                entry,
+                index,
+                fill:
+                  fillObjects[index] == null ? entry.fill : getFillUrl(getEntryFillId(id, index)),
+                animationElapsedTime,
+                isAnimating: animating,
+                isEntrance,
+              },
+            ]
+          : [],
+      );
+    });
+
+  // Keyed by its index, so the index of a sector does not change.
+  const PieSector = (sector: { row: PieSectorRow }): JSX.Element => {
+    const index = untrack(() => sector.row.index);
+    const entry = (): PieSectorDataItem => sector.row.entry;
     const isActive = createMemo(() => isSectorActive(index));
     /*
      * Same as `activeBar` in Bar: `activeShape={true}` renders the `shape`,
@@ -1174,16 +1193,15 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     );
 
     const shapeProps = createMemo<PieSectorShapeProps>(() => {
-      const { animationElapsedTime, isEntrance } = frame();
+      const { animationElapsedTime, isAnimating: animating, isEntrance, fill } = sector.row;
       const sectorProps: PieSectorShapeProps = {
         ...entry(),
-        fill:
-          sectorFillObjects()[index] == null ? entry().fill : getFillUrl(getEntryFillId(id, index)),
+        fill,
         tabIndex: -1,
         index,
         isActive: isActive(),
         animationElapsedTime,
-        isAnimating: isAnimating() || animationElapsedTime < 1,
+        isAnimating: animating,
         isEntrance,
         [DATA_ITEM_INDEX_ATTRIBUTE_NAME]: index,
         [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: id,
@@ -1310,18 +1328,16 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
                         animationInterpolateFn={merged.animationInterpolateFn}
                         animationMatchBy={merged.animationMatchBy}
                         layout={untrack(() => polarLayout()) ?? "centric"}
-                        renderFrame={(frame) => (
-                          <Layer>
-                            <For
-                              each={visibleFrameSectors(frame())}
-                              keyed={(sector) => sector.index}
-                            >
-                              {(sector) =>
-                                renderSector(() => sector().entry, untrack(sector).index, frame)
-                              }
-                            </For>
-                          </Layer>
-                        )}
+                        renderFrame={(frame) => {
+                          const rows = createSectorRows(frame);
+                          return (
+                            <Layer>
+                              <For each={rows()} keyed={(sector) => sector.index}>
+                                {(sector) => <PieSector row={sector()} />}
+                              </For>
+                            </Layer>
+                          );
+                        }}
                       />
                       <Show
                         when={isLabelListLabel(merged.label)}

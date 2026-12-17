@@ -6,16 +6,14 @@
 //  - The animation starts from the sectors of the selector. The theme and the fill are applied while rendering,
 //    so changing them repaints the same elements.
 //  - The layer class is `recharts-area`, the same as upstream.
-import { type Accessor, createMemo, For, merge, omit, Show, untrack } from "solid-js";
+import { createMemo, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
-import { createSelection } from "../util/createSelection";
 import { useUniqueId } from "../util/useUniqueId";
 import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
 import {
   AnimatedItems,
-  type AnimatedItemsFrame,
   useAnimationCallbacks,
   type AnimationInterpolateFn,
 } from "../animation/AnimatedItems";
@@ -61,8 +59,9 @@ import {
 import type { LegendPayload } from "../component/DefaultLegendContent";
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import {
-  createMouseBoundary,
+  createItemMouseBoundaries,
   createMouseBoundaryGroup,
+  type MouseBoundaryHandlers,
   withMouseBoundary,
 } from "../util/mouseBoundary";
 import { pickSvgProps } from "../util/pickSvgProps";
@@ -379,6 +378,16 @@ function truncateStackedValue(
   }
   return result;
 }
+
+/** What a sector draws, without its active state. */
+type RadialBarSectorRow = ShapeAnimationProps & {
+  entry: RadialBarDataItem;
+  index: number;
+  baseProps: Record<string, unknown>;
+  cornerRadius: ReturnType<typeof parseCornerRadius>;
+  entryStyleOverrides: ReturnType<typeof getEntryStyleOverrides>;
+  paintFill: string | undefined;
+};
 
 /** All the props of a <Cell>. Its class must be a string, because it reaches user functions. */
 function getCellSectorProps(cell: CellProps | undefined): StringClassSectorProps {
@@ -791,14 +800,10 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
     id,
   );
 
-  // Active-sector tracking drives `activeShape` (the hovered sector renders with
-  // the activeShape option instead of the regular shape). Matches Pie's pattern.
+  // Active-sector tracking drives `activeShape` (the hovered sector renders with the activeShape option
+  // instead of the regular shape). recharts: `isActive = Boolean(activeShape && activeIndex === String(i))`
+  // (RadialBar.tsx:225), so a falsy `activeShape={false}` never marks a sector active.
   const activeIndex = useActiveTooltipIndexSelector();
-  const selected = createSelection(() => (merged.activeShape ? activeIndex() : null));
-  // recharts: `isActive = Boolean(activeShape && activeIndex === String(i))` — the
-  // active-shape wrapper (`.recharts-active-shape`) is gated on `activeShape` being
-  // truthy, so a falsy `activeShape={false}` never marks a sector active.
-  const isSectorActiveShape = (index: number): boolean => selected[index] === true;
 
   const labelListEntries = createMemo<ReadonlyArray<PolarLabelListEntry> | undefined>(
     () =>
@@ -829,17 +834,16 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
       getEntryShapeColors(sectors()?.[index], merged.fill, merged.stroke, unthemedColors()),
   };
 
-  const renderSector = (
-    entry: Accessor<RadialBarDataItem>,
-    index: number,
-    frame: Accessor<AnimatedItemsFrame<RadialBarDataItem>>,
-  ): JSX.Element => {
-    const isActive = createMemo(() => isSectorActiveShape(index));
-    const boundary = createMouseBoundary(
-      (event: MouseEvent) => onItemEnter(entry(), index)(event),
-      (event: MouseEvent) => onItemLeave(entry(), index)(event),
-      itemBoundaries,
-    );
+  /** A sector, as recharts' `RadialBarSectors` draws it (RadialBar.tsx:224-262). */
+  const RadialBarSectorElement = (sector: {
+    row: RadialBarSectorRow;
+    active: boolean;
+    boundary: MouseBoundaryHandlers<MouseEvent>;
+  }): JSX.Element => {
+    // Keyed by its index, so the index of a sector does not change; the boundary belongs to the sector.
+    const index = untrack(() => sector.row.index);
+    const boundary = untrack(() => sector.boundary);
+    const entry = (): RadialBarDataItem => sector.row.entry;
     const events = createMemo(() =>
       withMouseBoundary(
         {
@@ -849,40 +853,30 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
         boundary,
       ),
     );
-    const sectorProps = createMemo<RadialBarSectorProps>(() => {
-      const { animationElapsedTime, isEntrance } = frame();
-      return {
-        ...baseProps(),
-        cornerRadius: parseCornerRadius(merged.cornerRadius),
-        ...getEntryStyleOverrides(entry(), unthemedColors()),
-        ...entry(),
-        // a data entry with its own fill object paints with its own definition
-        ...(readEntryFill(entry().payload).fillObject == null
-          ? undefined
-          : { fill: getFillUrl(getEntryFillId(id, index)) }),
-        ...(isActive()
-          ? getActiveStyleOverrides(merged.activeShape, themedActiveStyles(), entry())
-          : undefined),
-        ...events(),
-        class: sectorClass(entry().class),
-        forceCornerRadius: merged.forceCornerRadius,
-        cornerIsExternal: merged.cornerIsExternal,
-        animationElapsedTime,
-        isAnimating: isAnimating() || animationElapsedTime < 1,
-        isEntrance,
-        isActive: isActive(),
-        index,
-      };
-    });
+    const sectorProps = createMemo<RadialBarSectorProps>(() => ({
+      ...sector.row.baseProps,
+      cornerRadius: sector.row.cornerRadius,
+      ...sector.row.entryStyleOverrides,
+      ...entry(),
+      ...(sector.row.paintFill == null ? undefined : { fill: sector.row.paintFill }),
+      ...(sector.active
+        ? getActiveStyleOverrides(merged.activeShape, themedActiveStyles(), entry())
+        : undefined),
+      ...events(),
+      class: sectorClass(entry().class),
+      forceCornerRadius: merged.forceCornerRadius,
+      cornerIsExternal: merged.cornerIsExternal,
+      animationElapsedTime: sector.row.animationElapsedTime,
+      isAnimating: sector.row.isAnimating,
+      isEntrance: sector.row.isEntrance,
+      isActive: sector.active,
+      index,
+    }));
     return (
-      <Show
-        when={isActive()}
-        fallback={<RadialBarSector {...sectorProps()} option={merged.shape} />}
-      >
-        <ZIndexLayer zIndex={DefaultZIndexes.activeBar}>
-          <RadialBarSector {...sectorProps()} option={merged.activeShape} />
-        </ZIndexLayer>
-      </Show>
+      <RadialBarSector
+        {...sectorProps()}
+        option={sector.active ? merged.activeShape : merged.shape}
+      />
     );
   };
 
@@ -961,11 +955,90 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
                           // Keyed by index: the sectors are new objects in every frame, and their
                           // elements must stay mounted while they animate. No wrapping layer: the
                           // sectors are children of the sectors layer, as in recharts.
-                          renderFrame={(frame) => (
-                            <For each={frame().items} keyed={false}>
-                              {(entry, index) => <>{renderSector(entry, index, frame)}</>}
-                            </For>
-                          )}
+                          renderFrame={(frame) => {
+                            // What recharts' `RadialBarSectors` computes for each sector in its render
+                            // (RadialBar.tsx:224-262), in one memo per frame: each sector reads only its own.
+                            const rows = createMemo((): ReadonlyArray<RadialBarSectorRow> => {
+                              const { items, animationElapsedTime, isEntrance } = frame();
+                              const animating = isAnimating() || animationElapsedTime < 1;
+                              const base = baseProps();
+                              const cornerRadius = parseCornerRadius(merged.cornerRadius);
+                              const colors = unthemedColors();
+                              return items.map((entry, index) => ({
+                                entry,
+                                index,
+                                baseProps: base,
+                                cornerRadius,
+                                entryStyleOverrides: getEntryStyleOverrides(entry, colors),
+                                // a data entry with its own fill object paints with its own definition
+                                paintFill:
+                                  readEntryFill(entry.payload).fillObject == null
+                                    ? undefined
+                                    : getFillUrl(getEntryFillId(id, index)),
+                                animationElapsedTime,
+                                isAnimating: animating,
+                                isEntrance,
+                              }));
+                            });
+                            // The active sector renders in the active-bar layer, and not among the
+                            // others (RadialBar.tsx:255-262).
+                            const activeRows = createMemo((): ReadonlyArray<RadialBarSectorRow> => {
+                              const key = merged.activeShape ? activeIndex() : null;
+                              const row = key == null ? undefined : rows()[Number(key)];
+                              return row == null ? [] : [row];
+                            });
+                            const inactiveRows = createMemo(
+                              (): ReadonlyArray<RadialBarSectorRow> => {
+                                const active = activeRows()[0];
+                                return active == null
+                                  ? rows()
+                                  : rows().filter((row) => row !== active);
+                              },
+                            );
+                            // One boundary per sector for both of its elements.
+                            const boundaryOf = createItemMouseBoundaries(
+                              (index, event) => {
+                                const entry = untrack(rows)[index]?.entry;
+                                if (entry != null) {
+                                  onItemEnter(entry, index)(event);
+                                }
+                              },
+                              (index, event) => {
+                                const entry = untrack(rows)[index]?.entry;
+                                if (entry != null) {
+                                  onItemLeave(entry, index)(event);
+                                }
+                              },
+                              itemBoundaries,
+                            );
+                            return (
+                              <>
+                                {/* Keyed by index (`sector-${i}`): the sectors are new objects in every
+                                    frame, and their elements must stay mounted while they animate. */}
+                                <For each={inactiveRows()} keyed={(row) => row.index}>
+                                  {(row) => (
+                                    <RadialBarSectorElement
+                                      row={row()}
+                                      active={false}
+                                      boundary={boundaryOf(untrack(row).index)}
+                                    />
+                                  )}
+                                </For>
+                                {/* The active one in its own layer, as recharts wraps it in a ZIndexLayer (keyed like the others). */}
+                                <For each={activeRows()} keyed={(row) => row.index}>
+                                  {(row) => (
+                                    <ZIndexLayer zIndex={DefaultZIndexes.activeBar}>
+                                      <RadialBarSectorElement
+                                        row={row()}
+                                        active
+                                        boundary={boundaryOf(untrack(row).index)}
+                                      />
+                                    </ZIndexLayer>
+                                  )}
+                                </For>
+                              </>
+                            );
+                          }}
                         />
                         <LabelListFromLabelProp label={merged.label} />
                         {props.children}

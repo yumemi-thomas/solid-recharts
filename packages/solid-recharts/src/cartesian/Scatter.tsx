@@ -2,17 +2,15 @@
 //
 // Solid deviations: a custom `shape`, `activeShape` or `line` is a render function, not an element;
 // children (<ErrorBar>, <LabelList>) mount once outside of the points, see the end of the file.
-import { createMemo, For, merge, omit, Show } from "solid-js";
+import { createMemo, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
-import { createSelection } from "../util/createSelection";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useUniqueId } from "../util/useUniqueId";
 import { useCartesianChartLayout, useViewBox } from "../context/chartLayoutContext";
 import {
   AnimatedItems,
-  type AnimatedItemsFrame,
   type AnimationInterpolateFn,
   useAnimationCallbacks,
 } from "../animation/AnimatedItems";
@@ -29,8 +27,9 @@ import {
 } from "../util/svgPropertiesNoEvents";
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import {
-  createMouseBoundary,
+  createItemMouseBoundaries,
   createMouseBoundaryGroup,
+  type MouseBoundaryHandlers,
   withMouseBoundary,
 } from "../util/mouseBoundary";
 import { DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME } from "../util/Constants";
@@ -525,6 +524,9 @@ type ScatterSymbolProps = {
 
 const renderSymbols = (props: ScatterSymbolShapeProps): JSX.Element => <Symbols {...props} />;
 
+/** What a point draws, without its active state. */
+type ScatterPointRow = { entry: ScatterPointItem; index: number; shapeProps: ScatterShapeProps };
+
 function ScatterSymbol(props: ScatterSymbolProps): JSX.Element {
   const option = (): ActiveShape<ScatterSymbolShapeProps, SVGPathElement> | undefined =>
     typeof props.option === "string" ? undefined : props.option;
@@ -841,71 +843,45 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
   }));
 
   const activeTooltipIndex = useActiveTooltipIndexSelector();
-  const selected = createSelection(() => (merged.activeShape ? activeTooltipIndex() : null));
+  // The index of the active point. Only with an active shape, so that a hover does not update the points.
+  const activeKey = createMemo(() => (merged.activeShape ? activeTooltipIndex() : null) ?? null);
+  const activeOption = (): ScatterCustomizedShape | undefined =>
+    merged.activeShape === false ? undefined : merged.activeShape;
 
+  /** A point, as recharts' `ScatterPoint` draws it (Scatter.tsx:741-812). */
   const Point = (point: {
-    entry: ScatterPointItem;
-    index: number;
-    frame: AnimatedItemsFrame<ScatterPointItem>;
+    row: ScatterPointRow;
+    active: boolean;
+    boundary: MouseBoundaryHandlers<MouseEvent>;
   }): JSX.Element => {
-    const activeOption = (): ScatterCustomizedShape | undefined =>
-      merged.activeShape === false ? undefined : merged.activeShape;
-    // Only compare the index if there is an active shape, so that a hover does not update every point.
-    const isActive = createMemo(() => activeOption() != null && selected[point.index] === true);
-    // a data entry with its own fill object paints with its own definition
-    const paintFill = (): string | undefined =>
-      readEntryFill(point.entry.payload).fillObject == null
-        ? undefined
-        : getFillUrl(getEntryFillId(id, point.index));
-    const shapeProps = (): ScatterShapeProps => ({
-      ...pointStyles(),
-      ...getEntryStyleOverrides(point.entry, unthemedColors()),
-      ...point.entry,
-      ...(paintFill() == null ? undefined : { fill: paintFill() }),
-      ...(isActive()
-        ? getActiveStyleOverrides(activeOption(), themedActiveStyles(), point.entry)
-        : undefined),
-      isActive: isActive(),
-      index: point.index,
-      animationElapsedTime: point.frame.animationElapsedTime,
-      isAnimating: isAnimating() || point.frame.animationElapsedTime < 1,
-      isEntrance: point.frame.isEntrance,
-      [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: id,
-    });
-    // One boundary for both elements of the point: it moves to the active layer while it is hovered.
-    const boundary = createMouseBoundary(
-      (event: MouseEvent) => onItemEnter(point.entry, point.index)(event),
-      (event: MouseEvent) => onItemLeave(point.entry, point.index)(event),
-      itemBoundaries,
-    );
+    const entry = (): ScatterPointItem => point.row.entry;
+    // Read once: the boundary belongs to the point.
+    const boundary = untrack(() => point.boundary);
     const events = createMemo(() =>
       withMouseBoundary(
         {
-          ...adaptEventsOfChild(
-            props,
-            () => point.entry,
-            () => point.index,
-            itemDispatchEvents,
-          ),
-          onClick: (event: MouseEvent) => onItemClick(point.entry, point.index)(event),
+          ...adaptEventsOfChild(props, entry, () => point.row.index, itemDispatchEvents),
+          onClick: (event: MouseEvent) => onItemClick(entry(), point.row.index)(event),
         },
         boundary,
       ),
     );
-    const renderSymbol = (): JSX.Element => (
+    const shapeProps = (): ScatterShapeProps =>
+      point.active
+        ? {
+            ...point.row.shapeProps,
+            ...getActiveStyleOverrides(activeOption(), themedActiveStyles(), point.row.entry),
+            isActive: true,
+          }
+        : point.row.shapeProps;
+    return (
       // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
       <g class="recharts-layer recharts-scatter-symbol" {...events()}>
         <ScatterSymbol
-          option={(isActive() ? activeOption() : undefined) ?? merged.shape}
+          option={(point.active ? activeOption() : undefined) ?? merged.shape}
           shapeProps={shapeProps()}
         />
       </g>
-    );
-    return (
-      // An active point renders above the other elements.
-      <Show when={isActive()} fallback={renderSymbol()}>
-        <ZIndexLayer zIndex={DefaultZIndexes.activeDot}>{renderSymbol()}</ZIndexLayer>
-      </Show>
     );
   };
 
@@ -981,24 +957,105 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
                             animationInterpolateFn={merged.animationInterpolateFn}
                             animationMatchBy={merged.animationMatchBy}
                             layout={layout() ?? "horizontal"}
-                            renderFrame={(frame) => (
-                              <Layer>
-                                <ScatterLine
-                                  points={frame().items}
-                                  line={merged.line}
-                                  lineType={merged.lineType}
-                                  lineJointType={merged.lineJointType}
-                                  scatterSvgProps={scatterSvgProps()}
-                                />
-                                {/* Keyed by index: the points are new objects in every frame, and
-                                  their elements must stay mounted while they animate. */}
-                                <For each={frame().items} keyed={false}>
-                                  {(entry, index) => (
-                                    <Point entry={entry()} index={index} frame={frame()} />
-                                  )}
-                                </For>
-                              </Layer>
-                            )}
+                            renderFrame={(frame) => {
+                              // What recharts' `ScatterSymbols` computes for each point in its render
+                              // (Scatter.tsx:815-865), in one memo per frame: each point reads only its own.
+                              const rows = createMemo((): ReadonlyArray<ScatterPointRow> => {
+                                const { items, animationElapsedTime, isEntrance } = frame();
+                                const animating = isAnimating() || animationElapsedTime < 1;
+                                const styles = pointStyles();
+                                const colors = unthemedColors();
+                                return items.map((entry, index) => {
+                                  // a data entry with its own fill object paints with its own definition
+                                  const paintFill =
+                                    readEntryFill(entry.payload).fillObject == null
+                                      ? undefined
+                                      : getFillUrl(getEntryFillId(id, index));
+                                  return {
+                                    entry,
+                                    index,
+                                    shapeProps: {
+                                      ...styles,
+                                      ...getEntryStyleOverrides(entry, colors),
+                                      ...entry,
+                                      ...(paintFill == null ? undefined : { fill: paintFill }),
+                                      isActive: false,
+                                      index,
+                                      animationElapsedTime,
+                                      isAnimating: animating,
+                                      isEntrance,
+                                      [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: id,
+                                    },
+                                  };
+                                });
+                              });
+                              // The active point renders above the other elements, in the active-dot layer
+                              // (Scatter.tsx:793-801), and not among them.
+                              const activeRows = createMemo((): ReadonlyArray<ScatterPointRow> => {
+                                const key = activeKey();
+                                const row = key == null ? undefined : rows()[Number(key)];
+                                return row == null ? [] : [row];
+                              });
+                              // One boundary per point for both of its elements: it moves to the active
+                              // layer while it is hovered.
+                              const boundaryOf = createItemMouseBoundaries(
+                                (index, event) => {
+                                  const entry = untrack(rows)[index]?.entry;
+                                  if (entry != null) {
+                                    onItemEnter(entry, index)(event);
+                                  }
+                                },
+                                (index, event) => {
+                                  const entry = untrack(rows)[index]?.entry;
+                                  if (entry != null) {
+                                    onItemLeave(entry, index)(event);
+                                  }
+                                },
+                                itemBoundaries,
+                              );
+                              const inactiveRows = createMemo(
+                                (): ReadonlyArray<ScatterPointRow> => {
+                                  const active = activeRows()[0];
+                                  return active == null
+                                    ? rows()
+                                    : rows().filter((row) => row !== active);
+                                },
+                              );
+                              return (
+                                <Layer>
+                                  <ScatterLine
+                                    points={frame().items}
+                                    line={merged.line}
+                                    lineType={merged.lineType}
+                                    lineJointType={merged.lineJointType}
+                                    scatterSvgProps={scatterSvgProps()}
+                                  />
+                                  {/* Keyed by index: the points are new objects in every frame, and
+                                    their elements must stay mounted while they animate. */}
+                                  <For each={inactiveRows()} keyed={(row) => row.index}>
+                                    {(row) => (
+                                      <Point
+                                        row={row()}
+                                        active={false}
+                                        boundary={boundaryOf(untrack(row).index)}
+                                      />
+                                    )}
+                                  </For>
+                                  {/* The active one in its own layer, as recharts wraps it in a ZIndexLayer (keyed like the others). */}
+                                  <For each={activeRows()} keyed={(row) => row.index}>
+                                    {(row) => (
+                                      <ZIndexLayer zIndex={DefaultZIndexes.activeDot}>
+                                        <Point
+                                          row={row()}
+                                          active
+                                          boundary={boundaryOf(untrack(row).index)}
+                                        />
+                                      </ZIndexLayer>
+                                    )}
+                                  </For>
+                                </Layer>
+                              );
+                            }}
                           />
                           <LabelListFromLabelProp label={merged.label} />
                         </Layer>
