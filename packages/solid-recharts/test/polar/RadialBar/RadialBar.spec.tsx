@@ -38,6 +38,7 @@ import {
   selectPolarGraphicalItemAxisTicks,
 } from "../../../src/state/selectors/polarScaleSelectors";
 import {
+  pickMaxBarSize,
   selectBandSizeOfPolarAxis,
   selectPolarBarBandSize,
   selectPolarBarPosition,
@@ -193,6 +194,11 @@ describe("<RadialBar />", () => {
     it("should select barBandSize", () => {
       const { spy } = renderTestCase((state) => selectBandSizeOfPolarAxis(state, 0, 0));
       expectLastCalledWith(spy, 32.666666666666664);
+    });
+
+    it("should pick childMaxBarSize", () => {
+      const { spy } = renderTestCase((state) => pickMaxBarSize(state, 0, 0, radialBarSettings));
+      expectLastCalledWith(spy, undefined);
     });
 
     it("should select selectRootMaxBarSize", () => {

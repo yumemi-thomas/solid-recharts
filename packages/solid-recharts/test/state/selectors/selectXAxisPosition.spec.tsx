@@ -8,7 +8,8 @@ import {
 import { defaultAxisId } from "../../../src/state/cartesianAxisSlice";
 
 /*
- * Ported from recharts 3.8.1 test/state/selectors/selectXAxisPosition.spec.tsx.
+ * Ported from recharts 3.8.1 test/state/selectors/selectXAxisPosition.spec.tsx; checked against
+ * 3.11.3, which has the same cases.
  * The "should be stable between renders" test is omitted — reselect reference
  * stability is N/A in this no-reselect Solid rewrite (see selectorTestHelpers
  * header and the test-porting-tier1-tier2-done memory).
