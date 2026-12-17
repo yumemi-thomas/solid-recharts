@@ -1,5 +1,5 @@
 node_modules
-vendor/
+/vendor/
 app/dev/dist/
 packages/solid-recharts/dist/
 # copied from the root README by the package build

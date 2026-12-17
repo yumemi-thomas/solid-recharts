@@ -95,13 +95,15 @@ export default defineConfig({
   },
 
   // Oxfmt (`vp fmt` / `vp check`): keep the formatter out of the vendored recharts
-  // reference (its `www/` app has unresolved imports that abort `vp check`) and
+  // reference (its `www/` app has unresolved imports that abort `vp check`), the
+  // d3-shape modules the library vendors (copied unchanged: see their README) and
   // build output. ignorePatterns here mirrors the lint ignore below.
   // *.gen.ts files are tool-generated (e.g. TanStack Router's routeTree.gen.ts in
   // app/docs) — reformatting them just creates churn against the generator.
   fmt: {
     ignorePatterns: [
       "vendor/**",
+      "packages/solid-recharts/src/vendor/**",
       "**/dist/**",
       "node_modules/**",
       "scripts/**",
@@ -127,6 +129,7 @@ export default defineConfig({
     // *.gen.ts files are tool-generated (see the fmt ignore above).
     ignorePatterns: [
       "vendor/**",
+      "packages/solid-recharts/src/vendor/**",
       "**/dist/**",
       "node_modules/**",
       "scripts/**",

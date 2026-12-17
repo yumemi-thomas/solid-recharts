@@ -261,12 +261,12 @@ importers:
       '@types/d3-shape':
         specifier: ^3.2.0
         version: 3.2.0
+      d3-path:
+        specifier: ^3.1.0
+        version: 3.1.1
       d3-scale:
         specifier: ^4.0.2
         version: 4.0.3
-      d3-shape:
-        specifier: ^3.2.0
-        version: 3.2.1
       solid-js:
         specifier: ^2.0.0
         version: 2.0.5
@@ -280,6 +280,9 @@ importers:
       axe-core:
         specifier: ^4.14.1
         version: 4.14.1
+      d3-shape:
+        specifier: ^3.2.0
+        version: 3.2.1
       vitest-axe:
         specifier: ^0.1.0
         version: 0.1.0(vitest@5.1.2)

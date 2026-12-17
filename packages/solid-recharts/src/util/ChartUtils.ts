@@ -6,16 +6,15 @@
 // Kept byte-identical so importers match the reference path (`./ChartUtils`).
 import { sortBy } from "./collectionUtils";
 import { get } from "./objectPath";
+import type { Series, SeriesPoint } from "d3-shape";
 import {
-  type Series,
-  type SeriesPoint,
   stack as shapeStack,
   stackOffsetExpand,
   stackOffsetNone,
   stackOffsetSilhouette,
   stackOffsetWiggle,
   stackOrderNone,
-} from "d3-shape";
+} from "../vendor/d3-shape";
 import { isNan, isNotNil, isNullish, isNumber, isNumOrStr } from "./DataUtils";
 import { getSliced } from "./getSliced";
 import { isWellBehavedNumber } from "./isWellBehavedNumber";

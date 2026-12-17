@@ -12,6 +12,7 @@ import { Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
+import type { SymbolType as D3SymbolType } from "d3-shape";
 import {
   symbol as shapeSymbol,
   symbolCircle,
@@ -21,8 +22,7 @@ import {
   symbolStar,
   symbolTriangle,
   symbolWye,
-  type SymbolType as D3SymbolType,
-} from "d3-shape";
+} from "../vendor/d3-shape";
 import { SymbolType } from "../util/types";
 import { isNumber, upperFirst } from "../util/DataUtils";
 import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";

@@ -1,5 +1,6 @@
 // Ported from recharts 3.11.3 src/fill/RechartsFill.ts.
 import type { JSX } from "@solidjs/web";
+import type { SymbolType as D3SymbolType } from "d3-shape";
 import {
   symbolCircle,
   symbolCross,
@@ -8,8 +9,7 @@ import {
   symbolStar,
   symbolTriangle,
   symbolWye,
-  type SymbolType as D3SymbolType,
-} from "d3-shape";
+} from "../vendor/d3-shape";
 import { getSymbolPath } from "./symbolPath";
 
 /**

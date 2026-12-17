@@ -19,15 +19,14 @@ import { Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { useShapeFill } from "../fill/fillDefinitions";
+import type { Area as D3AreaCurve, CurveFactory, Line as D3LineCurve } from "d3-shape";
 import {
   area as shapeArea,
-  type Area as D3AreaCurve,
   curveBasis,
   curveBasisClosed,
   curveBasisOpen,
   curveBumpX,
   curveBumpY,
-  type CurveFactory,
   curveLinear,
   curveLinearClosed,
   curveMonotoneX,
@@ -37,8 +36,7 @@ import {
   curveStepAfter,
   curveStepBefore,
   line as shapeLine,
-  type Line as D3LineCurve,
-} from "d3-shape";
+} from "../vendor/d3-shape";
 import { isNumber, upperFirst } from "../util/DataUtils";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";

@@ -200,12 +200,12 @@ importers:
       '@tanstack/solid-start':
         specifier: 2.0.0-rc.12
         version: 2.0.0-rc.12(@solidjs/web@2.0.5(solid-js@2.0.5))(rolldown@1.5.0)(rollup@4.61.1)(solid-js@2.0.5)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0))
+      d3-path:
+        specifier: ^3.1.1
+        version: 3.1.1
       d3-scale:
         specifier: ^4.0.3
         version: 4.0.3
-      d3-shape:
-        specifier: ^3.2.1
-        version: 3.2.1
       shiki:
         specifier: ^4.6.1
         version: 4.6.1
@@ -1302,10 +1302,6 @@ packages:
 
   d3-scale@4.0.3:
     resolution: {integrity: sha512-66cWobCNzcMvlfoaDHCxuIv9TBUWG1BLOWdv9kHHFuCr1JdqAWPvTmsaEYDD5NRMyWZ5+7u0GqiCDfMXMqh3hg==}
-    engines: {node: '>=12'}
-
-  d3-shape@3.2.1:
-    resolution: {integrity: sha512-dm2o+lbKdzg9tY7GEag/dB9hcbodLfwkE/DkvqbELJXaMz0yKzWWhZqhbI7CKubukA7HnRyz0avdtvi7EPxPvw==}
     engines: {node: '>=12'}
 
   d3-time-format@4.1.0:
@@ -3131,10 +3127,6 @@ snapshots:
       d3-interpolate: 3.0.1
       d3-time: 3.1.0
       d3-time-format: 4.1.0
-
-  d3-shape@3.2.1:
-    dependencies:
-      d3-path: 3.1.1
 
   d3-time-format@4.1.0:
     dependencies:
