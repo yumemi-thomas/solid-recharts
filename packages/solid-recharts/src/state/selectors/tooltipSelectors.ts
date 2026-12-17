@@ -84,6 +84,7 @@ import {
 import { ActiveTooltipProps } from "../tooltipSlice";
 import { ChartData } from "../chartDataSlice";
 import { selectChartDataWithIndexes } from "./dataSelectors";
+import { shallowEqual } from "../../util/ShallowEqual";
 import { isNotNil } from "../../util/DataUtils";
 import { isWellBehavedNumber } from "../../util/isWellBehavedNumber";
 import { RechartsScale, rechartsScaleFactory } from "../../util/scale/RechartsScale";
@@ -95,6 +96,7 @@ import {
 } from "../tooltipSlice";
 import { TooltipTrigger } from "../../chart/types";
 import { RenderableAxisType, selectTooltipAxisType } from "./selectTooltipAxisType";
+import { createSelector } from "../createSelector";
 import { selectTooltipAxisId } from "./selectTooltipAxisId";
 import { selectTooltipState } from "./selectTooltipState";
 import { selectTooltipPayloadSearcher } from "./selectTooltipPayloadSearcher";
@@ -230,15 +232,14 @@ const selectTooltipNiceTicks = (state: RechartsRootState): ReadonlyArray<number>
     selectTooltipAxisRealScaleType(state),
   );
 
-export const selectTooltipAxisDomainIncludingNiceTicks = (
+export const selectTooltipAxisDomainIncludingNiceTicks: (
   state: RechartsRootState,
-): NumberDomain | CategoricalDomain | undefined =>
-  combineAxisDomainWithNiceTicks(
-    selectTooltipAxis(state),
-    selectTooltipAxisDomain(state),
-    selectTooltipNiceTicks(state),
-    selectTooltipAxisType(state),
-  );
+) => NumberDomain | CategoricalDomain | undefined = createSelector(
+  [selectTooltipAxis, selectTooltipAxisDomain, selectTooltipNiceTicks, selectTooltipAxisType],
+  combineAxisDomainWithNiceTicks,
+  // The domain and the nice ticks are new arrays on every read.
+  { resultEqualityCheck: shallowEqual },
+);
 
 const selectTooltipAxisPredicate = (
   state: RechartsRootState,
@@ -257,18 +258,6 @@ export const selectAllGraphicalItemsSettings = (
 export const selectTooltipGraphicalItemsData = (state: RechartsRootState): ChartData =>
   combineGraphicalItemsData(selectAllGraphicalItemsSettings(state));
 
-export const selectTooltipAxisScale = (state: RechartsRootState): RechartsScale | undefined =>
-  selectAxisScale(state, selectTooltipAxisType(state), selectTooltipAxisId(state), NOT_PANORAMA) ??
-  // Pie does not set the domain of its axes, but its Tooltip still indexes the data entries.
-  rechartsScaleFactory(
-    combineConfiguredScale(
-      selectTooltipAxis(state),
-      selectTooltipAxisRealScaleType(state),
-      selectTooltipAxisDomainIncludingNiceTicks(state),
-      selectTooltipAxisRangeWithReverse(state),
-    ),
-  );
-
 export const selectTooltipAxisRealScaleType = (
   state: RechartsRootState,
 ): RechartsScaleType | undefined =>
@@ -277,6 +266,30 @@ export const selectTooltipAxisRealScaleType = (
 
 const selectTooltipAxisRange = (state: RechartsRootState): AxisRange | undefined =>
   selectAxisRange(state, selectTooltipAxisType(state), selectTooltipAxisId(state), NOT_PANORAMA);
+
+export const selectTooltipAxisRangeWithReverse: (
+  state: RechartsRootState,
+) => AxisRange | undefined = createSelector(
+  [selectTooltipAxis, selectTooltipAxisRange],
+  combineAxisRangeWithReverse,
+);
+
+// Pie does not set the domain of its axes, but its Tooltip still indexes the data entries.
+const selectTooltipAxisScaleWithoutItems: (state: RechartsRootState) => RechartsScale | undefined =
+  createSelector(
+    [
+      selectTooltipAxis,
+      selectTooltipAxisRealScaleType,
+      selectTooltipAxisDomainIncludingNiceTicks,
+      selectTooltipAxisRangeWithReverse,
+    ],
+    (axis, realScaleType, domain, range) =>
+      rechartsScaleFactory(combineConfiguredScale(axis, realScaleType, domain, range)),
+  );
+
+export const selectTooltipAxisScale = (state: RechartsRootState): RechartsScale | undefined =>
+  selectAxisScale(state, selectTooltipAxisType(state), selectTooltipAxisId(state), NOT_PANORAMA) ??
+  selectTooltipAxisScaleWithoutItems(state);
 
 const selectTooltipDuplicateDomain = (
   state: RechartsRootState,
@@ -357,20 +370,6 @@ const combineTicksOfTooltipAxis = (
     })
     .filter(isNotNil);
 };
-
-export const selectTooltipAxisTicks = (
-  state: RechartsRootState,
-): ReadonlyArray<TickItem> | undefined =>
-  combineTicksOfTooltipAxis(
-    selectChartLayout(state),
-    selectTooltipAxis(state),
-    selectTooltipAxisRealScaleType(state),
-    selectTooltipAxisScale(state),
-    selectTooltipAxisRangeWithReverse(state),
-    selectTooltipDuplicateDomain(state),
-    selectTooltipCategoricalDomain(state),
-    selectTooltipAxisType(state),
-  );
 
 // ---------------------------------------------------------------------------
 // Public parameterized selectors (consumed by <Tooltip>). Settings come in as
@@ -492,10 +491,22 @@ export const selectIsTooltipActive = (
 // recharts' combineActiveProps is deferred with the polar vertical.
 // ---------------------------------------------------------------------------
 
-export const selectTooltipAxisRangeWithReverse = (
+// Memoized, as in recharts: the synchronisation tells by reference whether the ticks have changed.
+export const selectTooltipAxisTicks: (
   state: RechartsRootState,
-): AxisRange | undefined =>
-  combineAxisRangeWithReverse(selectTooltipAxis(state), selectTooltipAxisRange(state));
+) => ReadonlyArray<TickItem> | undefined = createSelector(
+  [
+    selectChartLayout,
+    selectTooltipAxis,
+    selectTooltipAxisRealScaleType,
+    selectTooltipAxisScale,
+    selectTooltipAxisRangeWithReverse,
+    selectTooltipDuplicateDomain,
+    selectTooltipCategoricalDomain,
+    selectTooltipAxisType,
+  ],
+  combineTicksOfTooltipAxis,
+);
 
 export const selectOrderedTooltipTicks = (
   state: RechartsRootState,

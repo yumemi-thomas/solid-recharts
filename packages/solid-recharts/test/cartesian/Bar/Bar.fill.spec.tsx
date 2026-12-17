@@ -1,7 +1,4 @@
 // Ported from recharts 3.11.3 test/cartesian/Bar/Bar.fill.spec.tsx.
-//
-// N/A: "should not pass the fill object to a custom legend icon". This port has no `legendIcon`, it is a
-// React element that upstream clones.
 import { untrack } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "@solidjs/testing-library";
@@ -9,6 +6,7 @@ import {
   Bar,
   BarChart,
   BarShapeProps,
+  DefaultLegendContent,
   Legend,
   RechartsFill,
   RechartsFillDefinitionProps,
@@ -319,6 +317,28 @@ describe("Bar with a fill object", () => {
       "fill",
       `url(#${patternElement.id})`,
     );
+  });
+
+  it("should not pass the fill object to a custom legend icon", () => {
+    const legendIcon = vi.fn(() => <circle class="custom-icon" fill="red" />);
+    const { container } = render(() => (
+      <svg>
+        <DefaultLegendContent
+          payload={[
+            {
+              value: "uv",
+              color: "blue",
+              fill: { color: "blue", definition: pattern(patterns.dots) },
+              legendIcon,
+            },
+          ]}
+        />
+      </svg>
+    ));
+
+    expect(container.querySelector(".custom-icon")).toHaveAttribute("fill", "red");
+    expect(legendIcon).toHaveBeenCalledTimes(1);
+    expect(legendIcon).toHaveBeenLastCalledWith({ value: "uv", color: "blue" });
   });
 });
 

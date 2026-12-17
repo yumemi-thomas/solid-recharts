@@ -3,8 +3,7 @@
 // Solid 2.0 port of the CSS-transition render-prop driver, on the v3.9 engine
 // (CSSTransitionAnimation handle + injectable AnimationController). Deviations:
 //   - `resolveDefaultProps` → per-prop `?? default` accessors.
-//   - `useState` → `createSignal`; the `initialized` `useRef` → a `createSignal`
-//     flipped in the start effect and read reactively in the render memo.
+//   - `useState` → `createSignal`.
 //   - `usePrefersReducedMotion()` returns an Accessor → call it.
 //   - the `useEffect` → two-arg `createEffect(compute, apply)`; cleanup returned
 //     from the apply phase.
@@ -82,7 +81,8 @@ export function CSSTransitionAnimate(props: CSSTransitionAnimateProps): JSX.Elem
   const [style, setStyle] = createSignal<string>(
     untrack(() => (isActive() ? props.from : props.to)),
   );
-  const [initialized, setInitialized] = createSignal(false);
+  // Not a signal: the transition appears with the next style, not as a render of its own.
+  let initialized = false;
 
   // Start (and clean up) the animation when its inputs change. `onStart` closes over
   // the already-read `deps.from` (reading props.from when the controller invokes it
@@ -106,7 +106,7 @@ export function CSSTransitionAnimate(props: CSSTransitionAnimateProps): JSX.Elem
       if (!deps.active || !deps.canBegin) {
         return undefined;
       }
-      setInitialized(true);
+      initialized = true;
       const onStart = (): void => {
         setStyle(deps.from);
         deps.onStart();
@@ -136,10 +136,11 @@ export function CSSTransitionAnimate(props: CSSTransitionAnimateProps): JSX.Elem
     if (!canBegin()) {
       return { [props.attributeName]: props.from };
     }
-    if (initialized()) {
+    const currentStyle = style();
+    if (initialized) {
       return {
         transition: getTransitionVal([props.attributeName], duration(), easing()),
-        [props.attributeName]: style(),
+        [props.attributeName]: currentStyle,
       };
     }
     return { [props.attributeName]: props.from };

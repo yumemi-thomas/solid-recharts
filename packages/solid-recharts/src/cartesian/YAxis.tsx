@@ -3,6 +3,7 @@
 // Registration + visual — see XAxis.tsx for the Solid deviations (registration
 // via createEffect + defaults resolved like recharts' resolveDefaultProps); the
 // visual `<CartesianAxis>` IS rendered at the bottom of this file.
+import { type ItemEventHandlers } from "../util/adaptEventsOfChild";
 import { createEffect, createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -17,21 +18,19 @@ import {
 import {
   implicitYAxis,
   selectTicksOfAxis,
+  selectRenderedTicksOfAxis,
   selectYAxisPosition,
+  selectYAxisSettingsNoDefaults,
   selectYAxisSize,
 } from "../state/selectors/axisSelectors";
-import {
-  type AxisSvgProps,
-  CartesianAxis,
-  type CartesianAxisProps,
-  type CartesianTickEventHandler,
-} from "./CartesianAxis";
+import { type AxisSvgProps, CartesianAxis, type CartesianAxisProps } from "./CartesianAxis";
 import { getCalculatedYAxisWidth } from "../util/YAxisUtils";
-import { createAxisElementRef, mountedElement, readLabel } from "./axisLabelRef";
+import { createAxisElementRef, labelsToMeasure, mountedElement, readLabel } from "./axisLabelRef";
 import { isLabelContentAFunction } from "../component/Label";
 import type { ImplicitLabelType } from "../component/Label";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useCartesianChartLayout } from "../context/chartLayoutContext";
+import { selectAxisViewBox } from "../state/selectors/selectChartOffsetInternal";
 import { getAxisTypeBasedOnLayout } from "../util/getAxisTypeBasedOnLayout";
 import {
   AxisDomain,
@@ -48,12 +47,13 @@ import {
   TickProp,
 } from "../util/types";
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
+import { DEFAULT_Y_AXIS_WIDTH } from "../util/Constants";
 import { registerInStore } from "../state/registerInStore";
 
-export interface YAxisProps<DataPointType = unknown, DataValueType = unknown> extends Omit<
-  AxisSvgProps,
-  "width" | "orientation" | "scale" | "type"
-> {
+export interface YAxisProps<DataPointType = unknown, DataValueType = unknown>
+  extends
+    Omit<AxisSvgProps, "width" | "orientation" | "scale" | "type">,
+    ItemEventHandlers<CartesianTickItem> {
   yAxisId?: string | number;
   type?: AxisDomainTypeInput;
   dataKey?: DataKey<DataPointType, DataValueType>;
@@ -97,18 +97,6 @@ export interface YAxisProps<DataPointType = unknown, DataValueType = unknown> ex
   tickMargin?: number;
   /** @defaultValue 500 */
   zIndex?: number;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: CartesianTickEventHandler<MouseEvent>;
-  onMouseEnter?: CartesianTickEventHandler<MouseEvent>;
-  onMouseLeave?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOver?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOut?: CartesianTickEventHandler<MouseEvent>;
-  onMouseMove?: CartesianTickEventHandler<MouseEvent>;
-  onMouseDown?: CartesianTickEventHandler<MouseEvent>;
-  onMouseUp?: CartesianTickEventHandler<MouseEvent>;
-  onTouchStart?: CartesianTickEventHandler<TouchEvent>;
-  onTouchMove?: CartesianTickEventHandler<TouchEvent>;
-  onTouchEnd?: CartesianTickEventHandler<TouchEvent>;
   niceTicks?: NiceTicksAlgorithm;
   /** Axis title — string/number/object/function/`true`, or a `<Label>` child. */
   label?: ImplicitLabelType;
@@ -162,9 +150,23 @@ function YAxisAutoWidth(props: {
   labelElement: SVGTextElement | undefined;
 }): JSX.Element {
   const store = useAppStore();
+  const hasChartData = useAppSelector((state) => Boolean(state.chartData.chartData?.length));
+  const renderedTicks = useAppSelector((state) =>
+    selectRenderedTicksOfAxis(state, "yAxis", props.axisId),
+  );
+  createEffect(
+    // Without data the axis is measured as 0 and hidden, so start again from the default size.
+    () => (hasChartData() ? props.axisId : undefined),
+    (id) => {
+      if (id !== undefined) {
+        store?.actions.cartesianAxis.updateYAxisWidth({ id, width: DEFAULT_Y_AXIS_WIDTH });
+      }
+    },
+  );
   createEffect(
     () => ({
       ticks: props.ticks,
+      renderedTickCount: renderedTicks()?.length,
       size: props.size,
       id: props.axisId,
       tickSize: props.tickSize,
@@ -175,11 +177,8 @@ function YAxisAutoWidth(props: {
       tickLabels: props.tickLabels,
     }),
     (inputs) => {
-      const tickNodes = mountedElement(inputs.tickLabels)?.getElementsByClassName(
-        "recharts-cartesian-axis-tick-value",
-      );
-      // An axis without ticks, for example before the data arrives, keeps its last size.
-      if (tickNodes == null || tickNodes.length === 0) {
+      const tickNodes = labelsToMeasure(inputs.renderedTickCount, inputs.tickLabels);
+      if (tickNodes === undefined) {
         return;
       }
       const updatedYAxisWidth = getCalculatedYAxisWidth({
@@ -265,18 +264,17 @@ export function YAxis<DataPointType = unknown, DataValueType = unknown>(
     );
   }
 
-  // Visual: render the <CartesianAxis>. Never inside a Brush panorama.
   const isPanorama = useIsPanorama();
+  const viewBox = useAppSelector(selectAxisViewBox);
   const position = useAppSelector((state) => selectYAxisPosition(state, yAxisId()));
   const size = useAppSelector((state) => selectYAxisSize(state, yAxisId()));
   const ticks = useAppSelector((state) => selectTicksOfAxis(state, "yAxis", yAxisId(), isPanorama));
+  // The store settings win over the props: when two axes share an ID, both draw what the chart uses.
+  const settings = useAppSelector((state) => selectYAxisSettingsNoDefaults(state, yAxisId()));
   const axisRender = createMemo(() => {
     const p = position();
     const s = size();
-    // Deviation: recharts gates the axis render only on size+position (the registered
-    // axis settings), NOT on ticks — a data-less axis still draws the Layer + axis line
-    // with an empty tick set. Mirror that: fall back to `[]` when no scale/ticks resolve.
-    if (p == null || s == null) {
+    if (p == null || s == null || settings() == null) {
       return null;
     }
     return { position: p, size: s, ticks: ticks() ?? [] };
@@ -287,7 +285,7 @@ export function YAxis<DataPointType = unknown, DataValueType = unknown>(
   const axisProps = omit(props, "children", "dataKey", "domain", "width", "scale", "ticks", "type");
 
   return (
-    <Show when={!isPanorama && !hide() && axisRender()}>
+    <Show when={axisRender()}>
       {(ar) => (
         <>
           <CartesianAxis
@@ -306,16 +304,19 @@ export function YAxis<DataPointType = unknown, DataValueType = unknown>(
             }}
             width={ar().size.width}
             height={ar().size.height}
-            orientation={orientation()}
+            viewBox={viewBox()}
+            hide={settings()?.hide}
+            name={settings()?.name}
+            orientation={settings()?.orientation}
             ticks={ar().ticks}
-            tick={tick()}
-            tickFormatter={tickFormatter()}
-            interval={withDefault(props.interval, yAxisDefaultProps.interval)}
-            minTickGap={withDefault(props.minTickGap, yAxisDefaultProps.minTickGap)}
-            unit={unit()}
-            mirror={mirror()}
-            padding={withDefault(props.padding, yAxisDefaultProps.padding)}
-            angle={withDefault(props.angle, yAxisDefaultProps.angle)}
+            tick={settings()?.tick}
+            tickFormatter={settings()?.tickFormatter}
+            interval={settings()?.interval}
+            minTickGap={settings()?.minTickGap}
+            unit={settings()?.unit}
+            mirror={settings()?.mirror}
+            padding={settings()?.padding}
+            angle={settings()?.angle}
           >
             {props.children}
           </CartesianAxis>

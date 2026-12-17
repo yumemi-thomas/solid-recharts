@@ -1,12 +1,5 @@
-// Tier-B port of recharts 3.8.1 test/container/chartDimensions.spec.tsx ("simple
-// chart" section). Deviations:
-//   - `<Line>`, `<Brush>`, and `data` are omitted (Line/Brush not ported yet);
-//     none of the asserted dimensions/offset/clipPath values depend on them.
-//   - the hook-spy harness (createSelectorTestCase) is the Solid version, which
-//     spies hook/selector VALUES (our hooks return Accessors).
-//   - `toHaveBeenCalledTimes(...)` render-count assertions are dropped (they're
-//     coupled to React's render cycle, which Solid has no equivalent of); the
-//     VALUE assertions (`toHaveBeenCalledWith` / last-called) are the parity signal.
+// Ported from recharts 3.11.3 test/container/chartDimensions.spec.tsx. Only the counts that depend on
+// React's render cycle are left out.
 import { describe, it, expect } from "vitest";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { Brush, Line, LineChart } from "../../src";
@@ -32,10 +25,12 @@ describe("Chart dimensions", () => {
       <LineChart
         width={100}
         height={200}
+        data={PageData}
         margin={{ top: 11, right: 12, bottom: 13, left: 14 }}
         title="Line Chart"
         desc="This is a line chart"
       >
+        <Line dataKey="uv" />
         {props.children}
       </LineChart>
     ));
@@ -89,17 +84,15 @@ describe("Chart dimensions", () => {
       expect(rect).toHaveAttribute("height", "176");
     });
 
-    it("selects brush dimensions from the offset (height 0 with no Brush)", () => {
-      // With no <Brush>, height stays 0, but x/y/width are still derived from the
-      // chart offset: x=left(14), width=plot width(74), y just below the plot area
-      // (top 11 + height 176 + brushBottom 13 − margin.bottom 13 = 187).
+    it("should select all brush dimensions = 0", () => {
       const { spy } = renderTestCase(selectBrushDimensions);
       expect(spy).toHaveBeenLastCalledWith({
         height: 0,
-        width: 74,
-        x: 14,
-        y: 187,
+        width: 0,
+        x: 0,
+        y: 0,
       });
+      expect(spy).toHaveBeenCalledTimes(1);
     });
 
     it("should render one root Surface", () => {

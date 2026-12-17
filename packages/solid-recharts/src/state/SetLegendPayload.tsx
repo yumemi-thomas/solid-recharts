@@ -4,9 +4,11 @@
 // → createEffect (add/replace) + onCleanup (remove), the effect-dispatch idiom; an
 // explicit `id` prop (the graphical item's id) keys the entry so replace/remove are
 // proxy-safe (recharts matches the array by reference, which Solid stores break).
-// `SetPolarLegendPayload` lands with the polar vertical. Returns nothing.
+// Returns nothing.
+import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { useAppStore } from "./hooks";
+import { selectChartLayout } from "../context/chartLayoutContext";
+import { useAppSelector, useAppStore } from "./hooks";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { LegendPayload } from "../component/DefaultLegendContent";
 import { registerInStore } from "./registerInStore";
@@ -39,4 +41,17 @@ export function SetLegendPayload(props: {
   }
 
   return null;
+}
+
+/** A polar item inside a cartesian chart does not render, so it has no legend either. */
+export function SetPolarLegendPayload(props: {
+  id: string;
+  legendPayload: ReadonlyArray<LegendPayload>;
+}): JSX.Element {
+  const layout = useAppSelector(selectChartLayout);
+  return (
+    <Show when={layout() === "centric" || layout() === "radial"}>
+      <SetLegendPayload id={props.id} legendPayload={props.legendPayload} />
+    </Show>
+  );
 }

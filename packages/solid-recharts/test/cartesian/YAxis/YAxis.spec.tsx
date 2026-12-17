@@ -358,11 +358,38 @@ describe("<YAxis />", () => {
     });
   });
 
-  // SKIP: parity gap — YAxisProps has no `onClick`/tick-click handler in this port
-  // (verified: `grep onClick src/cartesian/YAxis.tsx` → none). The tick click event
-  // contract (data/index/event passed to onClick) is unimplemented.
   it("Should pass data, index, and event to the onClick event handler", () => {
-    // intentionally empty — see skip comment above.
+    const onClickFn = vi.fn();
+    const { container } = render(() => (
+      <AreaChart width={600} height={400} data={data}>
+        <YAxis type="number" stroke="#ff7300" ticks={[0, 400, 800, 1200]} onClick={onClickFn} />
+        <Area dataKey="uv" stroke="#ff7300" fill="#ff7300" />
+      </AreaChart>
+    ));
+    const ticksGroup = container.getElementsByClassName("recharts-cartesian-axis-tick-label");
+    expect(ticksGroup).toHaveLength(4);
+
+    const firstTick = ticksGroup[0]!;
+
+    const eventData = {
+      coordinate: 395,
+      isShow: true,
+      offset: 0,
+      tickCoord: 395,
+      value: 0,
+      index: 0,
+    };
+    const eventIndex = 0;
+    const eventExpect = expect.objectContaining({
+      type: "click",
+      pageX: 0,
+      pageY: 0,
+      target: expect.any(Object),
+    });
+
+    // click
+    fireEvent.click(firstTick);
+    expect(onClickFn).toHaveBeenCalledWith(eventData, eventIndex, eventExpect);
   });
 
   it("Renders axis based on specified domain when data overflow is allowed", () => {
@@ -649,11 +676,7 @@ describe("<YAxis />", () => {
           <Comp spy={spy} />
         </BarChart>
       ));
-      // PARITY GAP (rendering only): the published settings (the subject of this test)
-      // are asserted below. recharts asserts `.yAxis` is visible; this port gates the
-      // axis Layer on a resolvable domain, so a data-less chart renders no `.yAxis`.
-      // We assert the chart surface mounted instead.
-      expect(container.querySelector(".recharts-surface")).toBeVisible();
+      expect(container.querySelector(".yAxis")).toBeVisible();
       const expectedSettings: YAxisSettings = {
         angle: 17,
         minTickGap: 8,

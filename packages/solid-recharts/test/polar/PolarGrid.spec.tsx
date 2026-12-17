@@ -37,7 +37,10 @@ import {
   selectPolarGridRadii,
 } from "../../src/state/selectors/polarGridSelectors";
 import { expectLastCalledWithScale } from "../helper/expectScale";
-import { selectPolarNiceTicks } from "../../src/state/selectors/polarSelectors";
+import {
+  selectPolarAppliedValues,
+  selectPolarNiceTicks,
+} from "../../src/state/selectors/polarSelectors";
 import type { TickItem } from "../../src/util/types";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 
@@ -590,6 +593,12 @@ describe("<PolarGrid />", () => {
       expectLastCalledWith(spy, undefined);
     });
 
+    // Upstream reads `selectAllPolarAppliedNumericalValues`, which only its test uses.
+    it("should select all polar applied values", () => {
+      const { spy } = renderTestCase((state) => selectPolarAppliedValues(state, "radiusAxis", 0));
+      expectLastCalledWith(spy, [{ value: 3 }, { value: 7 }, { value: 9 }, { value: 1 }]);
+    });
+
     it("should select radius axis ticks", () => {
       const { spy } = renderTestCase((state) =>
         selectPolarAxisTicks(state, "radiusAxis", 0, false),
@@ -752,6 +761,21 @@ describe("<PolarGrid />", () => {
         </RadialBarChart>
       );
     }
+
+    describe("when angleAxisId=undefined", () => {
+      it("should not render any lines or polygons or circles", () => {
+        const { container } = render(() => (
+          <RadialBarChartWithMultipleAxesWrapper>
+            <PolarGrid />
+          </RadialBarChartWithMultipleAxesWrapper>
+        ));
+        flush();
+
+        expectPolarGridLines(container, []);
+        expectPolarGridPolygons(container, []);
+        expectPolarGridCircles(container, []);
+      });
+    });
 
     describe('when angleAxisId="axis-pv"', () => {
       const renderTestCase = createSelectorTestCase((props) => (

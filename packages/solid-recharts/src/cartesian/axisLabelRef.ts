@@ -32,6 +32,25 @@ export function mountedElement<T extends Element>(element: T | undefined): T | u
 }
 
 /**
+ * The tick labels that `height="auto"` / `width="auto"` measures.
+ * - `undefined` while the labels, or the axis itself, are not rendered yet: there is nothing to decide
+ * - `null` if the axis never had labels. Its size becomes zero, and that hides the axis.
+ * - empty once the labels are gone. The axis line and the axis label stay.
+ */
+export function labelsToMeasure(
+  renderedTickCount: number | undefined,
+  labels: SVGGElement | undefined,
+): ArrayLike<Element> | null | undefined {
+  if (renderedTickCount == null) {
+    return undefined;
+  }
+  if (renderedTickCount === 0) {
+    return labels == null ? null : [];
+  }
+  return mountedElement(labels)?.getElementsByClassName("recharts-cartesian-axis-tick-value");
+}
+
+/**
  * Reads every field of an object label, so that an effect that measures the label runs again
  * when one of them changes while the object stays the same (a reactive `value` that becomes null).
  */

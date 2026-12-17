@@ -364,6 +364,18 @@ export interface SVGTouchPointer {
 export type MousePointer = HTMLMousePointer | SVGMousePointer;
 export type TouchPointer = HTMLTouchPointer | SVGTouchPointer;
 
+type WithPropsFirst<Handler, Props> =
+  Extract<Handler, (event: never) => void> extends (event: infer E) => void
+    ? (props: Props, event: E) => void
+    : Handler;
+
+/** DOM attributes whose event handlers are called with the props of the component first, then the event. */
+export type AttributesWithProps<Attributes, Props> = {
+  [K in keyof Attributes]: K extends `on${string}`
+    ? WithPropsFirst<Attributes[K], Props>
+    : Attributes[K];
+} & { onDoubleClick?: (props: Props, event: MouseEvent) => void };
+
 /**
  * Coordinates relative to the top-left corner of the active element.
  * Also include scale which means that element that's scaled will return the same coordinates as element that's not scaled.

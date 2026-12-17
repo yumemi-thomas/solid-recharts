@@ -12,11 +12,9 @@ import { createEffect, createMemo, Show } from "solid-js";
 import { JSX, Portal } from "@solidjs/web";
 import {
   DefaultTooltipContent,
-  Formatter,
   NameType,
   Payload,
   Props as DefaultTooltipContentProps,
-  TooltipItemSorter,
   ValueType,
 } from "./DefaultTooltipContent";
 import { TooltipBoundingBox } from "./TooltipBoundingBox";
@@ -41,7 +39,10 @@ import {
 } from "../state/selectors/tooltipSelectors";
 import { useTooltipChartSynchronisation } from "../synchronisation/useChartSynchronisation";
 
-export type TooltipContentProps = TooltipProps & {
+export type TooltipContentProps<
+  TValue extends ValueType = ValueType,
+  TName extends NameType = NameType,
+> = TooltipProps<TValue, TName> & {
   label?: string | number;
   payload: TooltipPayload;
   coordinate: Coordinate | undefined;
@@ -50,7 +51,9 @@ export type TooltipContentProps = TooltipProps & {
   activeIndex: TooltipIndex | undefined;
 };
 
-export type ContentType = JSX.Element | ((props: TooltipContentProps) => JSX.Element);
+export type ContentType<TValue extends ValueType = ValueType, TName extends NameType = NameType> =
+  | JSX.Element
+  | ((props: TooltipContentProps<TValue, TName>) => JSX.Element);
 
 function defaultUniqBy(
   entry: Payload<ValueType, NameType>,
@@ -65,20 +68,21 @@ type PropertiesReadFromContext =
   | "label"
   | "accessibilityLayer";
 
-export type TooltipProps = Omit<DefaultTooltipContentProps, PropertiesReadFromContext> & {
+export type TooltipProps<
+  TValue extends ValueType = ValueType,
+  TName extends NameType = NameType,
+> = Omit<DefaultTooltipContentProps<TValue, TName>, PropertiesReadFromContext> & {
   active?: boolean;
   allowEscapeViewBox?: AllowInDimension;
   animationDuration?: AnimationDuration;
   animationEasing?: EasingInput;
   axisId?: AxisId;
-  content?: ContentType;
+  content?: ContentType<TValue, TName>;
   cursor?: CursorDefinition;
   defaultIndex?: number | TooltipIndex;
   filterNull?: boolean;
-  formatter?: Formatter;
   includeHidden?: boolean;
   isAnimationActive?: boolean | "auto";
-  itemSorter?: TooltipItemSorter;
   offset?: number | Coordinate;
   payloadUniqBy?: UniqueOption<TooltipPayloadEntry>;
   portal?: HTMLElement | null;
@@ -201,6 +205,9 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
     finalIsActive,
   );
 
+  // Read once: an inline element is created again on every read of the prop.
+  const content = createMemo(() => props.content);
+
   const finalPayload = createMemo<TooltipPayload>(() => {
     if (!finalIsActive()) {
       return emptyPayload;
@@ -253,12 +260,12 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
           const contentProps = (): TooltipContentProps => ({
             accessibilityLayer: accessibilityLayer(),
             active: finalIsActive(),
-            activeIndex: activeState()?.activeIndex ?? undefined,
+            activeIndex: activeState()?.activeIndex,
             allowEscapeViewBox: merged.allowEscapeViewBox,
             animationDuration: merged.animationDuration,
             animationEasing: merged.animationEasing,
             axisId: merged.axisId,
-            content: merged.content,
+            content: content(),
             contentStyle: merged.contentStyle,
             coordinate: coordinate(),
             cursor: merged.cursor,
@@ -301,7 +308,7 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
                 innerRef={updateBoundingBox}
                 hasPortalFromProps={Boolean(props.portal)}
               >
-                {renderContent(merged.content, contentProps())}
+                {renderContent(content(), contentProps())}
               </TooltipBoundingBox>
             </Portal>
           );

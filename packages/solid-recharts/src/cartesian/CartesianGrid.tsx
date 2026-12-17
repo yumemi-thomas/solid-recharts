@@ -558,19 +558,28 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
 
   /** The props passed to a custom line function. */
   const lineItemProps = (
+    direction: "horizontal" | "vertical",
     index: number,
     coords: { x1: number; y1: number; x2: number; y2: number },
   ): GridLineTypeFunctionProps => {
     const g = geom();
+    // As in recharts, a line gets the computed points of its own direction only, and the
+    // non-SVG grid props that were set.
+    const { horizontalCoordinatesGenerator, verticalCoordinatesGenerator } = merged;
+    const { horizontalValues, verticalValues } = merged;
     return {
       ...svgPropertiesNoEventsKeepCase({ ...themeProps() }),
+      ...(horizontalCoordinatesGenerator ? { horizontalCoordinatesGenerator } : {}),
+      ...(verticalCoordinatesGenerator ? { verticalCoordinatesGenerator } : {}),
+      ...(horizontalValues ? { horizontalValues } : {}),
+      ...(verticalValues ? { verticalValues } : {}),
       syncWithTicks: merged.syncWithTicks,
       horizontal: merged.horizontal,
       vertical: merged.vertical,
       horizontalFill: merged.horizontalFill,
       verticalFill: merged.verticalFill,
-      horizontalPoints: g.horizontalPoints,
-      verticalPoints: g.verticalPoints,
+      horizontalPoints: direction === "horizontal" ? g.horizontalPoints : merged.horizontalPoints,
+      verticalPoints: direction === "vertical" ? g.verticalPoints : merged.verticalPoints,
       x: g.x,
       y: g.y,
       width: g.width,
@@ -589,15 +598,25 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
   };
 
   // Computed up front: reading accessors inside a <For> child is an untracked read.
-  type GridLine = { x1: number; y1: number; x2: number; y2: number; custom: JSX.Element };
+  type GridLine = {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    isCustom: boolean;
+    custom: JSX.Element;
+  };
 
   const makeLine = (
+    direction: "horizontal" | "vertical",
     option: GridLineType,
     index: number,
-    coords: Omit<GridLine, "custom">,
+    coords: Omit<GridLine, "isCustom" | "custom">,
   ): GridLine => ({
     ...coords,
-    custom: typeof option === "function" ? option(lineItemProps(index, coords)) : undefined,
+    isCustom: typeof option === "function",
+    custom:
+      typeof option === "function" ? option(lineItemProps(direction, index, coords)) : undefined,
   });
 
   const horizontalLines = createMemo((): ReadonlyArray<GridLine> => {
@@ -607,7 +626,12 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
     }
     const g = geom();
     return g.horizontalPoints.map((point, index) =>
-      makeLine(horizontal, index, { x1: g.x, y1: point, x2: g.x + g.width, y2: point }),
+      makeLine("horizontal", horizontal, index, {
+        x1: g.x,
+        y1: point,
+        x2: g.x + g.width,
+        y2: point,
+      }),
     );
   });
 
@@ -618,12 +642,12 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
     }
     const g = geom();
     return g.verticalPoints.map((point, index) =>
-      makeLine(vertical, index, { x1: point, y1: g.y, x2: point, y2: g.y + g.height }),
+      makeLine("vertical", vertical, index, { x1: point, y1: g.y, x2: point, y2: g.y + g.height }),
     );
   });
 
-  const renderLine = (line: GridLine, option: () => GridLineType): JSX.Element =>
-    typeof option() === "function" ? (
+  const renderLine = (line: GridLine): JSX.Element =>
+    line.isCustom ? (
       line.custom
     ) : (
       <line {...lineAttributes()} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
@@ -635,8 +659,7 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
         isPositiveNumber(geom().width) &&
         isPositiveNumber(geom().height) &&
         isNumber(geom().x) &&
-        isNumber(geom().y) &&
-        !isPanorama
+        isNumber(geom().y)
       }
     >
       {/* ZIndexLayer INSIDE the gate <Show> (a Portal must not get a reactive
@@ -711,14 +734,12 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
           </Show>
           <Show when={horizontalLines().length > 0}>
             <g class="recharts-cartesian-grid-horizontal">
-              <For each={horizontalLines()}>
-                {(line) => renderLine(line, () => merged.horizontal)}
-              </For>
+              <For each={horizontalLines()}>{(line) => renderLine(line)}</For>
             </g>
           </Show>
           <Show when={verticalLines().length > 0}>
             <g class="recharts-cartesian-grid-vertical">
-              <For each={verticalLines()}>{(line) => renderLine(line, () => merged.vertical)}</For>
+              <For each={verticalLines()}>{(line) => renderLine(line)}</For>
             </g>
           </Show>
         </g>

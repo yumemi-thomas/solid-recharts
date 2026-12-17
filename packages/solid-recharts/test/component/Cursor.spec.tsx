@@ -3,18 +3,16 @@
 // Harness adaptations: React render → Solid render(() => …); standalone renders
 // pass `zIndex={0}` to opt out of the default z-index portal (exactly as the
 // reference spec does — no portal targets exist outside a real chart surface).
-// PERMANENT-N/A: the two
-// "should render a custom cursor" cases pass `cursor={<MyCustomCursor/>}` (a React
-// element relying on isValidElement/cloneElement) — `CursorDefinition` in the
-// Solid port is `boolean | Record<string, unknown>`, with no element form.
+// A custom cursor is a function here, because Solid cannot clone an element.
 import { describe, expect, it } from "vitest";
-import { flush } from "solid-js";
-import { render } from "@solidjs/testing-library";
+import { createEffect, createSignal, flush } from "solid-js";
+import { render, screen } from "@solidjs/testing-library";
 import {
   Cursor,
   CursorInternal,
   type CursorConnectedProps,
   type CursorProps,
+  type CustomCursorProps,
 } from "../../src/component/Cursor";
 import { Line, LineChart, Tooltip } from "../../src";
 import { DefaultZIndexes } from "../../src/zIndex/DefaultZIndexes";
@@ -102,6 +100,18 @@ describe("Cursor", () => {
       assertNotNull(cursor);
       expect(cursor).toBeVisible();
     });
+
+    it("should render a custom cursor", () => {
+      function MyCustomCursor() {
+        return <p>I am a cursor.</p>;
+      }
+      render(() => (
+        <svg width={100} height={100}>
+          <CursorInternal {...connectedProps} cursor={MyCustomCursor} coordinate={baseCoord} />
+        </svg>
+      ));
+      expect(screen.getByText("I am a cursor.")).toBeVisible();
+    });
   });
 
   describe("Connected component", () => {
@@ -149,6 +159,71 @@ describe("Cursor", () => {
       const cursor = container.querySelector(".recharts-sector");
       assertNotNull(cursor);
       expect(cursor).toBeVisible();
+    });
+
+    it("should render a custom cursor", () => {
+      function MyCustomCursor() {
+        return <p>I am a cursor.</p>;
+      }
+      render(() => (
+        <RechartsStoreProvider preloadedState={preloadedState}>
+          <svg width={100} height={100}>
+            <Cursor {...defaultProps} cursor={MyCustomCursor} coordinate={baseCoord} zIndex={0} />
+          </svg>
+        </RechartsStoreProvider>
+      ));
+      expect(screen.getByText("I am a cursor.")).toBeVisible();
+    });
+
+    it("should pass the props of the default cursor to a custom cursor, and update them", () => {
+      const received: CustomCursorProps[] = [];
+      const MyCustomCursor = (props: CustomCursorProps) => {
+        createEffect(
+          () => ({ ...props }),
+          (value) => {
+            received.push(value);
+          },
+        );
+        return <g class={props.class} />;
+      };
+      const [index, setIndex] = createSignal(0);
+      const { container } = render(() => (
+        <svg width={100} height={100}>
+          <CursorInternal
+            {...connectedProps}
+            chartName="BarChart"
+            layout="horizontal"
+            offset={{ ...emptyOffset, left: 5, top: 7, width: 90, height: 80 }}
+            tooltipAxisBandSize={20}
+            cursor={MyCustomCursor}
+            coordinate={{ x: 20 + index() * 20, y: 0 }}
+            index={String(index())}
+          />
+        </svg>
+      ));
+      flush();
+      const cursor = container.querySelector(".recharts-tooltip-cursor");
+      assertNotNull(cursor);
+      expect(received.at(-1)).toEqual({
+        ...emptyOffset,
+        left: 5,
+        top: 7,
+        class: "recharts-tooltip-cursor",
+        fill: "#ccc",
+        stroke: "#ccc",
+        pointerEvents: "none",
+        payload: [],
+        payloadIndex: "0",
+        x: 10,
+        y: 7.5,
+        width: 20,
+        height: 79,
+      });
+
+      setIndex(1);
+      flush();
+      expect(received.at(-1)).toEqual(expect.objectContaining({ x: 30, payloadIndex: "1" }));
+      expect(container.querySelector(".recharts-tooltip-cursor")).toBe(cursor);
     });
   });
 

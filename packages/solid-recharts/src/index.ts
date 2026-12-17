@@ -136,7 +136,7 @@ export type { TooltipProps } from "./component/Tooltip";
 export { Customized } from "./component/Customized";
 export type { CustomizedProps } from "./component/Customized";
 export { Cursor } from "./component/Cursor";
-export type { CursorProps, CursorDefinition } from "./component/Cursor";
+export type { CursorProps, CursorDefinition, CustomCursorProps } from "./component/Cursor";
 export { Text } from "./component/Text";
 export {
   Label,

@@ -2,7 +2,6 @@
 // Ported: geometry, barSize, maxBarSize, label, minPointSize, background, id/clip,
 // legendType, events, stacked tooltip/activeBar (#5124), background zIndex,
 // activeBar+null data, ScatterChart matrix, state integration.
-// Deferred: full unsupported-chart matrix.
 // label spy call-count is data.length (not ×2 — no React StrictMode double-mount).
 import { createEffect, createSignal, flush, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -31,9 +30,13 @@ import type { Props as LabelProps } from "../../../src/component/Label";
 import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
 import { assertNotNull } from "../../helper/assertNotNull";
 import {
+  allCartesianChartsExcept,
+  AreaChartCase,
   BarChartCase,
-  chartsWhereBarMustNotRender,
   ComposedChartCase,
+  FunnelChartCase,
+  includingCompact,
+  LineChartCase,
   type CartesianChartTestCase,
 } from "../../helper/parameterizedTestCases";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
@@ -68,7 +71,16 @@ const chartsThatSupportBar: ReadonlyArray<CartesianChartTestCase> = [
   BarChartCase,
 ];
 
-const chartsThatDoNotSupportBar = chartsWhereBarMustNotRender(chartsThatSupportBar);
+const chartsThatDoNotSupportBar: ReadonlyArray<CartesianChartTestCase> = includingCompact(
+  // both AreaChart and LineChart will now render Bar but ... differently.
+  // also FunnelChart renders bars now!
+  allCartesianChartsExcept([
+    ...chartsThatSupportBar,
+    LineChartCase,
+    AreaChartCase,
+    FunnelChartCase,
+  ]),
+);
 
 const data = [
   { x: 10, y: 50, width: 20, height: 50, value: 100, label: "test1" },
@@ -1311,6 +1323,22 @@ describe.each(chartsThatSupportBar)("<Bar /> as a child of $testName", ({ ChartE
       );
 
       expectBars(container, []);
+    });
+
+    // Port regression: the backgrounds had an extra wrapping layer that recharts does not render.
+    it("renders each background directly in its z-index layer", () => {
+      const { container } = renderChart(() => (
+        <ChartElement data={composedDataWithBackground}>
+          <Bar background={{ fill: "#000" }} dataKey="value" />
+        </ChartElement>
+      ));
+      const backgrounds = container.querySelectorAll(".recharts-bar-background-rectangle");
+      expect(backgrounds).toHaveLength(composedDataWithBackground.length);
+      backgrounds.forEach((background) => {
+        expect(background.parentElement?.parentElement?.classList.contains("recharts-layer")).toBe(
+          false,
+        );
+      });
     });
 
     it("Will accept a function for the background prop", () => {

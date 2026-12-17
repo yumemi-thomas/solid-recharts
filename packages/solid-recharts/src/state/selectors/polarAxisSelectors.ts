@@ -1,13 +1,14 @@
 // Ported from recharts 3.8.1 src/state/selectors/polarAxisSelectors.ts (commit 7a23854).
 //
-// FULL SOLID-NATIVE REWRITE: reselect `createSelector` → plain functions
-// (memoization is provided by `useAppSelector`'s `createMemo`).
+// Mostly plain functions (`useAppSelector`'s `createMemo` memoizes); `createSelector` where
+// consumers compare the result by reference.
 //
 // SCOPE: both the polar-VIEWBOX cluster (selectPolarOptions, selectMaxRadius,
 // selectInnerRadius, selectOuterRadius, selectPolarViewBox) AND the angle/radius
 // AXIS selectors (selectAngleAxis/selectRadiusAxis + ranges, implicitAngle/
 // RadiusAxis) are ported in this file.
 import { RechartsRootState } from "../store";
+import { createSelector } from "../createSelector";
 import { PolarChartState } from "../polarOptionsSlice";
 import { AxisId } from "../cartesianAxisSlice";
 import { AngleAxisSettings, RadiusAxisSettings } from "../polarAxisSlice";
@@ -15,7 +16,7 @@ import { selectChartHeight, selectChartWidth } from "./containerSelectors";
 import { selectChartOffsetInternal } from "./selectChartOffsetInternal";
 import { getMaxRadius } from "../../util/PolarUtils";
 import { getPercentValue } from "../../util/DataUtils";
-import { AxisDomainTypeInput, PolarLayout, PolarViewBoxRequired } from "../../util/types";
+import { AxisDomainTypeInput, PolarViewBoxRequired } from "../../util/types";
 import { selectChartLayout, selectPolarChartLayout } from "../../context/chartLayoutContext";
 import { getAxisTypeBasedOnLayout } from "../../util/getAxisTypeBasedOnLayout";
 import { defaultPolarAngleAxisProps } from "../../polar/defaultPolarAngleAxisProps";
@@ -83,38 +84,34 @@ const selectAngleAxisNoDefaults = (
   return state.polarAxis.angleAxis[angleAxisId];
 };
 
-export const selectAngleAxis = (
+export const selectAngleAxis: (
   state: RechartsRootState,
   angleAxisId: AxisId | undefined,
-): AngleAxisSettings => {
-  const angleAxisSettings = selectAngleAxisNoDefaults(state, angleAxisId);
-  if (angleAxisSettings != null) {
-    return angleAxisSettings;
-  }
-  const layout: PolarLayout | undefined = selectPolarChartLayout(state);
-  const evaluatedType =
-    getAxisTypeBasedOnLayout(layout, "angleAxis", implicitAngleAxis.type) ?? "category";
-  return { ...implicitAngleAxis, type: evaluatedType };
-};
+) => AngleAxisSettings = createSelector(
+  [selectAngleAxisNoDefaults, selectPolarChartLayout],
+  (angleAxisSettings, layout) =>
+    angleAxisSettings ?? {
+      ...implicitAngleAxis,
+      type: getAxisTypeBasedOnLayout(layout, "angleAxis", implicitAngleAxis.type) ?? "category",
+    },
+);
 
 const selectRadiusAxisNoDefaults = (
   state: RechartsRootState,
   radiusAxisId: AxisId,
 ): RadiusAxisSettings | undefined => state.polarAxis.radiusAxis[radiusAxisId];
 
-export const selectRadiusAxis = (
+export const selectRadiusAxis: (
   state: RechartsRootState,
   radiusAxisId: AxisId,
-): RadiusAxisSettings => {
-  const radiusAxisSettings = selectRadiusAxisNoDefaults(state, radiusAxisId);
-  if (radiusAxisSettings != null) {
-    return radiusAxisSettings;
-  }
-  const layout: PolarLayout | undefined = selectPolarChartLayout(state);
-  const evaluatedType =
-    getAxisTypeBasedOnLayout(layout, "radiusAxis", implicitRadiusAxis.type) ?? "category";
-  return { ...implicitRadiusAxis, type: evaluatedType };
-};
+) => RadiusAxisSettings = createSelector(
+  [selectRadiusAxisNoDefaults, selectPolarChartLayout],
+  (radiusAxisSettings, layout) =>
+    radiusAxisSettings ?? {
+      ...implicitRadiusAxis,
+      type: getAxisTypeBasedOnLayout(layout, "radiusAxis", implicitRadiusAxis.type) ?? "category",
+    },
+);
 
 export const selectPolarOptions = (state: RechartsRootState): PolarChartState => state.polarOptions;
 

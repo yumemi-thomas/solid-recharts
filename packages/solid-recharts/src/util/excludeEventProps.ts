@@ -90,6 +90,7 @@ export const EventKeys = [
   "onContextMenu",
   "onContextMenuCapture",
   "onDoubleClick",
+  "onDblClick",
   "onDoubleClickCapture",
   "onDrag",
   "onDragCapture",
@@ -169,4 +170,9 @@ const EVENT_KEY_SET: ReadonlySet<string> = new Set(EventKeys);
 
 export function isEventKey(key: string): boolean {
   return EVENT_KEY_SET.has(key);
+}
+
+/** Solid names the handler of `dblclick` after the DOM event; recharts and React call it `onDoubleClick`. */
+export function toDomEventKey(key: string): string {
+  return key === "onDoubleClick" ? "onDblClick" : key;
 }

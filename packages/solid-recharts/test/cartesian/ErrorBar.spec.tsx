@@ -2818,4 +2818,23 @@ describe("<ErrorBar />", () => {
       expectErrorBars(container, []);
     });
   });
+
+  // Port regression: the whisker style used to read the prop once, untracked.
+  test("follows a change of isAnimationActive in the whisker style", () => {
+    const [animate, setAnimate] = createSignal(false);
+    const { container } = render(() => (
+      <LineChart width={500} height={500} data={dataWithError}>
+        <Line isAnimationActive={false} dataKey="uv">
+          <ErrorBar dataKey="uvError" isAnimationActive={animate()} />
+        </Line>
+      </LineChart>
+    ));
+    const firstLine = (): SVGLineElement | null =>
+      container.querySelector(".recharts-errorBar line");
+    expect(firstLine()?.style.transformOrigin).toBe("");
+
+    setAnimate(true);
+    flush();
+    expect(firstLine()?.style.transformOrigin).not.toBe("");
+  });
 });

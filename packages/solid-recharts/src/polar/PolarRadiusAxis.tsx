@@ -1,6 +1,7 @@
 // Ported from recharts 3.11.3 src/polar/PolarRadiusAxis.tsx.
 //
 // Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { createMemo, For, merge, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
@@ -41,7 +42,6 @@ import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
 import {
   type PolarAxisLineObjectProps,
   type PolarAxisSvgAttributes,
-  type PolarTickEventHandler,
   pickPolarAxisSvgProps,
 } from "./PolarAngleAxis";
 import { registerInStore } from "../state/registerInStore";
@@ -49,8 +49,10 @@ import { registerInStore } from "../state/registerInStore";
 export type TickOrientation = "left" | "right" | "middle";
 
 export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = unknown>
-  extends PolarAxisSvgAttributes, Styles1D {
+  extends PolarAxisSvgAttributes, Styles1D, PolarRadiusAxisTickEvents {
   radiusAxisId?: string | number;
+  /** HTML id of the axis line and the tick texts. */
+  id?: string;
   /** Center x; defaults to the chart's polar center. */
   cx?: number;
   /** Center y; defaults to the chart's polar center. */
@@ -58,18 +60,6 @@ export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = u
   /** Axis title; rendered via the polar Label path. */
   label?: ImplicitLabelType;
   angle?: number;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
   type?: AxisDomainTypeInput;
   dataKey?: DataKey<DataPointType, DataValueType>;
   domain?: AxisDomain;
@@ -97,6 +87,8 @@ export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = u
   allowDataOverflow?: boolean;
   reversed?: boolean;
   includeHidden?: boolean;
+  /** Not used by the axis, as in recharts. */
+  unit?: string;
   niceTicks?: NiceTicksAlgorithm;
   name?: string;
   /** Styles of the axis line and the tick texts. */
@@ -177,22 +169,12 @@ export interface PolarRadiusTickContentProps {
   fill: string | undefined;
 }
 
-/** Per-tick mouse handlers PolarRadiusAxis forwards onto each tick `<Layer>`. */
-export interface PolarRadiusAxisTickEvents {
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
-}
+/** The handlers of the ticks, called with `(tickItem, index, event)`. */
+export type PolarRadiusAxisTickEvents = ItemEventHandlers<TickItem>;
 
-interface RadiusTickProps extends PolarRadiusAxisTickEvents {
+interface RadiusTickProps {
+  /** The axis props that hold the event handlers of the ticks. */
+  events: object;
   entry: TickItem;
   index: number;
   cx: number;
@@ -217,21 +199,17 @@ const RadiusAxisTick = (props: RadiusTickProps): JSX.Element => {
     }
     return isNumOrStr(props.entry.value) ? props.entry.value : String(props.entry.value);
   };
+  const events = createMemo(() =>
+    adaptEventsOfChild(
+      props.events,
+      () => props.entry,
+      () => props.index,
+      [],
+    ),
+  );
   return (
-    <Layer
-      class="recharts-polar-radius-axis-tick"
-      onClick={(e) => props.onClick?.(props.entry, props.index, e)}
-      onMouseEnter={(e) => props.onMouseEnter?.(props.entry, props.index, e)}
-      onMouseLeave={(e) => props.onMouseLeave?.(props.entry, props.index, e)}
-      onMouseOver={(e) => props.onMouseOver?.(props.entry, props.index, e)}
-      onMouseOut={(e) => props.onMouseOut?.(props.entry, props.index, e)}
-      onMouseMove={(e) => props.onMouseMove?.(props.entry, props.index, e)}
-      onMouseDown={(e) => props.onMouseDown?.(props.entry, props.index, e)}
-      onMouseUp={(e) => props.onMouseUp?.(props.entry, props.index, e)}
-      onTouchStart={(e) => props.onTouchStart?.(props.entry, props.index, e)}
-      onTouchMove={(e) => props.onTouchMove?.(props.entry, props.index, e)}
-      onTouchEnd={(e) => props.onTouchEnd?.(props.entry, props.index, e)}
-    >
+    // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
+    <g class="recharts-layer recharts-polar-radius-axis-tick" {...events()}>
       {/* Function-form tick: call with recharts' tick-content props. Ternary (not
         <Show>) so the constant branch doesn't trip STRICT_READ. ELEMENT-form is
         unsupported (Solid can't clone-and-inject computed props into an evaluated
@@ -268,7 +246,7 @@ const RadiusAxisTick = (props: RadiusTickProps): JSX.Element => {
           {value()}
         </Text>
       )}
-    </Layer>
+    </g>
   );
 };
 
@@ -403,17 +381,7 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
                       axisProps={axisProps()}
                       stroke={propsWithTheme().stroke}
                       tickFormatter={merged.tickFormatter}
-                      onClick={props.onClick}
-                      onMouseEnter={props.onMouseEnter}
-                      onMouseLeave={props.onMouseLeave}
-                      onMouseOver={props.onMouseOver}
-                      onMouseOut={props.onMouseOut}
-                      onMouseMove={props.onMouseMove}
-                      onMouseDown={props.onMouseDown}
-                      onMouseUp={props.onMouseUp}
-                      onTouchStart={props.onTouchStart}
-                      onTouchMove={props.onTouchMove}
-                      onTouchEnd={props.onTouchEnd}
+                      events={props}
                     />
                   )}
                 </For>

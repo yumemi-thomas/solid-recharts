@@ -1,6 +1,7 @@
 // Ported from recharts 3.11.3 src/polar/PolarAngleAxis.tsx.
 //
 // Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { createMemo, For, merge, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { pickSvgProps } from "../util/pickSvgProps";
@@ -87,7 +88,7 @@ export type PolarAxisLineObjectProps = Omit<PolygonProps, "class" | "children" |
   Omit<DotProps, "class" | "children" | "ref" | "cx" | "cy" | "r">;
 
 export interface PolarAngleAxisProps<DataPointType = unknown, DataValueType = unknown>
-  extends PolarAxisSvgAttributes, Styles1D {
+  extends PolarAxisSvgAttributes, Styles1D, PolarAngleAxisTickEvents {
   angleAxisId?: string | number;
   /** HTML id attribute for the axis layer. */
   id?: string;
@@ -134,18 +135,6 @@ export interface PolarAngleAxisProps<DataPointType = unknown, DataValueType = un
   /** Z-index layering (reference default: DefaultZIndexes.axis). */
   zIndex?: number;
   class?: string;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
 }
 
 export const polarAngleAxisDefaultProps = {
@@ -204,13 +193,6 @@ const getTickTextVerticalAnchor = (data: TickItem): TextVerticalAnchor => {
   return "middle";
 };
 
-/** Props-first per-tick event handler: `(tickItem, index, event)` (recharts convention). */
-export type PolarTickEventHandler<E extends Event> = (
-  data: TickItem,
-  index: number,
-  event: E,
-) => void;
-
 /**
  * The props a PolarAngleAxis passes to a function-form `tick` renderer, matching
  * the object recharts' renderTickItem builds (axis svg props + anchors + geometry).
@@ -236,22 +218,12 @@ export interface PolarAngleTickContentProps {
   fill: string | undefined;
 }
 
-/** The per-tick pointer handlers PolarAngleAxis forwards onto each tick `<Layer>`. */
-export interface PolarAngleAxisTickEvents {
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
-}
+/** The handlers of the ticks, called with `(tickItem, index, event)`. */
+export type PolarAngleAxisTickEvents = ItemEventHandlers<TickItem>;
 
-interface AngleTickProps extends PolarAngleAxisTickEvents {
+interface AngleTickProps {
+  /** The axis props that hold the event handlers of the ticks. */
+  events: object;
   entry: TickItem;
   index: number;
   cx: number;
@@ -302,21 +274,17 @@ const AngleAxisTick = (props: AngleTickProps): JSX.Element => {
     stroke: "none",
     fill: props.stroke,
   });
+  const events = createMemo(() =>
+    adaptEventsOfChild(
+      props.events,
+      () => props.entry,
+      () => props.index,
+      [],
+    ),
+  );
   return (
-    <Layer
-      class="recharts-polar-angle-axis-tick"
-      onClick={(e) => props.onClick?.(props.entry, props.index, e)}
-      onMouseEnter={(e) => props.onMouseEnter?.(props.entry, props.index, e)}
-      onMouseLeave={(e) => props.onMouseLeave?.(props.entry, props.index, e)}
-      onMouseOver={(e) => props.onMouseOver?.(props.entry, props.index, e)}
-      onMouseOut={(e) => props.onMouseOut?.(props.entry, props.index, e)}
-      onMouseMove={(e) => props.onMouseMove?.(props.entry, props.index, e)}
-      onMouseDown={(e) => props.onMouseDown?.(props.entry, props.index, e)}
-      onMouseUp={(e) => props.onMouseUp?.(props.entry, props.index, e)}
-      onTouchStart={(e) => props.onTouchStart?.(props.entry, props.index, e)}
-      onTouchMove={(e) => props.onTouchMove?.(props.entry, props.index, e)}
-      onTouchEnd={(e) => props.onTouchEnd?.(props.entry, props.index, e)}
-    >
+    // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
+    <g class="recharts-layer recharts-polar-angle-axis-tick" {...events()}>
       <Show when={props.tickLine}>
         {/* Object-form tickLine: extra presentation props merged AFTER the
             defaults but BEFORE the coords (reference tickLineProps order —
@@ -356,7 +324,7 @@ const AngleAxisTick = (props: AngleTickProps): JSX.Element => {
           {value()}
         </Text>
       )}
-    </Layer>
+    </g>
   );
 };
 
@@ -504,17 +472,7 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
                     axisProps={axisProps()}
                     stroke={propsWithTheme().stroke}
                     tickFormatter={merged.tickFormatter}
-                    onClick={props.onClick}
-                    onMouseEnter={props.onMouseEnter}
-                    onMouseLeave={props.onMouseLeave}
-                    onMouseOver={props.onMouseOver}
-                    onMouseOut={props.onMouseOut}
-                    onMouseMove={props.onMouseMove}
-                    onMouseDown={props.onMouseDown}
-                    onMouseUp={props.onMouseUp}
-                    onTouchStart={props.onTouchStart}
-                    onTouchMove={props.onTouchMove}
-                    onTouchEnd={props.onTouchEnd}
+                    events={props}
                   />
                 )}
               </For>

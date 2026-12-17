@@ -8,6 +8,7 @@ import { AxisId } from "../cartesianAxisSlice";
 import { selectChartDataWithIndexesIfNotInPanoramaPosition4 } from "./dataSelectors";
 import { selectChartLayout } from "../../context/chartLayoutContext";
 import {
+  selectAllErrorBarSettings,
   selectAxisWithScale,
   selectTicksOfGraphicalItem,
   selectUnfilteredCartesianItems,
@@ -81,6 +82,15 @@ export const selectLinePoints: (
     ) => selectSynchronisedLineSettings(state, id),
     selectBandSize,
     selectChartDataWithIndexesIfNotInPanoramaPosition4,
+    // Not used: in recharts, adding or removing an ErrorBar of the line gives new points (the
+    // line animates again) even when the domain stays the same.
+    (
+      state: RechartsRootState,
+      _xAxisId: AxisId,
+      _yAxisId: AxisId,
+      _isPanorama: boolean,
+      id: GraphicalItemId,
+    ) => selectAllErrorBarSettings(state)[id],
   ],
   (
     layout,

@@ -1,29 +1,7 @@
 // Ported from recharts 3.11.3 test/cartesian/Brush.spec.tsx.
-//
-// Tier-A cases ported byte-identically (React render -> Solid render(() => ...) +
-// flush(); @testing-library/react -> the repo testing-library; userEvent ->
-// fireEvent). The recharts `expectBrush` helper (asserts the .recharts-brush rect
-// x/y/width/height) is inlined here as a local function since spec files may not
-// add helpers.
-//
-// The traveller a11y markup (role="slider" + aria-label/aria-valuenow, attribute
-// order asserted) IS now ported (see Brush.tsx). The `.toMatchFileSnapshot` of the
-// traveller inner SVG is SELF-RECORDED (no vendored snapshot; Solid's serialized
-// SVG markup is recorded once and locked — the vendored React snapshot would be
-// byte-coupled to React's attribute serialization anyway).
-//
-// NOT ported: the controlled-input case (React useState + number inputs — React-ism N/A).
-// The element form of `traveller` becomes a function that spreads the props it gets.
-//
-// The "with panorama" cases and the `Customized`-based "panorama and state
-// integration" cases ARE ported: the nested <LineChart>/<ComposedChart> inside
-// <Brush> is panorama-transparent (CartesianChart short-circuits to its children
-// inside a PanoramaContext), so its items draw the OUTER store's full dataset into
-// the brush panorama surface — recharts' cloneElement(width/height/data/compact)
-// semantics without cloneElement. `Customized` probes become plain probe
-// components rendered as chart children.
+// user-event -> fireEvent. The element form of `traveller` becomes a function that spreads the props it gets.
 import { describe, expect, it, test, vi } from "vitest";
-import { createSignal, flush } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { render, fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import {
@@ -41,6 +19,14 @@ import { assertNotNull } from "../helper/assertNotNull";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectYAxisTicks } from "../helper/expectAxisTicks";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
+import { useAppSelector } from "../../src/state/hooks";
+import {
+  selectAxisRangeWithReverse,
+  selectDisplayedData,
+} from "../../src/state/selectors/axisSelectors";
+import { useIsPanorama } from "../../src/context/PanoramaContext";
+import { useViewBox } from "../../src/context/chartLayoutContext";
+import { PageData as pageData } from "../_data";
 import { selectChartDataWithIndexes } from "../../src/state/selectors/dataSelectors";
 
 // `pageX` isn't a MouseEventInit field (and testing-library doesn't assign it), so
@@ -88,6 +74,64 @@ describe("<Brush />", () => {
     { date: "2023-01-13", value: 10, name: "M" },
     { date: "2023-01-14", value: 10, name: "N" },
   ];
+
+  test("Render 2 travelers and 1 slide in simple Brush", () => {
+    const { container } = render(() => (
+      <BarChart width={400} height={100} data={data}>
+        <Brush dataKey="value" x={100} y={50} width={400} height={40} />
+      </BarChart>
+    ));
+
+    expectBrush(container, {
+      height: "40",
+      width: "400",
+      x: "100",
+      y: "50",
+    });
+
+    const allTravellers = container.querySelectorAll(".recharts-brush-traveller");
+    expect(allTravellers).toHaveLength(2);
+    expect(container.querySelectorAll(".recharts-brush-slide")).toHaveLength(1);
+
+    const [traveller1, traveller2] = allTravellers;
+    assertNotNull(traveller1);
+    assertNotNull(traveller2);
+    expect(traveller1.getAttributeNames()).toEqual([
+      "class",
+      "tabindex",
+      "role",
+      "aria-label",
+      "aria-valuenow",
+      "style",
+    ]);
+    expect(traveller1.getAttribute("class")).toBe("recharts-layer recharts-brush-traveller");
+    expect(traveller1.getAttribute("tabindex")).toBe("0");
+    expect(traveller1.getAttribute("role")).toBe("slider");
+    // sic! the label says "value" but it actually renders `name` property, not the dataKey, why?
+    expect(traveller1.getAttribute("aria-label")).toBe("Min value: A, Max value: N");
+    // this is using X in pixels, not value, why? Doesn't sound very accessible
+    expect(traveller1.getAttribute("aria-valuenow")).toBe("100");
+    expect(traveller1.getAttribute("style")).toBe("cursor: col-resize;");
+    expect(traveller1.innerHTML).toMatchSnapshot();
+
+    expect(traveller2.getAttributeNames()).toEqual([
+      "class",
+      "tabindex",
+      "role",
+      "aria-label",
+      "aria-valuenow",
+      "style",
+    ]);
+    expect(traveller2.getAttribute("class")).toBe("recharts-layer recharts-brush-traveller");
+    expect(traveller2.getAttribute("tabindex")).toBe("0");
+    expect(traveller2.getAttribute("role")).toBe("slider");
+    // sic! the label says "value" but it actually renders `name` property, not the dataKey, why?
+    expect(traveller2.getAttribute("aria-label")).toBe("Min value: A, Max value: N");
+    // this is using X in pixels, not value, why? Doesn't sound very accessible
+    expect(traveller2.getAttribute("aria-valuenow")).toBe("495");
+    expect(traveller2.getAttribute("style")).toBe("cursor: col-resize;");
+    expect(traveller2.innerHTML).toMatchSnapshot();
+  });
 
   test("custom traveller should receive extra props", () => {
     const { container } = render(() => (
@@ -334,19 +378,16 @@ describe("<Brush />", () => {
     fireEvent.focus(traveller);
     flush();
 
-    // Solid replaces the <Text> DOM node when its content changes (the captured
-    // reference goes stale / disconnected), so re-query the text element on each
-    // assertion instead of holding a single reference like the React original.
-    const textContent = (): string | null | undefined =>
-      container.querySelector('.recharts-brush-texts text[text-anchor="start"]')?.textContent;
-    expect(textContent()).toBe("5");
+    const text = container.querySelector('.recharts-brush-texts text[text-anchor="start"]');
+    assertNotNull(text);
+    expect(text.textContent).toBe("5");
 
     fireEvent.keyDown(traveller, {
       key: "ArrowLeft",
     });
     flush();
     await waitFor(() => {
-      expect(textContent()).toBe("4");
+      expect(text.textContent).toBe("4");
     });
     fireEvent.keyDown(traveller, {
       key: "ArrowRight",
@@ -355,8 +396,55 @@ describe("<Brush />", () => {
 
     await waitFor(() => {
       // there are 6 data points, left and then right should have index 5
-      expect(textContent()).toBe("5");
+      expect(text.textContent).toBe("5");
     });
+  });
+
+  test("Render panorama when specified LineChart as child", () => {
+    const { container } = render(() => (
+      <BarChart width={400} height={100} data={data}>
+        <Brush x={90} y={40} width={300} height={50}>
+          <LineChart>
+            <Line dataKey="value" />
+          </LineChart>
+        </Brush>
+      </BarChart>
+    ));
+
+    expectBrush(container, {
+      height: "50",
+      width: "300",
+      x: "90",
+      y: "40",
+    });
+
+    expect(container.querySelectorAll(".recharts-line")).toHaveLength(1);
+  });
+
+  test("mouse over on traveller will trigger the brush text display", () => {
+    // wrap brush with a bar chart to make brush traveler work
+    const { container } = render(() => (
+      <BarChart width={500} height={100} data={data}>
+        <Brush dataKey="date" height={90} stroke="#8884d8" />
+      </BarChart>
+    ));
+
+    expectBrush(container, {
+      height: "90",
+      width: "490",
+      x: "5",
+      y: "5",
+    });
+
+    const brushSlide = container.querySelector(".recharts-brush-slide");
+    assertNotNull(brushSlide);
+    // React makes mouseenter out of mouseover.
+    fireEvent.mouseEnter(brushSlide);
+    flush();
+
+    expect(container.querySelectorAll(".recharts-brush-texts")).toHaveLength(1);
+    expect(screen.getAllByText(data[0]?.date ?? "")).toHaveLength(1);
+    expect(screen.getAllByText(data[data.length - 1]?.date ?? "")).toHaveLength(1);
   });
 
   describe("Brush a11y features", () => {
@@ -376,33 +464,6 @@ describe("<Brush />", () => {
         // If this fails, the component ceases to be accessible in any way.
         expect(travellerElement).toHaveProperty("tabIndex", 0);
       });
-
-      // Each traveller is a `role="slider"` with an aria-label (the first/last data
-      // `name`, "sic" per recharts — the label says "value" but reads `name`) and an
-      // aria-valuenow = the traveller's pixel x. The attribute ORDER is asserted
-      // byte-for-byte to match recharts. The vendor `.toMatchFileSnapshot` of the
-      // inner SVG markup is SELF-RECORDED here via toMatchSnapshot (repo convention,
-      // __snapshots__/) — it locks the port's OWN Solid serialization; the vendored
-      // React `.svg` files are byte-coupled to React's serialization so aren't reused.
-      const [traveller1, traveller2] = [travellers[0]!, travellers[1]!];
-      const expectedNames = ["class", "tabindex", "role", "aria-label", "aria-valuenow", "style"];
-      expect(traveller1.getAttributeNames()).toEqual(expectedNames);
-      expect(traveller1.getAttribute("class")).toBe("recharts-layer recharts-brush-traveller");
-      expect(traveller1.getAttribute("tabindex")).toBe("0");
-      expect(traveller1.getAttribute("role")).toBe("slider");
-      expect(traveller1.getAttribute("aria-label")).toBe("Min value: A, Max value: N");
-      expect(traveller1.getAttribute("aria-valuenow")).toBe("100");
-      expect(traveller1.getAttribute("style")).toBe("cursor: col-resize;");
-      expect(traveller1.innerHTML).toMatchSnapshot();
-
-      expect(traveller2.getAttributeNames()).toEqual(expectedNames);
-      expect(traveller2.getAttribute("class")).toBe("recharts-layer recharts-brush-traveller");
-      expect(traveller2.getAttribute("tabindex")).toBe("0");
-      expect(traveller2.getAttribute("role")).toBe("slider");
-      expect(traveller2.getAttribute("aria-label")).toBe("Min value: A, Max value: N");
-      expect(traveller2.getAttribute("aria-valuenow")).toBe("495");
-      expect(traveller2.getAttribute("style")).toBe("cursor: col-resize;");
-      expect(traveller2.innerHTML).toMatchSnapshot();
     });
 
     test("Brush text should appear while travellers are in focus", async () => {
@@ -616,22 +677,16 @@ describe("<Brush />", () => {
   // (writing the signal from test scope would re-render with an ownerless effect
   // → NO_OWNER diagnostic; the button keeps the swap inside the render root).
   describe("with controlled startIndex/endIndex", () => {
-    const renderControlled = () => {
+    const ControlledPanoramicBrush = () => {
       const [startIndex, setStartIndex] = createSignal<number | undefined>(3);
       const [endIndex, setEndIndex] = createSignal<number | undefined>(data.length - 1);
-      const result = render(() => (
+
+      return (
         <>
-          <button
-            type="button"
-            data-testid="set-indexes"
-            onClick={() => {
-              setStartIndex(2);
-              setEndIndex(5);
-            }}
-          />
           <ComposedChart data={data} height={400} width={400}>
             <Line dataKey="value" isAnimationActive={false} />
             <ReferenceLine y={30} />
+
             <Brush
               startIndex={startIndex()}
               endIndex={endIndex()}
@@ -647,14 +702,34 @@ describe("<Brush />", () => {
               </ComposedChart>
             </Brush>
           </ComposedChart>
+          <input
+            type="number"
+            aria-label="startIndex"
+            value={startIndex()}
+            onInput={(evt) => {
+              const num = Number(evt.currentTarget.value);
+              if (Number.isInteger(num)) setStartIndex(num);
+            }}
+          />
+          <input
+            aria-label="endIndex"
+            value={endIndex()}
+            onInput={(evt) => {
+              const num = Number(evt.currentTarget.value);
+              if (Number.isInteger(num)) setEndIndex(num);
+            }}
+          />
         </>
-      ));
-      return result;
+      );
     };
 
-    test("Travellers should move and chart should update when brush start and end indexes are controlled", async () => {
-      const { container } = renderControlled();
+    const type = (input: HTMLInputElement, value: string) => {
+      fireEvent.input(input, { target: { value } });
       flush();
+    };
+
+    test("Travellers should move and chart should update when brush start and end indexes are controlled", () => {
+      const { container } = render(() => <ControlledPanoramicBrush />);
       assertNotNull(container);
 
       const traveller = container.querySelector(".recharts-brush-traveller");
@@ -662,24 +737,24 @@ describe("<Brush />", () => {
       fireEvent.focus(traveller);
       flush();
 
-      const button = container.querySelector('[data-testid="set-indexes"]');
-      assertNotNull(button);
-      fireEvent.click(button);
-      flush();
+      const startIndexInput = screen.getByLabelText<HTMLInputElement>("startIndex");
+      const endIndexInput = screen.getByLabelText<HTMLInputElement>("endIndex");
 
-      await waitFor(() => {
-        const brushTexts = container
-          .getElementsByClassName("recharts-brush-texts")
-          .item(0)?.children;
-        assertNotNull(brushTexts);
-        expect(brushTexts.item(0)).toBeInTheDocument();
-        expect(brushTexts.item(0)?.textContent).toContain("2");
-        expect(brushTexts.item(1)?.textContent).toContain("5");
-      });
+      type(startIndexInput, "");
+      type(startIndexInput, "2");
+      type(endIndexInput, "");
+      type(endIndexInput, "5");
+
+      const brushTexts = container.getElementsByClassName("recharts-brush-texts").item(0)?.children;
+      assertNotNull(brushTexts);
+      expect(brushTexts.item(0)).toBeInTheDocument();
+
+      expect(brushTexts.item(0)?.textContent).toContain("2");
+      expect(brushTexts.item(1)?.textContent).toContain("5");
     });
 
     test("Should render panorama in brush", () => {
-      const { container } = renderControlled();
+      const { container } = render(() => <ControlledPanoramicBrush />);
       flush();
 
       const svgs = container.getElementsByTagName("svg");
@@ -801,6 +876,117 @@ describe("<Brush />", () => {
     });
   });
 
+  describe("panorama and state integration", () => {
+    it("should select data from the parent chart", () => {
+      const rootDataSpy = vi.fn();
+      const panoramaDataSpy = vi.fn();
+
+      const RootComp = () => {
+        const isPanorama = useIsPanorama();
+        const value = useAppSelector((state) => selectDisplayedData(state, "xAxis", 0, isPanorama));
+        createEffect(value, (current) => rootDataSpy(current));
+        return null;
+      };
+
+      const PanoramaComp = () => {
+        const isPanorama = useIsPanorama();
+        const value = useAppSelector((state) => selectDisplayedData(state, "xAxis", 1, isPanorama));
+        createEffect(value, (current) => panoramaDataSpy(current));
+        return null;
+      };
+
+      const { container } = render(() => (
+        <ComposedChart
+          height={100}
+          width={200}
+          margin={{ top: 10, right: 20, left: 30, bottom: 40 }}
+          data={pageData}
+        >
+          <RootComp />
+          <Brush>
+            <ComposedChart>
+              <PanoramaComp />
+            </ComposedChart>
+          </Brush>
+        </ComposedChart>
+      ));
+
+      expectBrush(container, {
+        height: "40",
+        width: "150",
+        x: "30",
+        y: "20",
+      });
+
+      expect(rootDataSpy).toHaveBeenLastCalledWith(pageData);
+      expect(panoramaDataSpy).toHaveBeenLastCalledWith(pageData);
+    });
+
+    it("should have its own viewBox, and its own YAxis range", () => {
+      const rootViewBoxSpy = vi.fn();
+      const rootYAxisRangeSpy = vi.fn();
+      const panoramaViewBoxSpy = vi.fn();
+      const panoramaYAxisRangeSpy = vi.fn();
+
+      const RootComp = () => {
+        createEffect(useViewBox(), (viewBox) => rootViewBoxSpy(viewBox));
+        const value = useAppSelector((state) =>
+          selectAxisRangeWithReverse(state, "yAxis", 0, false),
+        );
+        createEffect(value, (current) => rootYAxisRangeSpy(current));
+        return null;
+      };
+
+      const PanoramaComp = () => {
+        createEffect(useViewBox(), (viewBox) => panoramaViewBoxSpy(viewBox));
+        const value = useAppSelector((state) =>
+          selectAxisRangeWithReverse(state, "yAxis", 0, true),
+        );
+        createEffect(value, (current) => panoramaYAxisRangeSpy(current));
+        return null;
+      };
+
+      const { container } = render(() => (
+        <ComposedChart
+          height={300}
+          width={500}
+          data={pageData}
+          margin={{ top: 11, right: 22, left: 33, bottom: 44 }}
+        >
+          <RootComp />
+          <Brush>
+            <ComposedChart>
+              <PanoramaComp />
+            </ComposedChart>
+          </Brush>
+        </ComposedChart>
+      ));
+
+      expectBrush(container, {
+        height: "40",
+        width: "445",
+        x: "33",
+        y: "216",
+      });
+
+      expect(rootViewBoxSpy).toHaveBeenLastCalledWith({
+        height: 205,
+        width: 445,
+        x: 33,
+        y: 11,
+      });
+      expect(panoramaViewBoxSpy).toHaveBeenLastCalledWith({
+        height: 38,
+        width: 443,
+        x: 1,
+        y: 1,
+      });
+
+      expect(rootYAxisRangeSpy).toHaveBeenLastCalledWith([216, 11]);
+      expect(panoramaYAxisRangeSpy).toHaveBeenLastCalledWith([39, 1]);
+    });
+  });
+
   describe("controlled startIndex and endIndex across data updates", () => {
     const ControlledBrushWithChangingData = (props: { children?: JSX.Element }): JSX.Element => {
       const [chartData, setChartData] = createSignal(data);
@@ -863,6 +1049,38 @@ describe("<Brush />", () => {
       );
       expect(brushAttributes.filter((value) => value.includes("NaN"))).toEqual([]);
       expect(container.querySelectorAll(".recharts-line-dot")).toHaveLength(data.length);
+    });
+  });
+
+  describe("dy props", () => {
+    it("should added its given y value", () => {
+      const { container } = render(() => (
+        <BarChart width={400} height={100} data={data}>
+          <Brush dataKey="value" x={100} y={50} dy={30} width={400} height={40} />
+        </BarChart>
+      ));
+
+      expectBrush(container, {
+        height: "40",
+        width: "400",
+        x: "100",
+        y: "80",
+      });
+    });
+
+    it("should added its automatically calculated y value", () => {
+      const { container } = render(() => (
+        <BarChart width={400} height={100} data={data} margin={{ top: 0, bottom: 0 }}>
+          <Brush dataKey="value" x={100} dy={30} width={400} height={40} />
+        </BarChart>
+      ));
+
+      expectBrush(container, {
+        height: "40",
+        width: "400",
+        x: "100",
+        y: "90",
+      });
     });
   });
 

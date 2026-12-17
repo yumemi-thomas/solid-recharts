@@ -1,30 +1,7 @@
-// Ported from recharts 3.8.1 test/cartesian/Scatter.typed.spec.tsx.
-//
-// A `.typed` spec: each case compiles+renders, and "should NOT allow" cases sit
-// on a line tsc genuinely rejects (// @ts-expect-error). Correctness is enforced
-// by `pnpm --filter solid-recharts typecheck` (tsc --noEmit over test/).
-//
-// SOLID DIVERGENCES from the React reference (golden-anchored to the Solid type
-// surface in src/cartesian/Scatter.tsx):
-//   1. `ScatterProps.dataKey` is `DataKey<unknown>` (NON-generic) and `Scatter`
-//      is a plain function component (not generic). So:
-//        - string dataKeys ("value"/"name"/"foo") always compile (string|number);
-//        - a dataKey FUNCTION with an IMPLICIT param gets `entry: unknown`, so
-//          accessing any property is a tsc error → those reference "should allow"
-//          cases flip to @ts-expect-error here (provenance: Solid `unknown` param);
-//        - a dataKey function with an EXPLICITLY annotated param compiles.
-//      The reference's "with explicit Scatter type parameters" describe block
-//      (`Scatter<ExampleDataPoint, number>`) cannot be ported — Scatter takes 0
-//      type arguments in Solid. See `blocked` in the agent report.
-//   2. The event-handler block's `getRelativeCoordinate(e)` relies on the React
-//      handler giving a recharts `MousePointer`; the Solid handler `event` is a
-//      plain DOM `MouseEvent` (not a `MousePointer`), and Solid `ScatterProps`
-//      only exposes onClick/onMouseEnter/onMouseLeave. Ported as a reduced
-//      compile-only handler case; full getRelativeCoordinate parity is blocked.
+// Ported from recharts 3.11.3 test/cartesian/Scatter.typed.spec.tsx.
 import { describe, expect, it } from "vitest";
-import { Scatter, ScatterChart } from "../../src";
-import type { ScatterPointItem } from "../../src/cartesian/Scatter";
 import { render } from "@solidjs/testing-library";
+import { Scatter, ScatterChart, type ScatterPointItem, getRelativeCoordinate } from "../../src";
 
 type ExampleDataPoint = {
   x: number;
@@ -68,32 +45,18 @@ describe("Scatter with strong typing", () => {
       ));
     });
 
-    it("should require an explicit param annotation on a dataKey function (reference allows implicit)", () => {
+    it("should allow using dataKey function that returns wrong value", () => {
       render(() => (
         <ScatterChart data={data} width={400} height={400}>
-          {/* Reference: "should allow using dataKey function that returns wrong value".
-              Solid: the implicit param is `unknown`, so `.name` is a tsc error. */}
-          {/* @ts-expect-error Solid dataKey function param is `unknown` (DataKey<unknown>) */}
           <Scatter dataKey={(entry) => entry.name} isAnimationActive={false} />
         </ScatterChart>
       ));
     });
 
-    it("should reject accessing a non-existent property on an implicit dataKey param", () => {
+    it("should allow using dataKey function that accesses non-existent property", () => {
       render(() => (
         <ScatterChart data={data} width={400} height={400}>
-          {/* Reference: "should allow ... accesses non-existent property".
-              Solid: implicit param is `unknown` → tsc error. */}
-          {/* @ts-expect-error Solid dataKey function param is `unknown` (DataKey<unknown>) */}
           <Scatter dataKey={(entry) => entry.foo} isAnimationActive={false} />
-        </ScatterChart>
-      ));
-    });
-
-    it("should allow a dataKey function with an explicitly annotated param", () => {
-      render(() => (
-        <ScatterChart data={data} width={400} height={400}>
-          <Scatter dataKey={(entry: ExampleDataPoint) => entry.value} isAnimationActive={false} />
         </ScatterChart>
       ));
     });
@@ -107,14 +70,10 @@ describe("Scatter with strong typing", () => {
       expect(container.querySelectorAll(".recharts-scatter-symbol")).toHaveLength(data.length);
     });
 
-    it("should allow when Scatter data is matching Scatter dataKey as function (explicit param)", () => {
+    it("should allow when Scatter data is matching Scatter dataKey as function", () => {
       const { container } = render(() => (
         <ScatterChart width={400} height={400}>
-          <Scatter
-            data={data}
-            dataKey={(entry: ExampleDataPoint) => entry.value}
-            isAnimationActive={false}
-          />
+          <Scatter data={data} dataKey={(entry) => entry.value} isAnimationActive={false} />
         </ScatterChart>
       ));
       expect(container.querySelectorAll(".recharts-scatter-symbol")).toHaveLength(data.length);
@@ -124,11 +83,70 @@ describe("Scatter with strong typing", () => {
       render(() => (
         <ScatterChart width={400} height={400}>
           <Scatter data={data} dataKey="foo" isAnimationActive={false} />
-          {/* Reference flags `entry => entry.foo` here. In Solid the same line is a
-              tsc error, but because the implicit param is `unknown` (not because of
-              a data/dataKey mismatch — Scatter is non-generic). */}
-          {/* @ts-expect-error Solid dataKey function param is `unknown` (DataKey<unknown>) */}
+          {/* @ts-expect-error TypeScript is correct here - the dataKey does not match and this should be an error */}
           <Scatter data={data} dataKey={(entry) => entry.foo} isAnimationActive={false} />
+        </ScatterChart>
+      ));
+    });
+  });
+
+  describe("with explicit Scatter type parameters", () => {
+    it("should allow correct dataKey when I type the Scatter to my data type", () => {
+      const { container } = render(() => (
+        <ScatterChart data={data} width={400} height={400}>
+          <Scatter<ExampleDataPoint> dataKey="value" isAnimationActive={false} />
+        </ScatterChart>
+      ));
+      expect(container.querySelectorAll(".recharts-scatter-symbol")).toHaveLength(data.length);
+    });
+
+    it("should allow correct dataKey function when I inline type the dataKey function", () => {
+      render(() => (
+        <ScatterChart data={data} width={400} height={400}>
+          <Scatter<ExampleDataPoint>
+            dataKey={(entry: ExampleDataPoint) => entry.value}
+            isAnimationActive={false}
+          />
+        </ScatterChart>
+      ));
+    });
+
+    it("should allow correct dataKey function when I type the dataKey function", () => {
+      const dataKey = (entry: ExampleDataPoint) => entry.value;
+      render(() => (
+        <ScatterChart data={data} width={400} height={400}>
+          <Scatter<ExampleDataPoint> dataKey={dataKey} isAnimationActive={false} />
+        </ScatterChart>
+      ));
+    });
+
+    it("should show error if I type the Scatter explicitly but use wrong dataKey", () => {
+      render(() => (
+        <ScatterChart data={data} width={400} height={400}>
+          {/* @ts-expect-error TypeScript is correct here - the dataKey does not match and this should be an error */}
+          <Scatter<ExampleDataPoint, number> dataKey="name" isAnimationActive={false} />
+        </ScatterChart>
+      ));
+    });
+
+    it("should show error when dataKey is inline typed to return wrong value", () => {
+      render(() => (
+        <ScatterChart data={data} width={400} height={400}>
+          <Scatter<ExampleDataPoint, number>
+            /* @ts-expect-error TypeScript is correct here - the dataKey return type does not match and this should be an error */
+            dataKey={(entry: ExampleDataPoint) => entry.name}
+            isAnimationActive={false}
+          />
+        </ScatterChart>
+      ));
+    });
+
+    it("should show error when dataKey is const typed to return wrong value", () => {
+      const dataKey = (entry: ExampleDataPoint) => entry.name;
+      render(() => (
+        <ScatterChart data={data} width={400} height={400}>
+          {/* @ts-expect-error TypeScript is correct here - the dataKey return type does not match and this should be an error */}
+          <Scatter<ExampleDataPoint, number> dataKey={dataKey} isAnimationActive={false} />
         </ScatterChart>
       ));
     });
@@ -136,18 +154,46 @@ describe("Scatter with strong typing", () => {
 });
 
 describe("Scatter event handlers", () => {
-  it("should allow typed mouse event handlers (data, index, event)", () => {
-    const { container } = render(() => (
-      <ScatterChart data={data} width={100} height={100}>
+  it("should allow calling getRelativeCoordinate with the type provided by Recharts event handler", () => {
+    render(() => (
+      <ScatterChart width={100} height={100}>
         <Scatter
-          dataKey="value"
-          isAnimationActive={false}
-          onClick={(_data: ScatterPointItem, _i: number, _e: MouseEvent) => {}}
-          onMouseEnter={(_data: ScatterPointItem, _i: number, _e: MouseEvent) => {}}
-          onMouseLeave={(_data: ScatterPointItem, _i: number, _e: MouseEvent) => {}}
+          dataKey="foo"
+          onClick={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseDown={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseUp={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseMove={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseLeave={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseOver={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseOut={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseEnter={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onTouchStart={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onTouchMove={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onTouchEnd={(_data: ScatterPointItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
         />
       </ScatterChart>
     ));
-    expect(container.querySelectorAll(".recharts-scatter-symbol")).toHaveLength(data.length);
   });
 });

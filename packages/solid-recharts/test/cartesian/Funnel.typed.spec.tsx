@@ -1,6 +1,7 @@
+// Ported from recharts 3.11.3 test/cartesian/Funnel.typed.spec.tsx.
 import { describe, expect, it } from "vitest";
-import { Funnel, FunnelChart, getRelativeCoordinate, type FunnelTrapezoidItem } from "../../src";
 import { render } from "@solidjs/testing-library";
+import { Funnel, FunnelChart, type FunnelTrapezoidItem, getRelativeCoordinate } from "../../src";
 
 type ExampleDataPoint = {
   value: number;
@@ -86,6 +87,7 @@ describe("Funnel with strong typing", () => {
       render(() => (
         <FunnelChart width={400} height={400}>
           <Funnel data={data} dataKey="foo" isAnimationActive={false} />
+          {/* @ts-expect-error TypeScript is correct here - the dataKey does not match and this should be an error */}
           <Funnel data={data} dataKey={(entry) => entry.foo} isAnimationActive={false} />
         </FunnelChart>
       ));
@@ -158,64 +160,46 @@ describe("Funnel with strong typing", () => {
 });
 
 describe("Funnel event handlers", () => {
-  it("should NOT allow calling getRelativeCoordinate with the raw DOM event Solid passes to a Funnel handler", () => {
-    /*
-     * Provenance: the React reference passes a recharts pointer event here and expects
-     * NO error. The Solid `FunnelMouseEvent` 3rd arg is a raw DOM `MouseEvent | TouchEvent`,
-     * whose `currentTarget` is `EventTarget | null` — NOT assignable to
-     * `getRelativeCoordinate`'s `HTMLElementTarget | SVGElementTarget`. So each call below
-     * is a genuine Solid type error (golden-anchored to the Solid type surface).
-     */
-    return (
+  it("should allow calling getRelativeCoordinate with the type provided by Recharts event handler", () => {
+    render(() => (
       <FunnelChart width={100} height={100}>
         <Funnel
           dataKey="foo"
           onClick={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onMouseDown={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onMouseUp={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onMouseMove={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onMouseLeave={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onMouseOver={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onMouseOut={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onMouseEnter={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onTouchStart={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onTouchMove={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
           onTouchEnd={(_data: FunnelTrapezoidItem, _i: number, e) => {
-            // @ts-expect-error Solid passes a raw DOM event, not a recharts pointer
             getRelativeCoordinate(e);
           }}
         />
       </FunnelChart>
-    );
+    ));
   });
 });

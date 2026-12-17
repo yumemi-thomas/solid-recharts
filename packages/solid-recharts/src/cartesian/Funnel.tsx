@@ -26,7 +26,7 @@ import type { CellProps } from "../component/Cell";
 import type { LegendPayload } from "../component/DefaultLegendContent";
 import { useCells } from "../util/useCells";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
-import { adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { pickSvgProps } from "../util/pickSvgProps";
 import type { CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import {
@@ -267,19 +267,26 @@ export function computeFunnelTrapezoids({
   return trapezoids;
 }
 
-type FunnelPointerEvent = MouseEvent | TouchEvent;
-
 /** Per-trapezoid event handler: `(data, index, event)`, props-first like recharts. */
 export type FunnelMouseEvent = (
   data: FunnelTrapezoidItem,
   index: number,
-  event: FunnelPointerEvent,
+  event: MouseEvent,
 ) => void;
 
-interface FunnelOwnProps<DataPointType = Record<string, unknown>, DataValueType = unknown> {
+export type FunnelTouchEvent = (
+  data: FunnelTrapezoidItem,
+  index: number,
+  event: TouchEvent,
+) => void;
+
+interface FunnelOwnProps<
+  DataPointType = Record<string, unknown>,
+  DataValueType = unknown,
+> extends ItemEventHandlers<FunnelTrapezoidItem> {
   dataKey?: DataKey<DataPointType, DataValueType>;
   nameKey?: DataKey<DataPointType>;
-  data?: ChartData;
+  data?: ChartData<DataPointType>;
   width?: string | number;
   /**
    * The fill of the trapezoids. Either a color string, or a {@link RechartsFill} object with an SVG definition,
@@ -343,9 +350,9 @@ interface FunnelOwnProps<DataPointType = Record<string, unknown>, DataValueType 
   onMouseOut?: FunnelMouseEvent;
   onMouseEnter?: FunnelMouseEvent;
   onMouseLeave?: FunnelMouseEvent;
-  onTouchStart?: FunnelMouseEvent;
-  onTouchMove?: FunnelMouseEvent;
-  onTouchEnd?: FunnelMouseEvent;
+  onTouchStart?: FunnelTouchEvent;
+  onTouchMove?: FunnelTouchEvent;
+  onTouchEnd?: FunnelTouchEvent;
   /** <Cell> children supplying per-trapezoid fill/stroke/class overrides. */
   children?: JSX.Element;
 }
@@ -360,17 +367,17 @@ export interface FunnelProps<DataPointType = Record<string, unknown>, DataValueT
   style?: JSX.CSSProperties;
 }
 
-/** Inside of the Funnel, the type of the data entries does not matter. */
-type UntypedFunnelProps = Omit<FunnelProps, "dataKey" | "nameKey"> & {
-  dataKey?: DataKey<unknown>;
-  nameKey?: DataKey<unknown>;
-};
-
 // Default per-frame interpolation for the Funnel trapezoids (the
 // `animationInterpolateFn` the new AnimatedItems engine drives). Mirrors recharts
 // 3.9 `defaultFunnelAnimateItems`: matched trapezoids tween between prev/next;
 // added trapezoids grow from a collapsed center point; removed ones vanish
 // immediately (no shrink-out for Funnel).
+function omitId(entry: FunnelTrapezoidItem): FunnelTrapezoidItem {
+  const rest = { ...entry };
+  delete rest.id;
+  return rest;
+}
+
 const defaultFunnelAnimateItems: AnimationInterpolateFn<FunnelTrapezoidItem, CartesianLayout> = (
   items,
   t,
@@ -453,7 +460,14 @@ function getOwnColorSource(trapezoid: FunnelTrapezoidItem, cell: CellProps | und
   return hasOwnColors(cell) ? cell : getFunnelDataEntry(trapezoid);
 }
 
-function FunnelImpl(props: UntypedFunnelProps): JSX.Element {
+interface FunnelComponent {
+  <DataPointType = Record<string, unknown>, DataValueType = unknown>(
+    props: FunnelProps<DataPointType, DataValueType>,
+  ): JSX.Element;
+  (props: FunnelProps<unknown>): JSX.Element;
+}
+
+export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Element => {
   // From here on, `fill` is the base color. The fill object only paints the shapes.
   const explicitProps = merge(omit(props, "fill"), {
     get fill(): string | undefined {
@@ -501,7 +515,8 @@ function FunnelImpl(props: UntypedFunnelProps): JSX.Element {
   // What every trapezoid inherits from the Funnel.
   const presentationProps = createMemo<Record<string, unknown>>(() => {
     const funnelClass = merged.class;
-    return { ...pickSvgProps(merged), ...(funnelClass == null ? {} : { class: funnelClass }) };
+    // The resolved id rides along to the item event handlers, as in recharts; the shape drops it.
+    return { ...pickSvgProps(merged), id, ...(funnelClass == null ? {} : { class: funnelClass }) };
   });
 
   const funnelSettings = createMemo<ResolvedFunnelSettings>(() => ({
@@ -705,7 +720,7 @@ function FunnelImpl(props: UntypedFunnelProps): JSX.Element {
                             };
                             const trapezoidProps = (): FunnelTrapezoidItem &
                               ShapeAnimationProps => ({
-                              ...entry(),
+                              ...omitId(entry()),
                               fill:
                                 trapezoidFillObjects()[i] == null
                                   ? entry().fill
@@ -739,10 +754,4 @@ function FunnelImpl(props: UntypedFunnelProps): JSX.Element {
       </DataLabelColorsContextProvider>
     </DataLabelThemeContextProvider>
   );
-}
-
-export function Funnel<DataPointType = Record<string, unknown>, DataValueType = unknown>(
-  props: FunnelProps<DataPointType, DataValueType>,
-): JSX.Element {
-  return <FunnelImpl {...props} />;
-}
+};

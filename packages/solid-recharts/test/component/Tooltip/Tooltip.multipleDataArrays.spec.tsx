@@ -1,7 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render } from "@solidjs/testing-library";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
-import { ComposedChart, Legend, Line, Tooltip, XAxis, YAxis } from "../../../src";
+import {
+  ComposedChart,
+  Legend,
+  Line,
+  Tooltip,
+  useActiveTooltipDataPoints,
+  XAxis,
+  YAxis,
+} from "../../../src";
 import {
   selectAxisScale,
   selectCartesianGraphicalItemsData,
@@ -25,10 +33,7 @@ import { assertNotNull } from "../../helper/assertNotNull";
  * Accessors spied via createSelectorTestCase, so exact React render-count
  * assertions (toHaveBeenCalledTimes) are relaxed to value parity
  * (expectLastCalledWith); the `toBeRechartsScale` custom matcher is replaced by
- * expectLastCalledWithScale. Omitted: `should select activeTooltipDataPoints` —
- * its load-bearing by-reference identity assertion (data points must be `===` the
- * original input rows, which recharts' Redux store preserves) cannot hold in this
- * port because state flows through Solid store proxies, not plain objects.
+ * expectLastCalledWithScale.
  */
 
 describe("Tooltip in chart with multiple data arrays", () => {
@@ -64,6 +69,30 @@ describe("Tooltip in chart with multiple data arrays", () => {
         {props.children}
       </ComposedChart>
     ));
+
+    it("should select activeTooltipDataPoints", () => {
+      const { container, spy } = renderTestCase(useActiveTooltipDataPoints);
+
+      expectLastCalledWith(spy, undefined);
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      showTooltipOnCoordinate(container, composedChartMouseHoverTooltipSelector, {
+        clientX: 387.5,
+        clientY: 100,
+      });
+
+      expectLastCalledWith(spy, [
+        { xAxis: 30, y1: 6 },
+        { xAxis: 30, y2: 12 },
+      ]);
+      expect(spy).toHaveBeenCalledTimes(2);
+
+      // it is important that the data points are equal by reference because ActivePoints uses strict equality to compare them
+      const activePoints = spy.mock.lastCall?.[0];
+      assertNotNull(activePoints);
+      expect(activePoints[0]).toBe(data1[2]);
+      expect(activePoints[1]).toBe(data2[5]);
+    });
 
     it("should render two lines", () => {
       const { container } = renderTestCase();

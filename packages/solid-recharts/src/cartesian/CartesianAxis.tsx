@@ -44,6 +44,7 @@ import {
   svgPropertiesNoEventsFromUnknownKeepCase,
   svgPropertiesNoEventsKeepCase,
 } from "../util/svgPropertiesNoEvents";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { pickEventHandlers } from "../util/adaptEventHandlers";
 import type { AxisId, XAxisOrientation, YAxisOrientation } from "../state/cartesianAxisSlice";
 import { type ZIndexable, ZIndexLayer } from "../zIndex/ZIndexLayer";
@@ -148,7 +149,8 @@ export type AxisSvgProps = Omit<
   textAnchor?: TextAnchor;
 };
 
-export interface CartesianAxisProps extends AxisSvgProps, ZIndexable {
+export interface CartesianAxisProps
+  extends AxisSvgProps, ZIndexable, ItemEventHandlers<CartesianTickItem> {
   /** If set, the rendered ticks are available to {@link useXAxisTicks} and {@link useYAxisTicks}. */
   axisId?: AxisId;
   /** Which axis this is. @defaultValue "xAxis" */
@@ -215,27 +217,8 @@ export interface CartesianAxisProps extends AxisSvgProps, ZIndexable {
    * `labelRef`.
    */
   labelRef?: (el: SVGTextElement) => void;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: CartesianTickEventHandler<MouseEvent>;
-  onMouseEnter?: CartesianTickEventHandler<MouseEvent>;
-  onMouseLeave?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOver?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOut?: CartesianTickEventHandler<MouseEvent>;
-  onMouseMove?: CartesianTickEventHandler<MouseEvent>;
-  onMouseDown?: CartesianTickEventHandler<MouseEvent>;
-  onMouseUp?: CartesianTickEventHandler<MouseEvent>;
-  onTouchStart?: CartesianTickEventHandler<TouchEvent>;
-  onTouchMove?: CartesianTickEventHandler<TouchEvent>;
-  onTouchEnd?: CartesianTickEventHandler<TouchEvent>;
   children?: JSX.Element;
 }
-
-/** Props-first per-tick event handler: `(tickItem, index, event)` (recharts convention). */
-export type CartesianTickEventHandler<E extends Event> = (
-  data: CartesianTickItem,
-  index: number,
-  event: E,
-) => void;
 
 export const defaultCartesianAxisProps = {
   axisType: "xAxis",
@@ -299,9 +282,6 @@ export const isStringifiable = (value: unknown): value is Stringifiable =>
 // recharts prints a tick value as `String(value)`: whatever the value says about itself,
 // so a Date (or a moment object) shows its own `toString()`. A nullish value prints nothing.
 const tickValueToString = (value: unknown): string => (isStringifiable(value) ? String(value) : "");
-
-const isTickEventHandler = (handler: unknown): handler is CartesianTickEventHandler<Event> =>
-  typeof handler === "function";
 
 type TickFont = { fontSize: string; letterSpacing: string };
 
@@ -456,18 +436,8 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
     };
   };
 
+  // One memo for all ticks: reading the handlers also tracks them.
   const eventHandlers = createMemo(() => pickEventHandlers(props));
-  const getTickEvents = (item: PositionedTick, index: number): Record<string, unknown> =>
-    Object.fromEntries(
-      Object.entries(eventHandlers()).map(([name, handler]) => [
-        name,
-        (event: Event): void => {
-          if (isTickEventHandler(handler)) {
-            handler(item.entry, index, event);
-          }
-        },
-      ]),
-    );
 
   const isVisible = createMemo(() => !props.hide && props.width > 0 && props.height > 0);
 
@@ -518,7 +488,12 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
                     {(item, index) => (
                       <g
                         class="recharts-layer recharts-cartesian-axis-tick-label"
-                        {...getTickEvents(item(), index)}
+                        {...adaptEventsOfChild(
+                          eventHandlers(),
+                          () => item().entry,
+                          () => index,
+                          [],
+                        )}
                       >
                         {typeof props.tick === "function" ? (
                           props.tick(getTickProps(item(), index))

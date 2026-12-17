@@ -3,12 +3,13 @@
 // BOTH HALVES of the reference XAxis are ported: `SetXAxisSettings` (pushes axis
 // config into the cartesianAxis slice, so graphical items like <Line> get a scale)
 // and the `XAxisImpl` visual (the `<CartesianAxis>` render at the bottom of this
-// file — ticks + labels + axis line, skipped inside a Brush panorama).
+// file — ticks + labels + axis line).
 //
 // Solid deviations: `useAppDispatch` + `useLayoutEffect`/`prevSettingsRef` →
 // `useAppStore()` + a single `createEffect((compute) => settings, (apply) => add/replace)`
 // plus `onCleanup` for removal. Defaults are resolved field-by-field to match
 // recharts' `resolveDefaultProps`: explicit `undefined` falls back to defaults.
+import { type ItemEventHandlers } from "../util/adaptEventsOfChild";
 import { createEffect, createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -22,18 +23,16 @@ import {
 import {
   implicitXAxis,
   selectTicksOfAxis,
+  selectRenderedTicksOfAxis,
   selectXAxisPosition,
+  selectXAxisSettingsNoDefaults,
   selectXAxisSize,
 } from "../state/selectors/axisSelectors";
-import {
-  type AxisSvgProps,
-  CartesianAxis,
-  type CartesianAxisProps,
-  type CartesianTickEventHandler,
-} from "./CartesianAxis";
+import { type AxisSvgProps, CartesianAxis, type CartesianAxisProps } from "./CartesianAxis";
 import { isLabelContentAFunction, type ImplicitLabelType } from "../component/Label";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useCartesianChartLayout } from "../context/chartLayoutContext";
+import { selectAxisViewBox } from "../state/selectors/selectChartOffsetInternal";
 import { getAxisTypeBasedOnLayout } from "../util/getAxisTypeBasedOnLayout";
 import {
   AxisDomain,
@@ -50,14 +49,15 @@ import {
   TickProp,
 } from "../util/types";
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
+import { DEFAULT_X_AXIS_HEIGHT } from "../util/Constants";
 import { registerInStore } from "../state/registerInStore";
 import { getCalculatedXAxisHeight } from "../util/XAxisUtils";
-import { createAxisElementRef, mountedElement, readLabel } from "./axisLabelRef";
+import { createAxisElementRef, labelsToMeasure, mountedElement, readLabel } from "./axisLabelRef";
 
-export interface XAxisProps<DataPointType = unknown, DataValueType = unknown> extends Omit<
-  AxisSvgProps,
-  "height" | "orientation" | "scale" | "type"
-> {
+export interface XAxisProps<DataPointType = unknown, DataValueType = unknown>
+  extends
+    Omit<AxisSvgProps, "height" | "orientation" | "scale" | "type">,
+    ItemEventHandlers<CartesianTickItem> {
   xAxisId?: string | number;
   type?: AxisDomainTypeInput;
   dataKey?: DataKey<DataPointType, DataValueType>;
@@ -101,18 +101,6 @@ export interface XAxisProps<DataPointType = unknown, DataValueType = unknown> ex
   tickMargin?: number;
   /** @defaultValue 500 */
   zIndex?: number;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: CartesianTickEventHandler<MouseEvent>;
-  onMouseEnter?: CartesianTickEventHandler<MouseEvent>;
-  onMouseLeave?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOver?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOut?: CartesianTickEventHandler<MouseEvent>;
-  onMouseMove?: CartesianTickEventHandler<MouseEvent>;
-  onMouseDown?: CartesianTickEventHandler<MouseEvent>;
-  onMouseUp?: CartesianTickEventHandler<MouseEvent>;
-  onTouchStart?: CartesianTickEventHandler<TouchEvent>;
-  onTouchMove?: CartesianTickEventHandler<TouchEvent>;
-  onTouchEnd?: CartesianTickEventHandler<TouchEvent>;
   niceTicks?: NiceTicksAlgorithm;
   /** Axis title — string/number/object/function/`true`, or a `<Label>` child. */
   label?: ImplicitLabelType;
@@ -163,9 +151,23 @@ function XAxisAutoHeight(props: {
   labelElement: SVGTextElement | undefined;
 }): JSX.Element {
   const store = useAppStore();
+  const hasChartData = useAppSelector((state) => Boolean(state.chartData.chartData?.length));
+  const renderedTicks = useAppSelector((state) =>
+    selectRenderedTicksOfAxis(state, "xAxis", props.axisId),
+  );
+  createEffect(
+    // Without data the axis is measured as 0 and hidden, so start again from the default size.
+    () => (hasChartData() ? props.axisId : undefined),
+    (id) => {
+      if (id !== undefined) {
+        store?.actions.cartesianAxis.updateXAxisHeight({ id, height: DEFAULT_X_AXIS_HEIGHT });
+      }
+    },
+  );
   createEffect(
     () => ({
       ticks: props.ticks,
+      renderedTickCount: renderedTicks()?.length,
       size: props.size,
       id: props.axisId,
       tickSize: props.tickSize,
@@ -176,11 +178,8 @@ function XAxisAutoHeight(props: {
       tickLabels: props.tickLabels,
     }),
     (inputs) => {
-      const tickNodes = mountedElement(inputs.tickLabels)?.getElementsByClassName(
-        "recharts-cartesian-axis-tick-value",
-      );
-      // An axis without ticks, for example before the data arrives, keeps its last size.
-      if (tickNodes == null || tickNodes.length === 0) {
+      const tickNodes = labelsToMeasure(inputs.renderedTickCount, inputs.tickLabels);
+      if (tickNodes === undefined) {
         return;
       }
       const updatedHeight = getCalculatedXAxisHeight({
@@ -266,19 +265,17 @@ export function XAxis<DataPointType = unknown, DataValueType = unknown>(
     );
   }
 
-  // Visual: render the <CartesianAxis> (ticks + labels + axis line). Never inside
-  // a Brush panorama.
   const isPanorama = useIsPanorama();
+  const viewBox = useAppSelector(selectAxisViewBox);
   const position = useAppSelector((state) => selectXAxisPosition(state, xAxisId()));
   const size = useAppSelector((state) => selectXAxisSize(state, xAxisId()));
   const ticks = useAppSelector((state) => selectTicksOfAxis(state, "xAxis", xAxisId(), isPanorama));
+  // The store settings win over the props: when two axes share an ID, both draw what the chart uses.
+  const settings = useAppSelector((state) => selectXAxisSettingsNoDefaults(state, xAxisId()));
   const axisRender = createMemo(() => {
     const p = position();
     const s = size();
-    // Deviation: recharts gates the axis render only on size+position (the registered
-    // axis settings), NOT on ticks — a data-less axis still draws the Layer + axis line
-    // with an empty tick set. Mirror that: fall back to `[]` when no scale/ticks resolve.
-    if (p == null || s == null) {
+    if (p == null || s == null || settings() == null) {
       return null;
     }
     return { position: p, size: s, ticks: ticks() ?? [] };
@@ -298,7 +295,7 @@ export function XAxis<DataPointType = unknown, DataValueType = unknown>(
   );
 
   return (
-    <Show when={!isPanorama && !hide() && axisRender()}>
+    <Show when={axisRender()}>
       {(ar) => (
         <>
           <CartesianAxis
@@ -311,16 +308,19 @@ export function XAxis<DataPointType = unknown, DataValueType = unknown>(
             y={ar().position.y}
             width={ar().size.width}
             height={ar().size.height}
-            orientation={orientation()}
+            viewBox={viewBox()}
+            hide={settings()?.hide}
+            name={settings()?.name}
+            orientation={settings()?.orientation}
             ticks={ar().ticks}
-            tick={tick()}
-            tickFormatter={tickFormatter()}
-            interval={withDefault(props.interval, xAxisDefaultProps.interval)}
-            minTickGap={withDefault(props.minTickGap, xAxisDefaultProps.minTickGap)}
-            unit={unit()}
-            mirror={mirror()}
-            padding={withDefault(props.padding, xAxisDefaultProps.padding)}
-            angle={withDefault(props.angle, xAxisDefaultProps.angle)}
+            tick={settings()?.tick}
+            tickFormatter={settings()?.tickFormatter}
+            interval={settings()?.interval}
+            minTickGap={settings()?.minTickGap}
+            unit={settings()?.unit}
+            mirror={settings()?.mirror}
+            padding={settings()?.padding}
+            angle={settings()?.angle}
           >
             {props.children}
           </CartesianAxis>

@@ -71,7 +71,7 @@ import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
 import type { CellProps } from "../component/Cell";
 import { useCells } from "../util/useCells";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
-import { adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { pickSvgProps } from "../util/pickSvgProps";
 import {
   type CartesianLabelListEntry,
@@ -210,9 +210,9 @@ export type BarShapeProps = Omit<BarRectangleItem, "value" | "tooltipPosition"> 
     onTransitionEnd?: () => void;
   };
 
-type BarPointerEvent = MouseEvent | TouchEvent;
+export type BarMouseEvent = (data: BarRectangleItem, index: number, event: MouseEvent) => void;
 
-export type BarMouseEvent = (data: BarRectangleItem, index: number, event: BarPointerEvent) => void;
+export type BarTouchEvent = (data: BarRectangleItem, index: number, event: TouchEvent) => void;
 
 export function computeBarRectangles({
   layout,
@@ -464,7 +464,7 @@ function BarBackground(props: {
   dataKey: DataKey<unknown> | undefined;
   graphicalItemId: string;
   /** Props of the Bar, for its event handlers. */
-  barProps: BarProps;
+  barProps: Omit<BarProps, "data" | "dataKey">;
 }): JSX.Element {
   const activeIndex = useAppSelector(selectActiveTooltipIndex);
   const backgroundProps = createMemo(
@@ -525,16 +525,14 @@ function BarBackground(props: {
 
   return (
     <ZIndexLayer zIndex={getZIndexFromUnknown(props.background, DefaultZIndexes.barBackground)}>
-      <Layer>
-        <For each={backgroundRects()}>
-          {(barRectangleProps) => (
-            <BarRectangle
-              {...barRectangleProps}
-              isActive={String(barRectangleProps.originalDataIndex) === activeIndex()}
-            />
-          )}
-        </For>
-      </Layer>
+      <For each={backgroundRects()}>
+        {(barRectangleProps) => (
+          <BarRectangle
+            {...barRectangleProps}
+            isActive={String(barRectangleProps.originalDataIndex) === activeIndex()}
+          />
+        )}
+      </For>
     </ZIndexLayer>
   );
 }
@@ -671,15 +669,16 @@ function BarRectangleWithActiveState(
   );
 }
 
-interface BarOwnProps extends ZIndexable {
+interface BarOwnProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
+  extends ZIndexable, ItemEventHandlers<BarRectangleItem> {
   xAxisId?: AxisId;
   yAxisId?: AxisId;
-  dataKey?: DataKey<unknown>;
+  dataKey?: DataKey<DataPointType, DataValueType>;
   /**
    * The data of this Bar. It wins over the data of the chart.
    * It can have a different number of entries than the chart data, or a different shape.
    */
-  data?: ChartData;
+  data?: ChartData<DataPointType>;
   /** Series name shown in tooltip/legend; falls back to a string dataKey. */
   name?: string | number;
   /** Unit appended to the value in the tooltip. */
@@ -759,19 +758,20 @@ interface BarOwnProps extends ZIndexable {
   onMouseUp?: BarMouseEvent;
   onMouseOver?: BarMouseEvent;
   onMouseOut?: BarMouseEvent;
-  onTouchMove?: BarMouseEvent;
-  onTouchEnd?: BarMouseEvent;
+  onTouchStart?: BarTouchEvent;
+  onTouchMove?: BarTouchEvent;
+  onTouchEnd?: BarTouchEvent;
   /** <Cell> children supplying per-bar fill/stroke/class overrides. */
   children?: JSX.Element;
 }
 
-export interface BarProps
+export interface BarProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
   extends
     Omit<
       CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
       keyof BarOwnProps | "ref" | "style" | `on${string}`
     >,
-    BarOwnProps {
+    BarOwnProps<DataPointType, DataValueType> {
   style?: JSX.CSSProperties;
 }
 
@@ -815,7 +815,9 @@ const themedStyleKeys = [
   "fillOpacity",
 ] as const;
 
-export const Bar = (props: BarProps): JSX.Element => {
+export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unknown>(
+  props: BarProps<DataPointType, DataValueType>,
+): JSX.Element => {
   const store = useAppStore();
   // From here on, `fill` is the base color. The fill object only paints the shapes.
   const explicitProps = merge(omit(props, "fill"), {
@@ -965,6 +967,8 @@ export const Bar = (props: BarProps): JSX.Element => {
     id,
   );
   // Legend payload entry for this bar.
+  // Without the children: reading them would render them.
+  const legendProps = omit(merged, "children");
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
@@ -973,7 +977,7 @@ export const Bar = (props: BarProps): JSX.Element => {
       color: merged.fill,
       fill: fillObject(),
       value: getTooltipNameProp(merged.name, merged.dataKey),
-      payload: merged,
+      payload: { ...legendProps },
     },
   ]);
 

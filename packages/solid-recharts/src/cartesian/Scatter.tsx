@@ -25,7 +25,7 @@ import {
   pickSvgPropertiesKeepCase,
   svgPropertiesNoEventsFromUnknownKeepCase,
 } from "../util/svgPropertiesNoEvents";
-import { adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME } from "../util/Constants";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { useCells } from "../util/useCells";
@@ -82,7 +82,6 @@ import {
 import { SetLegendPayload } from "../state/SetLegendPayload";
 import { LegendPayload } from "../component/DefaultLegendContent";
 import {
-  type MouseEnterLeaveEvent,
   useMouseClickItemDispatch,
   useMouseEnterItemDispatch,
   useMouseLeaveItemDispatch,
@@ -173,14 +172,10 @@ export type ScatterCustomizedShape =
   | ActiveShape<ScatterSymbolShapeProps, SVGPathElement>
   | SymbolType;
 
-export type ScatterMouseEvent = MouseEnterLeaveEvent<ScatterPointItem>;
+/** Per-point event handler: `(data, index, event)`. */
+export type ScatterMouseEvent = (data: ScatterPointItem, index: number, event: MouseEvent) => void;
 
-/** Handlers of any other pointer event of a point, called with the point and its index. */
-type ScatterPointerEvent = (
-  data: ScatterPointItem,
-  index: number,
-  event: MouseEvent | TouchEvent,
-) => void;
+export type ScatterTouchEvent = (data: ScatterPointItem, index: number, event: TouchEvent) => void;
 
 const coerceNode = (value: unknown): number | string | undefined =>
   isNumOrStr(value) ? value : undefined;
@@ -360,12 +355,15 @@ const defaultScatterAnimateItems: AnimationInterpolateFn<ScatterPointItem, Carte
   });
 };
 
-interface ScatterOwnProps {
+interface ScatterOwnProps<
+  DataPointType = Record<string, unknown>,
+  DataValueType = unknown,
+> extends ItemEventHandlers<ScatterPointItem> {
   xAxisId?: AxisId;
   yAxisId?: AxisId;
   zAxisId?: AxisId;
-  dataKey?: DataKey<unknown>;
-  data?: ChartData;
+  dataKey?: DataKey<DataPointType, DataValueType>;
+  data?: ChartData<DataPointType>;
   name?: string | number;
   /**
    * The fill of the points. Either a color string, or a {@link RechartsFill} object with an SVG definition,
@@ -449,26 +447,27 @@ interface ScatterOwnProps {
   onMouseEnter?: ScatterMouseEvent;
   onMouseLeave?: ScatterMouseEvent;
   onClick?: ScatterMouseEvent;
-  onMouseMove?: ScatterPointerEvent;
-  onMouseDown?: ScatterPointerEvent;
-  onMouseUp?: ScatterPointerEvent;
-  onMouseOver?: ScatterPointerEvent;
-  onMouseOut?: ScatterPointerEvent;
-  onTouchMove?: ScatterPointerEvent;
-  onTouchEnd?: ScatterPointerEvent;
+  onMouseMove?: ScatterMouseEvent;
+  onMouseDown?: ScatterMouseEvent;
+  onMouseUp?: ScatterMouseEvent;
+  onMouseOver?: ScatterMouseEvent;
+  onMouseOut?: ScatterMouseEvent;
+  onTouchStart?: ScatterTouchEvent;
+  onTouchMove?: ScatterTouchEvent;
+  onTouchEnd?: ScatterTouchEvent;
   /** Per-point labels (via LabelList). @defaultValue false */
   label?: ImplicitLabelListType;
   /** <Cell> children supplying per-point fill/class overrides. */
   children?: JSX.Element;
 }
 
-export interface ScatterProps
+export interface ScatterProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
   extends
     Omit<
       CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
       keyof ScatterOwnProps | "ref" | "style" | `on${string}`
     >,
-    ScatterOwnProps {
+    ScatterOwnProps<DataPointType, DataValueType> {
   style?: JSX.CSSProperties;
 }
 
@@ -600,7 +599,14 @@ function getDefinedStyles(styles: ColorStyles2D): ColorStyles2D {
   };
 }
 
-export const Scatter = (props: ScatterProps): JSX.Element => {
+interface ScatterComponent {
+  <DataPointType = Record<string, unknown>, DataValueType = unknown>(
+    props: ScatterProps<DataPointType, DataValueType>,
+  ): JSX.Element;
+  (props: ScatterProps<unknown>): JSX.Element;
+}
+
+export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Element => {
   const store = useAppStore();
   // The props as the user wrote them. From here on, `fill` is the base color.
   const outsideProps = merge(omit(props, "fill"), {
@@ -770,6 +776,8 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
     },
   }));
 
+  // Without the children: reading them would render them.
+  const legendProps = omit(merged, "children");
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
@@ -787,36 +795,7 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
       color: merged.fill,
       fill: fillObject(),
       value: getTooltipNameProp(merged.name, merged.dataKey),
-      payload: {
-        activeShape: merged.activeShape,
-        animationBegin: merged.animationBegin,
-        animationDuration: merged.animationDuration,
-        animationEasing: merged.animationEasing,
-        animationInterpolateFn: merged.animationInterpolateFn,
-        animationMatchBy: merged.animationMatchBy,
-        data: merged.data,
-        dataKey: merged.dataKey,
-        fill: merged.fill,
-        fillOpacity: merged.fillOpacity,
-        hide: merged.hide,
-        isAnimationActive: merged.isAnimationActive,
-        label: merged.label,
-        legendType: merged.legendType,
-        line: merged.line,
-        lineJointType: merged.lineJointType,
-        lineType: merged.lineType,
-        name: merged.name,
-        shape: merged.shape,
-        stroke: merged.stroke,
-        strokeDasharray: merged.strokeDasharray,
-        strokeOpacity: merged.strokeOpacity,
-        strokeWidth: merged.strokeWidth,
-        tooltipType: merged.tooltipType,
-        xAxisId: merged.xAxisId,
-        yAxisId: merged.yAxisId,
-        zAxisId: merged.zAxisId,
-        zIndex: merged.zIndex,
-      },
+      payload: { ...legendProps },
     },
   ]);
 

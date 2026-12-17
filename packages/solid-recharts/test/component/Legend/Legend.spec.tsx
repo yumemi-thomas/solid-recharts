@@ -1,20 +1,13 @@
-// Ported from recharts 3.8.1 test/component/Legend.spec.tsx; synced to 3.10.1
-// test/component/Legend/Legend.spec.tsx (moved into a directory in 3.10).
-//
-// Tier-A DOM/behavioral assertions are byte-identical to recharts; only the
-// harness is adapted: React render -> Solid `render(() => <.../>)`; rerenders are
-// driven by a Solid signal (no JSX `rerender`); the reference `expectLegendLabels`
-// / `assertHasLegend` helpers and the legendType symbol tables are inlined here
-// (the repo has no shared `expectLegendLabels` helper); `rechartsTestRender` ->
-// `render` + `flush`. Custom `content` as a React element, `aria-label` on the
-// Surface, and the `mockSequenceOfGetBoundingClientRect` regression test are not
-// supported by the port (see reclassifiedBlocked) and are omitted.
-import { createEffect, createSignal, flush, Show } from "solid-js";
+// Ported from recharts 3.11.3 test/component/Legend/Legend.spec.tsx.
+// A rerender with other props is a signal here. A `content` element renders as it is: Solid cannot
+// clone an element to inject props.
+import { createEffect, createSignal, flush, Show, untrack } from "solid-js";
 import { describe, expect, it, type Mock, test, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import {
   Area,
   AreaChart,
+  AreaRevealShape,
   Bar,
   BarChart,
   ComposedChart,
@@ -22,6 +15,7 @@ import {
   Legend,
   Line,
   LineChart,
+  LineDrawShape,
   Pie,
   PieChart,
   Radar,
@@ -30,17 +24,30 @@ import {
   RadialBarChart,
   Scatter,
   ScatterChart,
+  Surface,
   XAxis,
   YAxis,
 } from "../../../src";
 import type { LegendPayload, LegendProps, LegendType } from "../../../src";
 import type { LegendItemEventHandler } from "../../../src/component/DefaultLegendContent";
-import { selectLegendPayload } from "../../../src/state/selectors/legendSelectors";
-import { mockGetBoundingClientRect } from "../../helper/mockGetBoundingClientRect";
+import {
+  selectLegendPayload,
+  selectLegendSize,
+} from "../../../src/state/selectors/legendSelectors";
+import {
+  mockGetBoundingClientRect,
+  mockSequenceOfGetBoundingClientRect,
+} from "../../helper/mockGetBoundingClientRect";
 import { assertNotNull } from "../../helper/assertNotNull";
+import { expectBars } from "../../helper/expectBars";
+import { rechartsTestRender } from "../../helper/rechartsTestRender";
+import { assertHasLegend, expectLegendLabels } from "../../helper/expectLegendLabels";
+import { useAppSelector } from "../../../src/state/hooks";
+import { selectAxisRangeWithReverse } from "../../../src/state/selectors/axisSelectors";
+import { selectChartOffsetInternal } from "../../../src/state/selectors/selectChartOffsetInternal";
+import type { Size } from "../../../src/util/types";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
-import { useAppSelectorWithStableTest } from "../../helper/selectorTestHelpers";
 import { dataWithSpecialNameAndFillProperties, numericalData } from "../../_data";
 
 type LegendTypeTestCases = ReadonlyArray<{
@@ -48,46 +55,6 @@ type LegendTypeTestCases = ReadonlyArray<{
   selector: string;
   expectedAttributes: Record<string, string>;
 }>;
-
-// ---- inlined helpers (reference: test/helper/expectLegendLabels.tsx) ----
-function assertHasLegend(container: Element): ReadonlyArray<Element> {
-  expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(1);
-  return Array.from(container.querySelectorAll(".recharts-default-legend .recharts-legend-item"));
-}
-
-function expectLegendLabels(
-  container: Element,
-  expectedLabels: null | ReadonlyArray<{
-    textContent: string;
-    textColor?: string;
-    fill: string | null | undefined;
-    stroke?: string;
-  }>,
-): void {
-  assertNotNull(container);
-
-  if (expectedLabels == null) {
-    expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(0);
-    return;
-  }
-
-  const expectsStroke = expectedLabels.some((label) => label.stroke != null);
-  const expectsColor = expectedLabels.some((label) => label.textColor !== undefined);
-
-  const actualLabels = assertHasLegend(container).map((legend) => {
-    const textNode = legend.querySelector(".recharts-legend-item-text");
-    return {
-      textContent: legend.textContent,
-      textColor: expectsColor && textNode instanceof HTMLElement ? textNode.style.color : undefined,
-      fill: legend.querySelector(".recharts-legend-icon")?.getAttribute("fill"),
-      stroke: expectsStroke
-        ? legend.querySelector(".recharts-legend-icon")?.getAttribute("stroke")
-        : undefined,
-    };
-  });
-
-  expect(actualLabels).toEqual(expectedLabels);
-}
 
 /**
  * Bar legend for some reason has no default color at all.
@@ -399,6 +366,64 @@ describe("<Legend />", () => {
 
       expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(1);
     });
+
+    it("should render result in a portal", () => {
+      const CustomizedLegend = () => <div class="customized-legend">customized legend item</div>;
+
+      function Example() {
+        const [portalRef, setPortalRef] = createSignal<HTMLElement | null>(null);
+
+        return (
+          <>
+            <AreaChart width={600} height={300} data={categoricalData}>
+              <Legend width={500} height={30} content={<CustomizedLegend />} portal={portalRef()} />
+            </AreaChart>
+            <div
+              data-testid="my-custom-portal-target"
+              ref={(node) => {
+                if (untrack(portalRef) == null) {
+                  setPortalRef(node);
+                }
+              }}
+            />
+          </>
+        );
+      }
+
+      const { container } = rechartsTestRender(() => <Example />);
+
+      expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(0);
+      expect(
+        container.querySelectorAll('[data-testid="my-custom-portal-target"] .customized-legend'),
+      ).toHaveLength(1);
+    });
+
+    it("should render a custom element as it is", () => {
+      const CustomizedLegend = () => <div class="customized-legend">customized legend item</div>;
+      const { container } = rechartsTestRender(() => (
+        <LineChart
+          width={600}
+          height={300}
+          data={categoricalData}
+          margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
+        >
+          <Legend content={<CustomizedLegend />} />
+          <Line
+            type="monotone"
+            dataKey="pv"
+            stroke="#8884d8"
+            activeDot={{ r: 8 }}
+            strokeDasharray="5 5"
+          />
+          <Line type="monotone" dataKey="uv" stroke="#82ca9d" />
+        </LineChart>
+      ));
+
+      expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(0);
+      const legendItem = container.querySelectorAll(".customized-legend")[0];
+      assertNotNull(legendItem);
+      expect(legendItem.getAttributeNames().sort()).toEqual(["class"].sort());
+    });
   });
 
   describe("content as a function", () => {
@@ -421,6 +446,120 @@ describe("<Legend />", () => {
       expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(0);
       expect(screen.getByText("custom return value")).toBeInTheDocument();
       expect(screen.getByText("custom return value")).toBeVisible();
+    });
+
+    it("should pass parameters to the function", () => {
+      mockGetBoundingClientRect({ width: 70, height: 20 });
+      const spy = vi.fn();
+      const customContent = (params: unknown): null => {
+        spy(params);
+        return null;
+      };
+      rechartsTestRender(() => (
+        <LineChart
+          width={600}
+          height={300}
+          data={categoricalData}
+          margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
+        >
+          <Legend content={customContent} />
+          <Line
+            type="monotone"
+            dataKey="pv"
+            stroke="#8884d8"
+            activeDot={{ r: 8 }}
+            strokeDasharray="5 5"
+          />
+          <Line type="monotone" dataKey="uv" stroke="#82ca9d" />
+        </LineChart>
+      ));
+      expectLastCalledWith(spy, {
+        align: "center",
+        chartHeight: 300,
+        chartWidth: 600,
+        content: customContent,
+        iconSize: 14,
+        inactiveColor: "#ccc",
+        itemSorter: "value",
+        labelStyle: {},
+        layout: "horizontal",
+        margin: {
+          bottom: 5,
+          left: 20,
+          right: 30,
+          top: 5,
+        },
+        offset: 0,
+        payload: [
+          {
+            color: "#8884d8",
+            dataKey: "pv",
+            inactive: false,
+            payload: {
+              activeDot: {
+                r: 8,
+              },
+              animateNewValues: true,
+              animationBegin: 0,
+              animationDuration: 1500,
+              animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
+              connectNulls: false,
+              dataKey: "pv",
+              dot: true,
+              fill: "#fff",
+              hide: false,
+              isAnimationActive: "auto",
+              label: false,
+              legendType: "line",
+              shape: LineDrawShape,
+              stroke: "#8884d8",
+              strokeDasharray: "5 5",
+              strokeWidth: 1,
+              type: "monotone",
+              xAxisId: 0,
+              yAxisId: 0,
+              zIndex: DefaultZIndexes.line,
+            },
+            type: "line",
+            value: "pv",
+          },
+          {
+            color: "#82ca9d",
+            dataKey: "uv",
+            inactive: false,
+            payload: {
+              activeDot: true,
+              animateNewValues: true,
+              animationBegin: 0,
+              animationDuration: 1500,
+              animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
+              connectNulls: false,
+              dataKey: "uv",
+              dot: true,
+              fill: "#fff",
+              hide: false,
+              isAnimationActive: "auto",
+              label: false,
+              legendType: "line",
+              shape: LineDrawShape,
+              stroke: "#82ca9d",
+              strokeWidth: 1,
+              type: "monotone",
+              xAxisId: 0,
+              yAxisId: 0,
+              zIndex: DefaultZIndexes.line,
+            },
+            type: "line",
+            value: "uv",
+          },
+        ],
+        verticalAlign: "bottom",
+        width: 550,
+      });
     });
   });
 
@@ -592,11 +731,11 @@ describe("<Legend />", () => {
     it("should pass parameters to the Component", () => {
       mockGetBoundingClientRect({ width: 80, height: 30 });
       const spy = vi.fn();
-      const CustomContent = (contentProps: unknown): null => {
-        spy(contentProps);
+      const CustomContent = (props: unknown): null => {
+        spy(props);
         return null;
       };
-      render(() => (
+      rechartsTestRender(() => (
         <LineChart
           width={600}
           height={300}
@@ -614,40 +753,94 @@ describe("<Legend />", () => {
           <Line type="monotone" dataKey="uv" stroke="#82ca9d" />
         </LineChart>
       ));
-      flush();
-      expect(spy).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          align: "center",
-          chartHeight: 300,
-          chartWidth: 600,
-          content: expect.any(Function),
-          iconSize: 14,
-          inactiveColor: "#ccc",
-          itemSorter: "value",
-          labelStyle: {},
-          layout: "horizontal",
-          margin: { bottom: 5, left: 20, right: 30, top: 5 },
-          offset: 0,
-          verticalAlign: "bottom",
-          width: 550,
-          payload: [
-            expect.objectContaining({
-              color: "#8884d8",
+      expect.soft(spy).toHaveBeenCalledTimes(2);
+      expectLastCalledWith(spy, {
+        align: "center",
+        chartHeight: 300,
+        chartWidth: 600,
+        content: expect.any(Function),
+        iconSize: 14,
+        inactiveColor: "#ccc",
+        itemSorter: "value",
+        labelStyle: {},
+        layout: "horizontal",
+        margin: {
+          bottom: 5,
+          left: 20,
+          right: 30,
+          top: 5,
+        },
+        offset: 0,
+        payload: [
+          {
+            color: "#8884d8",
+            dataKey: "pv",
+            inactive: false,
+            payload: {
+              activeDot: {
+                r: 8,
+              },
+              animateNewValues: true,
+              animationBegin: 0,
+              animationDuration: 1500,
+              animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
+              connectNulls: false,
               dataKey: "pv",
-              inactive: false,
-              value: "pv",
-              type: "line",
-            }),
-            expect.objectContaining({
-              color: "#82ca9d",
+              dot: true,
+              fill: "#fff",
+              hide: false,
+              isAnimationActive: "auto",
+              label: false,
+              legendType: "line",
+              shape: LineDrawShape,
+              stroke: "#8884d8",
+              strokeDasharray: "5 5",
+              strokeWidth: 1,
+              type: "monotone",
+              xAxisId: 0,
+              yAxisId: 0,
+              zIndex: DefaultZIndexes.line,
+            },
+            type: "line",
+            value: "pv",
+          },
+          {
+            color: "#82ca9d",
+            dataKey: "uv",
+            inactive: false,
+            payload: {
+              activeDot: true,
+              animateNewValues: true,
+              animationBegin: 0,
+              animationDuration: 1500,
+              animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
+              connectNulls: false,
               dataKey: "uv",
-              inactive: false,
-              value: "uv",
-              type: "line",
-            }),
-          ],
-        }),
-      );
+              dot: true,
+              fill: "#fff",
+              hide: false,
+              isAnimationActive: "auto",
+              label: false,
+              legendType: "line",
+              shape: LineDrawShape,
+              stroke: "#82ca9d",
+              strokeWidth: 1,
+              type: "monotone",
+              xAxisId: 0,
+              yAxisId: 0,
+              zIndex: DefaultZIndexes.line,
+            },
+            type: "line",
+            value: "uv",
+          },
+        ],
+        verticalAlign: "bottom",
+        width: 550,
+      });
     });
 
     describe("position prop", () => {
@@ -1682,6 +1875,307 @@ describe("<Legend />", () => {
           expect.soft(wrapper.getAttribute("style")).toBe(expectedStyleOnSecondRender);
         },
       );
+
+      test("test cases should be complete and unique", () => {
+        const horizontalAlignmentVariants = 3;
+        const verticalAlignmentVariants = 3;
+        const layoutVariants = 2; // polar variants do not make sense for cartesian chart
+        expect
+          .soft(layoutPositionCartesianTests)
+          .toHaveLength(horizontalAlignmentVariants * verticalAlignmentVariants * layoutVariants);
+        const set = new Set(
+          layoutPositionCartesianTests.map(
+            ({ align, verticalAlign, layout }) => align + verticalAlign + layout,
+          ),
+        );
+        expect(set.size).toEqual(layoutPositionCartesianTests.length);
+      });
+    });
+
+    describe("legendType symbols", () => {
+      test.each(expectedLegendTypeSymbolsWithoutColor)(
+        "should render element $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <BarChart width={500} height={500} data={categoricalData}>
+              <Legend />
+              <Bar dataKey="value" legendType={legendType} />
+            </BarChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+
+      it("should prefer Legend.iconType over Bar.legendType", () => {
+        const { container } = rechartsTestRender(() => (
+          <BarChart width={500} height={500} data={numericalData}>
+            <Legend iconType="circle" />
+            <Bar dataKey="value" legendType="square" />
+          </BarChart>
+        ));
+        const findResult = expectedLegendTypeSymbolsWithoutColor.find(
+          (li) => li.legendType === "circle",
+        );
+        assertNotNull(findResult);
+        const { selector, expectedAttributes } = findResult;
+        assertExpectedAttributes(container, selector, expectedAttributes);
+      });
+    });
+
+    it("should push away Bars to make space", () => {
+      mockGetBoundingClientRect({ width: 0, height: 10 });
+      const yAxisRangeSpy = vi.fn();
+      const Comp = (): null => {
+        createEffect(
+          useAppSelector((state) => selectAxisRangeWithReverse(state, "yAxis", 0, false)),
+          (value) => yAxisRangeSpy(value),
+        );
+        return null;
+      };
+
+      const [hasLegend, setHasLegend] = createSignal(true);
+      const { container } = rechartsTestRender(() => (
+        <BarChart width={500} height={500} data={numericalData}>
+          <Show when={hasLegend()}>
+            <Legend />
+          </Show>
+          <Bar isAnimationActive={false} dataKey="percent" />
+          <Comp />
+        </BarChart>
+      ));
+      expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(1);
+
+      expect(yAxisRangeSpy).toHaveBeenLastCalledWith([485, 5]);
+      expect(yAxisRangeSpy).toHaveBeenCalledTimes(2);
+
+      expectBars(container, [
+        {
+          d: "M 13.1667,437 h 65 v 48 h -65 Z",
+          height: "48",
+          radius: "0",
+          width: "65",
+          x: "13.1667",
+          y: "437",
+        },
+        {
+          d: "M 94.8333,389 h 65 v 96 h -65 Z",
+          height: "96",
+          radius: "0",
+          width: "65",
+          x: "94.8333",
+          y: "389",
+        },
+        {
+          d: "M 176.5,413 h 65 v 72 h -65 Z",
+          height: "72",
+          radius: "0",
+          width: "65",
+          x: "176.5",
+          y: "413",
+        },
+        {
+          d: "M 258.1667,245 h 65 v 240 h -65 Z",
+          height: "240",
+          radius: "0",
+          width: "65",
+          x: "258.1667",
+          y: "245",
+        },
+        {
+          d: "M 339.8333,245 h 65 v 240 h -65 Z",
+          height: "240",
+          radius: "0",
+          width: "65",
+          x: "339.8333",
+          y: "245",
+        },
+        {
+          d: "M 421.5,5 h 65 v 480 h -65 Z",
+          height: "480",
+          radius: "0",
+          width: "65",
+          x: "421.5",
+          y: "5",
+        },
+      ]);
+
+      setHasLegend(false);
+      flush();
+
+      expect(container.querySelectorAll(".recharts-default-legend")).toHaveLength(0);
+
+      expect(yAxisRangeSpy).toHaveBeenLastCalledWith([495, 5]);
+      expect(yAxisRangeSpy).toHaveBeenCalledTimes(3);
+
+      expectBars(container, [
+        {
+          d: "M 13.1667,446 h 65 v 49 h -65 Z",
+          height: "49",
+          radius: "0",
+          width: "65",
+          x: "13.1667",
+          y: "446",
+        },
+        {
+          d: "M 94.8333,397 h 65 v 98 h -65 Z",
+          height: "98",
+          radius: "0",
+          width: "65",
+          x: "94.8333",
+          y: "397",
+        },
+        {
+          d: "M 176.5,421.5 h 65 v 73.5 h -65 Z",
+          height: "73.5",
+          radius: "0",
+          width: "65",
+          x: "176.5",
+          y: "421.5",
+        },
+        {
+          d: "M 258.1667,250 h 65 v 245 h -65 Z",
+          height: "245",
+          radius: "0",
+          width: "65",
+          x: "258.1667",
+          y: "250",
+        },
+        {
+          d: "M 339.8333,250 h 65 v 245 h -65 Z",
+          height: "245",
+          radius: "0",
+          width: "65",
+          x: "339.8333",
+          y: "250",
+        },
+        {
+          d: "M 421.5,5 h 65 v 490 h -65 Z",
+          height: "490",
+          radius: "0",
+          width: "65",
+          x: "421.5",
+          y: "5",
+        },
+      ]);
+    });
+
+    describe("offset calculation", () => {
+      it("should reduce vertical offset by the height of legend", () => {
+        mockGetBoundingClientRect({
+          height: 13,
+          width: 17,
+        });
+        const { spy } = createSelectorTestCase((props) => (
+          <BarChart width={500} height={500} data={categoricalData}>
+            {props.children}
+            <Legend layout="horizontal" width={200} />
+            <Bar dataKey="value" />
+          </BarChart>
+        ))(selectChartOffsetInternal);
+        expectLastCalledWith(spy, {
+          brushBottom: 5,
+          top: 5,
+          bottom: 5 + 13,
+          left: 5,
+          right: 5,
+          width: 490,
+          height: 490 - 13,
+        });
+      });
+
+      it("should ignore height of legend if it has verticalAlign == middle", () => {
+        mockGetBoundingClientRect({
+          height: 13,
+          width: 17,
+        });
+        const { spy } = createSelectorTestCase((props) => (
+          <BarChart width={500} height={500} data={categoricalData}>
+            {props.children}
+            <Legend layout="horizontal" verticalAlign="middle" width={200} />
+            <Bar dataKey="value" />
+          </BarChart>
+        ))(selectChartOffsetInternal);
+        expectLastCalledWith(spy, {
+          brushBottom: 5,
+          top: 5,
+          bottom: 5,
+          left: 5,
+          right: 5,
+          width: 490,
+          height: 490,
+        });
+      });
+
+      it("should reduce vertical offset by the width of vertical legend", () => {
+        mockGetBoundingClientRect({
+          height: 13,
+          width: 17,
+        });
+        const { spy } = createSelectorTestCase((props) => (
+          <BarChart width={500} height={500} data={categoricalData}>
+            {props.children}
+            <Legend layout="vertical" align="left" width={200} />
+            <Bar dataKey="value" />
+          </BarChart>
+        ))(selectChartOffsetInternal);
+        expectLastCalledWith(spy, {
+          brushBottom: 5,
+          top: 5,
+          bottom: 5,
+          left: 5 + 17,
+          right: 5,
+          width: 490 - 17,
+          height: 490,
+        });
+      });
+
+      it("should ignore width of vertical legend if it has align == center", () => {
+        mockGetBoundingClientRect({
+          height: 13,
+          width: 17,
+        });
+        const { spy } = createSelectorTestCase((props) => (
+          <BarChart width={500} height={500} data={categoricalData}>
+            {props.children}
+            <Legend layout="vertical" align="center" width={200} />
+            <Bar dataKey="value" />
+          </BarChart>
+        ))(selectChartOffsetInternal);
+        expectLastCalledWith(spy, {
+          brushBottom: 5,
+          top: 5,
+          bottom: 5 + 13,
+          left: 5,
+          right: 5,
+          width: 490,
+          height: 490 - 13,
+        });
+      });
+
+      it("should update bottom offset when legend height increases after resize (regression #7200)", () => {
+        // Simulate legend wrapping: first render has small height, then height increases
+        mockSequenceOfGetBoundingClientRect([
+          { height: 20, width: 200 },
+          { height: 60, width: 200 },
+        ]);
+        const { spy } = createSelectorTestCase((props) => (
+          <BarChart width={500} height={500} data={categoricalData}>
+            {props.children}
+            <Legend layout="horizontal" />
+            <Bar dataKey="value" />
+          </BarChart>
+        ))(selectChartOffsetInternal);
+        // The final offset should reflect the larger legend height (60px)
+        expectLastCalledWith(spy, {
+          brushBottom: 5,
+          top: 5,
+          bottom: 5 + 60,
+          left: 5,
+          right: 5,
+          width: 490,
+          height: 490 - 60,
+        });
+      });
     });
   });
 
@@ -1760,27 +2254,16 @@ describe("<Legend />", () => {
         expectLegendLabels(container, [{ fill: "none", textContent: "Percent" }]);
       });
 
+      const renderTestCase = createSelectorTestCase((props) => (
+        <AreaChart width={500} height={500} data={numericalData}>
+          <Legend />
+          <Area dataKey="percent" name="%" />
+          {props.children}
+        </AreaChart>
+      ));
+
       it("should select legend payload", () => {
-        // createSelectorTestCase()(selectLegendPayload) settles to undefined for
-        // child-registration selectors, so we spy the accessor directly via an
-        // effect (the established pattern in legendSelectors.spec.tsx).
-        const spy = vi.fn();
-        const Comp = (): null => {
-          const legend = useAppSelectorWithStableTest(selectLegendPayload);
-          createEffect(
-            () => legend(),
-            (value) => spy(value),
-          );
-          return null;
-        };
-        render(() => (
-          <AreaChart width={500} height={500} data={numericalData}>
-            <Legend />
-            <Area dataKey="percent" name="%" />
-            <Comp />
-          </AreaChart>
-        ));
-        flush();
+        const { spy } = renderTestCase(selectLegendPayload);
         expectLastCalledWith(spy, [
           {
             inactive: false,
@@ -1791,10 +2274,13 @@ describe("<Legend />", () => {
             payload: {
               dataKey: "percent",
               name: "%",
+              shape: AreaRevealShape,
               activeDot: true,
               animationBegin: 0,
               animationDuration: 1500,
               animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
               connectNulls: false,
               dot: false,
               fill: "#3182bd",
@@ -1850,6 +2336,203 @@ describe("<Legend />", () => {
       flush();
       expectLegendLabels(container, [{ fill: "none", textContent: "percent" }]);
     });
+
+    it("should render a legend item even if the dataKey does not match anything from the data", () => {
+      const { container } = rechartsTestRender(() => (
+        <AreaChart width={500} height={500} data={numericalData}>
+          <Legend />
+          <Area dataKey="unknown" />
+        </AreaChart>
+      ));
+      expectLegendLabels(container, [{ fill: "none", textContent: "unknown" }]);
+    });
+
+    it("should change color and className of hidden Area", () => {
+      const { container } = rechartsTestRender(() => (
+        <AreaChart width={500} height={500} data={numericalData}>
+          <Legend inactiveColor="yellow" />
+          {/* this will ignore the stroke and use inactive color on legend */}
+          <Area dataKey="percent" stroke="red" hide />
+        </AreaChart>
+      ));
+      expect(screen.getByText("percent")).toBeInTheDocument();
+      const legendItems = assertHasLegend(container);
+
+      expect.soft(legendItems[0]?.getAttributeNames()).toEqual(["class", "style"]);
+      expect
+        .soft(legendItems[0]?.getAttribute("class"))
+        .toBe("recharts-legend-item legend-item-0 inactive");
+      expect
+        .soft(legendItems[0]?.getAttribute("style"))
+        .toBe("display: inline-block; margin-right: 10px; white-space: nowrap;");
+
+      // in absence of explicit `legendType`, Area should default to line
+      const findResult = expectedLegendTypeSymbolsWithColor("yellow").find(
+        (tc) => tc.legendType === "line",
+      );
+      assertNotNull(findResult);
+      const { selector, expectedAttributes } = findResult;
+      assertExpectedAttributes(container, selector, expectedAttributes);
+    });
+
+    it("should have a default inactive Area legend color", () => {
+      const { container } = rechartsTestRender(() => (
+        <AreaChart width={500} height={500} data={numericalData}>
+          <Legend />
+          {/* this will ignore the stroke and use inactive color on legend */}
+          <Area dataKey="percent" stroke="red" hide />
+        </AreaChart>
+      ));
+      expect(screen.getByText("percent")).toBeInTheDocument();
+      const legendItems = assertHasLegend(container);
+
+      expect.soft(legendItems[0]?.getAttributeNames()).toEqual(["class", "style"]);
+      expect
+        .soft(legendItems[0]?.getAttribute("class"))
+        .toBe("recharts-legend-item legend-item-0 inactive");
+      expect
+        .soft(legendItems[0]?.getAttribute("style"))
+        .toBe("display: inline-block; margin-right: 10px; white-space: nowrap;");
+
+      // in absence of explicit `legendType`, Area should default to line
+      const findResult = expectedLegendTypeSymbolsWithColor("#ccc").find(
+        (tc) => tc.legendType === "line",
+      );
+      assertNotNull(findResult);
+      const { selector, expectedAttributes } = findResult;
+      assertExpectedAttributes(container, selector, expectedAttributes);
+    });
+
+    it("should render one empty legend item if Area has no dataKey", () => {
+      const { container } = rechartsTestRender(() => (
+        <AreaChart width={500} height={500} data={numericalData}>
+          <Legend />
+          <Area />
+        </AreaChart>
+      ));
+      expectLegendLabels(container, [{ fill: "none", textContent: "" }]);
+    });
+
+    it("should not implicitly read `name` and `fill` properties from the data array", () => {
+      const { container } = rechartsTestRender(() => (
+        <AreaChart width={500} height={500} data={dataWithSpecialNameAndFillProperties}>
+          <Legend />
+          <Area dataKey="value" />
+        </AreaChart>
+      ));
+      expectLegendLabels(container, [{ fill: "none", textContent: "value" }]);
+      expect.soft(screen.queryByText("name1")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("name2")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("name3")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("name4")).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill1"]')).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill2"]')).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill3"]')).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill4"]')).not.toBeInTheDocument();
+    });
+
+    describe("legendType symbols", () => {
+      describe("with default color", () => {
+        test.each(expectedLegendTypeSymbolsWithColor("#3182bd"))(
+          "should render element $selector for legendType $legendType",
+          ({ legendType, selector, expectedAttributes }) => {
+            const { container } = rechartsTestRender(() => (
+              <AreaChart width={500} height={500} data={categoricalData}>
+                <Legend />
+                <Area dataKey="value" legendType={legendType} />
+              </AreaChart>
+            ));
+            assertExpectedAttributes(container, selector, expectedAttributes);
+          },
+        );
+      });
+
+      describe("with explicit fill and undefined stroke, should still use default stroke", () => {
+        test.each(expectedLegendTypeSymbolsWithColor("#3182bd"))(
+          "should render legend colors for $selector for legendType $legendType",
+          ({ legendType, selector, expectedAttributes }) => {
+            const { container } = rechartsTestRender(() => (
+              <AreaChart width={500} height={500} data={numericalData}>
+                <Legend />
+                <Area dataKey="percent" legendType={legendType} fill="red" />
+              </AreaChart>
+            ));
+            assertExpectedAttributes(container, selector, expectedAttributes);
+          },
+        );
+      });
+
+      describe("with explicit stroke", () => {
+        test.each(expectedLegendTypeSymbolsWithColor("yellow"))(
+          "should render legend colors for $selector for legendType $legendType",
+          ({ legendType, selector, expectedAttributes }) => {
+            const { container } = rechartsTestRender(() => (
+              <AreaChart width={500} height={500} data={numericalData}>
+                <Legend />
+                <Area dataKey="percent" legendType={legendType} stroke="yellow" />
+              </AreaChart>
+            ));
+            assertExpectedAttributes(container, selector, expectedAttributes);
+          },
+        );
+      });
+
+      describe("with both fill and stroke", () => {
+        test.each(expectedLegendTypeSymbolsWithColor("gold"))(
+          "should render legend colors for $selector for legendType $legendType",
+          ({ legendType, selector, expectedAttributes }) => {
+            const { container } = rechartsTestRender(() => (
+              <AreaChart width={500} height={500} data={numericalData}>
+                <Legend />
+                <Area dataKey="percent" legendType={legendType} stroke="gold" fill="green" />
+              </AreaChart>
+            ));
+            assertExpectedAttributes(container, selector, expectedAttributes);
+          },
+        );
+      });
+
+      describe("with stroke = none", () => {
+        test.each(expectedLegendTypeSymbolsWithColor("green"))(
+          "should render legend colors for $selector for legendType $legendType",
+          ({ legendType, selector, expectedAttributes }) => {
+            const { container } = rechartsTestRender(() => (
+              <AreaChart width={500} height={500} data={numericalData}>
+                <Legend />
+                <Area dataKey="percent" legendType={legendType} stroke="none" fill="green" />
+              </AreaChart>
+            ));
+            assertExpectedAttributes(container, selector, expectedAttributes);
+          },
+        );
+      });
+
+      it("should prefer Legend.iconType over Area.legendType", () => {
+        const { container } = rechartsTestRender(() => (
+          <AreaChart width={500} height={500} data={numericalData}>
+            <Legend iconType="circle" />
+            <Area dataKey="value" legendType="square" />
+          </AreaChart>
+        ));
+        const findResult = expectedLegendTypeSymbolsWithColor("#3182bd").find(
+          (li) => li.legendType === "circle",
+        );
+        assertNotNull(findResult);
+        const { selector, expectedAttributes } = findResult;
+        assertExpectedAttributes(container, selector, expectedAttributes);
+      });
+    });
+
+    it("should render legend", () => {
+      const { container } = rechartsTestRender(() => (
+        <AreaChart width={500} height={500} data={numericalData}>
+          <Legend />
+          <Area dataKey="value" />
+        </AreaChart>
+      ));
+
+      expectLegendLabels(container, [{ fill: "none", textContent: "value" }]);
+    });
   });
 
   describe("as a child of ComposedChart", () => {
@@ -1862,6 +2545,161 @@ describe("<Legend />", () => {
       ));
       flush();
       expectLegendLabels(container, [{ textContent: "scatter datakey", fill: undefined }]);
+    });
+
+    it("should render one legend item for each allowed graphical element, even if their dataKey does not match the data or is undefined", () => {
+      const { container } = rechartsTestRender(() => (
+        <ComposedChart width={500} height={500} data={categoricalData}>
+          <Legend />
+          <Area dataKey="value" />
+          <Area dataKey="wrong" />
+          <Area dataKey="wrong but invisible" name="Wrong 1" />
+          <Bar dataKey="color" />
+          <Bar dataKey="unknown" />
+          <Bar dataKey="unknown but invisible" name="Wrong 2" />
+          <Line dataKey="bad" />
+          <Line dataKey="bad but invisible" name="Wrong 3" />
+        </ComposedChart>
+      ));
+      expectLegendLabels(container, [
+        { fill: "none", textContent: "Wrong 1" },
+        { fill: null, textContent: "Wrong 2" },
+        { fill: "none", textContent: "Wrong 3" },
+        { fill: "none", textContent: "bad" },
+        { fill: null, textContent: "color" },
+        { fill: null, textContent: "unknown" },
+        { fill: "none", textContent: "value" },
+        { fill: "none", textContent: "wrong" },
+      ]);
+      expect.soft(screen.queryByText("wrong but invisible")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("unknown but invisible")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("bad but invisible")).not.toBeInTheDocument();
+    });
+
+    it("should not render legend of unsupported graphical element", () => {
+      const { container } = rechartsTestRender(() => (
+        <ComposedChart width={500} height={500} data={categoricalData}>
+          <Legend />
+          <Pie dataKey="pie datakey" />
+          <Radar dataKey="radar datakey" />
+          <RadialBar dataKey="radialbar datakey" />
+        </ComposedChart>
+      ));
+      expectLegendLabels(container, null);
+    });
+
+    it("should not implicitly read `name` and `fill` properties from the data array", () => {
+      const { container } = rechartsTestRender(() => (
+        <ComposedChart width={500} height={500} data={dataWithSpecialNameAndFillProperties}>
+          <Legend />
+          <Area dataKey="value" />
+          <Bar dataKey="color" />
+          <Line dataKey="color" />
+        </ComposedChart>
+      ));
+      expectLegendLabels(container, [
+        { fill: null, textContent: "color" },
+        { fill: "none", textContent: "color" },
+        { fill: "none", textContent: "value" },
+      ]);
+      expect.soft(screen.queryByText("name1")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("name2")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("name3")).not.toBeInTheDocument();
+      expect.soft(screen.queryByText("name4")).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill1"]')).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill2"]')).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill3"]')).not.toBeInTheDocument();
+      expect.soft(container.querySelector('[fill="fill4"]')).not.toBeInTheDocument();
+    });
+
+    describe("legendType symbols for Area", () => {
+      test.each(expectedLegendTypeSymbolsWithColor("#3182bd"))(
+        "should render element $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <ComposedChart width={500} height={500} data={categoricalData}>
+              <Legend />
+              <Area dataKey="value" legendType={legendType} />
+            </ComposedChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+
+      it("should prefer Legend.iconType over Area.legendType", () => {
+        const { container } = rechartsTestRender(() => (
+          <ComposedChart width={500} height={500} data={numericalData}>
+            <Legend iconType="circle" />
+            <Area dataKey="value" legendType="square" />
+          </ComposedChart>
+        ));
+        const findResult = expectedLegendTypeSymbolsWithColor("#3182bd").find(
+          (li) => li.legendType === "circle",
+        );
+        assertNotNull(findResult);
+        const { selector, expectedAttributes } = findResult;
+        assertExpectedAttributes(container, selector, expectedAttributes);
+      });
+    });
+
+    describe("legendType symbols for Bar", () => {
+      test.each(expectedLegendTypeSymbolsWithoutColor)(
+        "should render element $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <ComposedChart width={500} height={500} data={categoricalData}>
+              <Legend />
+              <Bar dataKey="value" legendType={legendType} />
+            </ComposedChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+
+      it("should prefer Legend.iconType over Bar.legendType", () => {
+        const { container } = rechartsTestRender(() => (
+          <ComposedChart width={500} height={500} data={numericalData}>
+            <Legend iconType="circle" />
+            <Bar dataKey="value" legendType="square" />
+          </ComposedChart>
+        ));
+        const findResult = expectedLegendTypeSymbolsWithoutColor.find(
+          (li) => li.legendType === "circle",
+        );
+        assertNotNull(findResult);
+        const { selector, expectedAttributes } = findResult;
+        assertExpectedAttributes(container, selector, expectedAttributes);
+      });
+    });
+
+    describe("legendType symbols for Line", () => {
+      test.each(expectedLegendTypeSymbolsWithColor("#3182bd"))(
+        "should render element $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <ComposedChart width={500} height={500} data={categoricalData}>
+              <Legend />
+              <Line dataKey="value" legendType={legendType} />
+            </ComposedChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+
+      it("should prefer Legend.iconType over Line.legendType", () => {
+        const { container } = rechartsTestRender(() => (
+          <ComposedChart width={500} height={500} data={numericalData}>
+            <Legend iconType="circle" />
+            <Line dataKey="value" legendType="square" />
+          </ComposedChart>
+        ));
+        const findResult = expectedLegendTypeSymbolsWithColor("#3182bd").find(
+          (li) => li.legendType === "circle",
+        );
+        assertNotNull(findResult);
+        const { selector, expectedAttributes } = findResult;
+        assertExpectedAttributes(container, selector, expectedAttributes);
+      });
     });
   });
 
@@ -2038,6 +2876,116 @@ describe("<Legend />", () => {
       const { selector, expectedAttributes } = findResult;
       assertExpectedAttributes(container, selector, expectedAttributes);
     });
+
+    it("should render a legend item even if the dataKey does not match anything from the data", () => {
+      const { container } = rechartsTestRender(() => (
+        <RadarChart width={500} height={500} data={numericalData}>
+          <Legend />
+          <Radar dataKey="unknown" />
+        </RadarChart>
+      ));
+      expectLegendLabels(container, [{ fill: null, textContent: "unknown" }]);
+    });
+
+    it("should not implicitly read `name` and `fill` properties from the data array", () => {
+      const { container } = rechartsTestRender(() => (
+        <RadarChart width={500} height={500} data={dataWithSpecialNameAndFillProperties}>
+          <Legend />
+          <Radar dataKey="value" />
+        </RadarChart>
+      ));
+      expectLegendLabels(container, [{ fill: null, textContent: "value" }]);
+    });
+
+    describe("legendType symbols without color", () => {
+      test.each(expectedLegendTypeSymbolsWithoutColor)(
+        "should render element $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <RadarChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <Radar dataKey="percent" legendType={legendType} />
+            </RadarChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+
+      it("should prefer Legend.iconType over Radar.legendType", () => {
+        const { container } = rechartsTestRender(() => (
+          <RadarChart width={500} height={500} data={numericalData}>
+            <Legend iconType="circle" />
+            <Radar dataKey="value" legendType="square" />
+          </RadarChart>
+        ));
+        const findResult = expectedLegendTypeSymbolsWithoutColor.find(
+          (li) => li.legendType === "circle",
+        );
+        assertNotNull(findResult);
+        const { selector, expectedAttributes } = findResult;
+        assertExpectedAttributes(container, selector, expectedAttributes);
+      });
+    });
+
+    describe("legendType symbols with explicit fill", () => {
+      test.each(expectedLegendTypeSymbolsWithColor("red"))(
+        "should render legend colors for $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <RadarChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <Radar dataKey="percent" legendType={legendType} fill="red" />
+            </RadarChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+    });
+
+    describe("legendType symbols with explicit stroke", () => {
+      test.each(expectedLegendTypeSymbolsWithColor("yellow"))(
+        "should render legend colors for $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <RadarChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <Radar dataKey="percent" legendType={legendType} stroke="yellow" />
+            </RadarChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+    });
+
+    describe("legendType symbols with both fill and stroke", () => {
+      test.each(expectedLegendTypeSymbolsWithColor("gold"))(
+        "should render legend colors for $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <RadarChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <Radar dataKey="percent" legendType={legendType} stroke="gold" fill="green" />
+            </RadarChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+    });
+
+    describe("legendType symbols with stroke = none", () => {
+      test.each(expectedLegendTypeSymbolsWithColor("green"))(
+        "should render legend colors for $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <RadarChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <Radar dataKey="percent" legendType={legendType} stroke="none" fill="green" />
+            </RadarChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+    });
   });
 
   describe("as a child of ScatterChart", () => {
@@ -2065,6 +3013,51 @@ describe("<Legend />", () => {
       ));
       flush();
       expectLegendLabels(container, [{ fill: undefined, textContent: "value" }]);
+    });
+
+    describe("legendType symbols", () => {
+      test.each(expectedLegendTypeSymbolsWithoutColor)(
+        "should render element $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <ScatterChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <Scatter dataKey="percent" legendType={legendType} />
+            </ScatterChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+
+      it("should prefer Legend.iconType over Scatter.legendType", () => {
+        const { container } = rechartsTestRender(() => (
+          <ScatterChart width={500} height={500} data={numericalData}>
+            <Legend iconType="circle" />
+            <Scatter dataKey="value" legendType="square" />
+          </ScatterChart>
+        ));
+        const findResult = expectedLegendTypeSymbolsWithoutColor.find(
+          (li) => li.legendType === "circle",
+        );
+        assertNotNull(findResult);
+        const { selector, expectedAttributes } = findResult;
+        assertExpectedAttributes(container, selector, expectedAttributes);
+      });
+    });
+
+    describe("legendType symbols with explicit fill", () => {
+      test.each(expectedLegendTypeSymbolsWithColor("red"))(
+        "should render legend colors for $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <ScatterChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <Scatter dataKey="percent" legendType={legendType} fill="red" />
+            </ScatterChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
     });
   });
 
@@ -2295,6 +3288,42 @@ describe("<Legend />", () => {
         assertExpectedAttributes(container, findResult.selector, findResult.expectedAttributes);
       });
     });
+
+    it("should disappear after Pie itself is removed", () => {
+      const [hasFirst, setHasFirst] = createSignal(true);
+      const { container } = rechartsTestRender(() => (
+        <PieChart width={500} height={500}>
+          <Legend />
+          <Show when={hasFirst()}>
+            <Pie data={numericalData} dataKey="percent" />
+          </Show>
+          <Pie data={numericalData2} dataKey="value" nameKey="title" />
+        </PieChart>
+      ));
+      expectLegendLabels(container, [
+        { fill: "#808080", textContent: "Days a week" },
+        { fill: "#808080", textContent: "Luftbaloons" },
+        { fill: "#808080", textContent: "Mambo number" },
+        { fill: "#808080", textContent: "Miles I would walk" },
+        { fill: "#808080", textContent: "Seas of Rhye" },
+        { fill: "#808080", textContent: "percent" },
+        { fill: "#808080", textContent: "percent" },
+        { fill: "#808080", textContent: "percent" },
+        { fill: "#808080", textContent: "percent" },
+        { fill: "#808080", textContent: "percent" },
+        { fill: "#808080", textContent: "percent" },
+      ]);
+
+      setHasFirst(false);
+      flush();
+      expectLegendLabels(container, [
+        { fill: "#808080", textContent: "Days a week" },
+        { fill: "#808080", textContent: "Luftbaloons" },
+        { fill: "#808080", textContent: "Mambo number" },
+        { fill: "#808080", textContent: "Miles I would walk" },
+        { fill: "#808080", textContent: "Seas of Rhye" },
+      ]);
+    });
   });
 
   describe("as a child of RadialBarChart", () => {
@@ -2367,6 +3396,110 @@ describe("<Legend />", () => {
         { fill: "fill4", textContent: "name4" },
       ]);
     });
+
+    describe("legendType symbols", () => {
+      test.each(expectedLegendTypeSymbolsWithoutColor)(
+        "should render element $selector for legendType $legendType",
+        ({ legendType, selector, expectedAttributes }) => {
+          const { container } = rechartsTestRender(() => (
+            <RadialBarChart width={500} height={500} data={numericalData}>
+              <Legend />
+              <RadialBar dataKey="percent" legendType={legendType} />
+            </RadialBarChart>
+          ));
+          assertExpectedAttributes(container, selector, expectedAttributes);
+        },
+      );
+    });
+
+    it("should prefer Legend.iconType over RadialBar.legendType", () => {
+      const { container } = rechartsTestRender(() => (
+        <RadialBarChart width={500} height={500} data={numericalData}>
+          <Legend iconType="circle" />
+          <RadialBar dataKey="value" legendType="square" />
+        </RadialBarChart>
+      ));
+      const findResult = expectedLegendTypeSymbolsWithoutColor.find(
+        (li) => li.legendType === "circle",
+      );
+      assertNotNull(findResult);
+      const { selector, expectedAttributes } = findResult;
+      assertExpectedAttributes(container, selector, expectedAttributes);
+    });
+
+    it("should disappear after RadialBar itself is removed", () => {
+      const [count, setCount] = createSignal(2);
+      const { container } = rechartsTestRender(() => (
+        <RadialBarChart width={500} height={500} data={numericalData}>
+          <Legend />
+          <Show when={count() > 1}>
+            <RadialBar dataKey="percent" />
+          </Show>
+          <Show when={count() > 0}>
+            <RadialBar dataKey="value" />
+          </Show>
+        </RadialBarChart>
+      ));
+      expectLegendLabels(container, [
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+      ]);
+
+      setCount(1);
+      flush();
+      expectLegendLabels(container, [
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+      ]);
+
+      setCount(0);
+      flush();
+      expectLegendLabels(container, null);
+    });
+
+    it("should update legend if RadialBarChart data changes", () => {
+      const [updated, setUpdated] = createSignal(false);
+      const data = (): ReadonlyArray<object> =>
+        updated() ? dataWithSpecialNameAndFillProperties : numericalData;
+      const { container } = rechartsTestRender(() => (
+        <RadialBarChart width={500} height={500} data={data()}>
+          <Legend />
+          <RadialBar dataKey={updated() ? "value" : "percent"} />
+        </RadialBarChart>
+      ));
+      // all these are empty because numericalData does not have .name property
+      expectLegendLabels(container, [
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+        { fill: null, textContent: "" },
+      ]);
+
+      setUpdated(true);
+      flush();
+      expectLegendLabels(container, [
+        { fill: "fill1", textContent: "name1" },
+        { fill: "fill2", textContent: "name2" },
+        { fill: "fill3", textContent: "name3" },
+        { fill: "fill4", textContent: "name4" },
+      ]);
+    });
   });
 
   describe("click events", () => {
@@ -2416,6 +3549,163 @@ describe("<Legend />", () => {
         0,
         expect.objectContaining({ type: "click" }),
       );
+    });
+
+    it("should call the other event handlers of the items with the same arguments", () => {
+      const onMouseOver = vi.fn();
+      const onDoubleClick = vi.fn();
+      const { container } = rechartsTestRender(() => (
+        <ScatterChart width={500} height={500} data={numericalData}>
+          <Legend onMouseOver={onMouseOver} onDoubleClick={onDoubleClick} />
+          <Scatter dataKey="percent" />
+        </ScatterChart>
+      ));
+      const item = container.querySelector(".recharts-legend-item");
+      assertNotNull(item);
+      fireEvent.mouseOver(item);
+      fireEvent.dblClick(item);
+      const entry = expect.objectContaining({ dataKey: "percent", value: "percent" });
+      expect(onMouseOver).toHaveBeenCalledExactlyOnceWith(
+        entry,
+        0,
+        expect.objectContaining({ type: "mouseover" }),
+      );
+      expect(onDoubleClick).toHaveBeenCalledExactlyOnceWith(
+        entry,
+        0,
+        expect.objectContaining({ type: "dblclick" }),
+      );
+    });
+  });
+
+  describe("as a child of ScatterChart with data defined on graphical item", () => {
+    const renderTestCase = createSelectorTestCase((props) => (
+      <ScatterChart width={500} height={500}>
+        <Legend />
+        <Scatter dataKey="value" data={dataWithSpecialNameAndFillProperties} />
+        {props.children}
+      </ScatterChart>
+    ));
+
+    it("should render legend", () => {
+      const { container } = renderTestCase();
+      expectLegendLabels(container, [{ fill: undefined, textContent: "value" }]);
+    });
+  });
+
+  describe("legend portal", () => {
+    it("nothing is rendered if legend portal is undefined and there is no chart context", () => {
+      const { container } = rechartsTestRender(() => (
+        <Surface height={100} width={100}>
+          <Legend portal={undefined} />
+          <Scatter data={numericalData} dataKey="percent" />
+        </Surface>
+      ));
+
+      expect(container.querySelectorAll(".recharts-legend-wrapper")).toHaveLength(0);
+    });
+
+    it("should render outside of SVG, as a direct child of recharts-wrapper by default", () => {
+      const { container } = rechartsTestRender(() => (
+        <ScatterChart width={500} height={500} data={numericalData}>
+          <Legend />
+          <Scatter dataKey="percent" />
+        </ScatterChart>
+      ));
+
+      expect(
+        container.querySelectorAll(".recharts-wrapper svg .recharts-legend-wrapper"),
+      ).toHaveLength(0);
+      expect(container.querySelector(".recharts-wrapper > .recharts-legend-wrapper")).toBeVisible();
+    });
+
+    it('should render in a custom portal if "portal" prop is set', () => {
+      function Example() {
+        const [portalRef, setPortalRef] = createSignal<HTMLElement | null>(null);
+
+        return (
+          <>
+            <ScatterChart width={500} height={500} data={numericalData}>
+              <Legend portal={portalRef()} wrapperStyle={{ margin: "20px" }} />
+              <Scatter dataKey="percent" />
+            </ScatterChart>
+            <div
+              data-testid="my-custom-portal-target"
+              ref={(node) => {
+                if (untrack(portalRef) == null) {
+                  setPortalRef(node);
+                }
+              }}
+            />
+          </>
+        );
+      }
+      const { container } = rechartsTestRender(() => <Example />);
+
+      const legendWrapper = container.querySelector(".recharts-legend-wrapper");
+
+      expect(
+        container.querySelector(".recharts-wrapper .recharts-legend-wrapper"),
+      ).not.toBeInTheDocument();
+      // assert we've removed internal recharts legend wrapper styles and those that the user adds are included
+      expect(legendWrapper).not.toHaveStyle({ position: "absolute" });
+      expect(legendWrapper).toHaveStyle({ margin: "20px" });
+      expect(
+        container.querySelector(
+          '[data-testid="my-custom-portal-target"] > .recharts-legend-wrapper',
+        ),
+      ).toBeVisible();
+    });
+  });
+
+  describe("state integration", () => {
+    it("should publish its size, and then update it when removed from DOM", () => {
+      mockGetBoundingClientRect({ width: 3, height: 11 });
+      const legendSpy = vi.fn();
+      const Comp = (): null => {
+        createEffect(useAppSelector(selectLegendSize), (value) => legendSpy(value));
+        return null;
+      };
+
+      const [hasLegend, setHasLegend] = createSignal(true);
+      rechartsTestRender(() => (
+        <BarChart width={500} height={500} data={numericalData}>
+          <Show when={hasLegend()}>
+            <Legend />
+          </Show>
+          <Comp />
+        </BarChart>
+      ));
+
+      const expectedAfterFirstRender: Size = {
+        height: 11,
+        width: 3,
+      };
+      expect(legendSpy).toHaveBeenLastCalledWith(expectedAfterFirstRender);
+      expect(legendSpy).toHaveBeenCalledTimes(2);
+
+      setHasLegend(false);
+      flush();
+
+      const expectedAfterSecondRender: Size = {
+        height: 0,
+        width: 0,
+      };
+      expect(legendSpy).toHaveBeenLastCalledWith(expectedAfterSecondRender);
+      expect(legendSpy).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe("as a child of AreaChart when data is defined on graphical item", () => {
+    it("should render legend", () => {
+      const { container } = rechartsTestRender(() => (
+        <AreaChart width={500} height={500}>
+          <Legend />
+          <Area dataKey="value" data={numericalData} />
+        </AreaChart>
+      ));
+
+      expectLegendLabels(container, [{ fill: "none", textContent: "value" }]);
     });
   });
 });

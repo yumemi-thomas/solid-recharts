@@ -19,7 +19,7 @@ import { showTooltip } from "../component/Tooltip/tooltipTestHelpers";
 import { funnelChartMouseHoverTooltipSelector } from "../component/Tooltip/tooltipMouseHoverSelectors";
 import { computeFunnelTrapezoids } from "../../src/cartesian/Funnel";
 import { assertNotNull } from "../helper/assertNotNull";
-import { render } from "@solidjs/testing-library";
+import { fireEvent, render } from "@solidjs/testing-library";
 
 const data = [
   { value: 100, name: "展现" },
@@ -316,5 +316,27 @@ describe("<Funnel />", () => {
     paths.forEach((path) => {
       expect(path.getAttribute("d")).not.toContain("NaN");
     });
+  });
+
+  // Port regression: the item data had no id, and a set id went to every trapezoid path.
+  it("passes the Funnel id in the item data, not to the trapezoid paths", () => {
+    const clicked: FunnelTrapezoidItem[] = [];
+    const { container } = render(() => (
+      <FunnelChart width={500} height={500}>
+        <Funnel
+          id="my-funnel"
+          dataKey="value"
+          data={data}
+          isAnimationActive={false}
+          onClick={(item) => clicked.push(item)}
+        />
+      </FunnelChart>
+    ));
+    const trapezoid = container.querySelector(".recharts-funnel-trapezoid");
+    assertNotNull(trapezoid);
+    fireEvent.click(trapezoid);
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0]?.id).toBe("my-funnel");
+    expect(container.querySelectorAll(".recharts-funnel-trapezoid [id]")).toHaveLength(0);
   });
 });

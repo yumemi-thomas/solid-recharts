@@ -46,7 +46,12 @@ import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
 import { adaptEventHandlers } from "../util/adaptEventHandlers";
 import { useChartLayout } from "../context/chartLayoutContext";
-import type { Coordinate, LayoutType, NullableCoordinate } from "../util/types";
+import type {
+  AttributesWithProps,
+  Coordinate,
+  LayoutType,
+  NullableCoordinate,
+} from "../util/types";
 
 // ---------------------------------------------------------------------------
 // Curve factory lookup
@@ -264,6 +269,9 @@ interface CurveOwnProps {
    */
   connectNulls?: boolean;
   path?: string;
+  /** The size of the plot area, when the curve is drawn by a Line or an Area. */
+  width?: number;
+  height?: number;
   /**
    * Ref callback or element ref for the underlying <path> element.
    * (Replaces React's `pathRef: Ref<SVGPathElement>`.)
@@ -278,9 +286,12 @@ interface CurveOwnProps {
   strokeDasharray?: string | number;
 }
 
-export type CurveProps = Omit<
-  CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
-  "class" | "fill"
+type CurveSvgProps = Omit<CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>, "class" | "fill">;
+
+/** Event handlers are called with the props of the curve, then the event. */
+export type CurveProps = AttributesWithProps<
+  CurveSvgProps,
+  Omit<CurveSvgProps, `on${string}`> & CurveOwnProps
 > &
   CurveOwnProps;
 

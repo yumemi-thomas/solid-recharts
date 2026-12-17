@@ -37,6 +37,7 @@ import { useRechartsTheme } from "../theme/RechartsThemeContext";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { splitFill, useFillPaint } from "../fill/fillDefinitions";
 import { unregisterOnCleanup } from "../state/unregisterOnCleanup";
+import { useBrushChartSynchronisation } from "../synchronisation/useChartSynchronisation";
 
 export type BrushTickFormatter = (value: unknown, index: number) => string | number;
 type BrushTravellerId = "startX" | "endX";
@@ -342,6 +343,8 @@ export const Brush = (props: BrushProps): JSX.Element => {
       endIndex: next.endIndex,
     });
   });
+
+  useBrushChartSynchronisation();
 
   // scalePoint over the data indices → pixel positions across the brush width.
   const scale = createMemo(() => {

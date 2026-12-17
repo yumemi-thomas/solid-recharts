@@ -1,12 +1,12 @@
 // Ported from recharts 3.11.3 src/shape/DotSymbol.tsx.
-// Deviations: a dot option is never an element (see DotType); event handlers are native
-// single-argument DOM handlers, the same as in this port's <Dot>.
+// Deviation: a dot option is never an element (see DotType).
 import { omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Symbols } from "./Symbols";
 import type { DotProps } from "./Dot";
 import type { ActiveDotType, DotType, SymbolType } from "../util/types";
-import { svgPropertiesAndEventsKeepCase } from "../util/svgPropertiesAndEvents";
+import { adaptEventHandlers } from "../util/adaptEventHandlers";
+import { svgPropertiesNoEventsKeepCase } from "../util/svgPropertiesNoEvents";
 import type { LegendPayloadDot } from "../component/DefaultLegendContent";
 
 type DotSymbolProps = DotProps & {
@@ -106,7 +106,8 @@ export function DotSymbol(props: DotSymbolProps): JSX.Element {
   const rest = omit(props, "type", "cx", "cy", "r", "class");
   return (
     <Symbols
-      {...svgPropertiesAndEventsKeepCase({ ...rest })}
+      {...svgPropertiesNoEventsKeepCase({ ...rest })}
+      {...(adaptEventHandlers(props) ?? {})}
       class={props.class == null ? "recharts-dot" : `recharts-dot ${props.class}`}
       type={props.type}
       cx={props.cx}

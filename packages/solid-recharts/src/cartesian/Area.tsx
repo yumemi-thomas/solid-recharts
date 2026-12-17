@@ -65,13 +65,13 @@ import { getRadiusAndStrokeWidthFromDot } from "../util/getRadiusAndStrokeWidthF
 import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
 import { usePlotArea } from "../hooks";
 import {
-  type CartesianLabelListEntry,
   CartesianLabelListContextProvider,
+  getPointLabelListEntries,
   type ImplicitLabelListType,
   LabelListFromLabelProp,
   SetLabelListClipArea,
 } from "../component/LabelList";
-import type { ActiveShape, TrapezoidViewBox } from "../util/types";
+import type { ActiveShape } from "../util/types";
 import { selectArea } from "../state/selectors/areaSelectors";
 import { AreaSettings } from "../state/types/AreaSettings";
 import { AxisId } from "../state/cartesianAxisSlice";
@@ -288,11 +288,14 @@ type AreaSvgProps = Omit<
   | "children"
 >;
 
-export interface AreaProps extends AreaSvgProps {
+export interface AreaProps<
+  DataPointType = Record<string, unknown>,
+  DataValueType = unknown,
+> extends AreaSvgProps {
   xAxisId?: AxisId;
   yAxisId?: AxisId;
-  dataKey?: DataKey<unknown>;
-  data?: ChartData;
+  dataKey?: DataKey<DataPointType, DataValueType>;
+  data?: ChartData<DataPointType>;
   /** Series name shown in tooltip/legend; falls back to a string dataKey. */
   name?: string | number;
   /** Unit appended to the value in the tooltip. */
@@ -408,29 +411,6 @@ const defaultLegacyThemeProps: ColorStyles2D = {
   strokeWidth: 1,
 };
 
-export const areaDefaultProps = {
-  activeDot: true,
-  connectNulls: false,
-  dot: false,
-  hide: false,
-  label: false,
-  legendType: "line",
-  xAxisId: 0,
-  yAxisId: 0,
-  type: "linear",
-  isAnimationActive: "auto",
-  animationBegin: 0,
-  animationDuration: 1500,
-  animationEasing: "ease",
-  animationMatchBy: matchByIndex,
-  // `animationInterpolateFn` intentionally omitted here — it's optional and the
-  // consumer falls back to `defaultAreaAnimateItems` (defined below) via `??`.
-  shape: defaultAreaShape,
-  zIndex: DefaultZIndexes.area,
-} as const;
-
-type AreaBaseLine = number | ReadonlyArray<AreaPointItem>;
-
 // Default per-frame interpolation for Area points (the `animationInterpolateFn`
 // the new AnimatedItems engine drives). Mirrors recharts 3.9
 // `defaultAreaAnimateItems`: matched points tween between prev/next; added points
@@ -467,6 +447,28 @@ const defaultAreaAnimateItems: AnimationInterpolateFn<AreaPointItem, CartesianLa
   });
 };
 
+export const areaDefaultProps = {
+  activeDot: true,
+  connectNulls: false,
+  dot: false,
+  hide: false,
+  label: false,
+  legendType: "line",
+  xAxisId: 0,
+  yAxisId: 0,
+  type: "linear",
+  isAnimationActive: "auto",
+  animationBegin: 0,
+  animationDuration: 1500,
+  animationEasing: "ease",
+  animationMatchBy: matchByIndex,
+  animationInterpolateFn: defaultAreaAnimateItems,
+  shape: defaultAreaShape,
+  zIndex: DefaultZIndexes.area,
+} as const;
+
+type AreaBaseLine = number | ReadonlyArray<AreaPointItem>;
+
 // The scalar baseLine morphs as a number (NaN/nullish animates toward 0, reference
 // parity). Per-point (array) baseLines flow through the same animationInterpolateFn
 // as the points (see AreaWithAnimation below).
@@ -486,7 +488,9 @@ function interpolateScalarBaseLine(
   return baseLine;
 }
 
-export const Area = (props: AreaProps): JSX.Element => {
+export const Area = <DataPointType = Record<string, unknown>, DataValueType = unknown>(
+  props: AreaProps<DataPointType, DataValueType>,
+): JSX.Element => {
   const store = useAppStore();
   // The props as the user wrote them. From here on, `fill` is the base color.
   const outsideProps = merge(omit(props, "fill"), {
@@ -614,8 +618,8 @@ export const Area = (props: AreaProps): JSX.Element => {
   }));
 
   // Legend payload entry for this area (color = stroke, like recharts' getLegendItemColor).
-  // `payload` mirrors recharts' resolved Area props (built explicitly — spreading the
-  // Solid merge() proxy would leak a MERGE_SOURCE symbol).
+  // Without the children: reading them would render them.
+  const legendProps = omit(merged, "children");
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
@@ -629,30 +633,7 @@ export const Area = (props: AreaProps): JSX.Element => {
       color: mainColor(),
       fill: fillObject(),
       value: getTooltipNameProp(merged.name, merged.dataKey),
-      payload: {
-        activeDot: merged.activeDot,
-        animationBegin: merged.animationBegin,
-        animationDuration: merged.animationDuration,
-        animationEasing: merged.animationEasing,
-        connectNulls: merged.connectNulls,
-        dataKey: merged.dataKey,
-        dot: merged.dot,
-        fill: merged.fill,
-        fillOpacity: merged.fillOpacity,
-        hide: merged.hide,
-        isAnimationActive: merged.isAnimationActive,
-        label: merged.label,
-        legendType: merged.legendType,
-        name: getTooltipNameProp(merged.name, merged.dataKey),
-        stroke: merged.stroke,
-        strokeDasharray: merged.strokeDasharray,
-        strokeOpacity: merged.strokeOpacity,
-        strokeWidth: merged.strokeWidth,
-        type: merged.type,
-        xAxisId: merged.xAxisId,
-        yAxisId: merged.yAxisId,
-        zIndex: merged.zIndex,
-      },
+      payload: { ...legendProps },
     },
   ]);
 
@@ -682,33 +663,9 @@ export const Area = (props: AreaProps): JSX.Element => {
 
   // One LabelList entry per data point: a zero-size viewBox at the point's (x, y).
   // Lazy: without a LabelList nothing reads the data points.
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(
-    () => {
-      const computed = area();
-      if (computed == null) {
-        return [];
-      }
-      return computed.points.map((point): CartesianLabelListEntry => {
-        const viewBox: TrapezoidViewBox = {
-          x: point.x ?? 0,
-          y: point.y ?? 0,
-          width: 0,
-          lowerWidth: 0,
-          upperWidth: 0,
-          height: 0,
-        };
-        return {
-          ...viewBox,
-          value: point.value,
-          payload: point.payload,
-          viewBox,
-          parentViewBox: undefined,
-          fill: undefined,
-        };
-      });
-    },
-    { lazy: true },
-  );
+  const labelListEntries = createMemo(() => getPointLabelListEntries(area()?.points), {
+    lazy: true,
+  });
   // Labels are hidden while the entrance/update animation runs, shown once it ends.
   const { isAnimating, handleAnimationStart, handleAnimationEnd } = useAnimationCallbacks(
     () => props.onAnimationStart?.(),
@@ -716,24 +673,10 @@ export const Area = (props: AreaProps): JSX.Element => {
   );
   const labelContextEntries = () => (isAnimating() ? undefined : labelListEntries());
 
-  // Per-frame prev geometry (recharts' previousPointsRef / previousBaselineRef):
-  // plain `{ current }` refs (NOT signals) driven by AnimatedItems +
-  // useAnimationStartSnapshot — they survive the keyed remount that starts each
-  // animation without themselves triggering renders.
-  const previousPointsRef: MutableRef<ReadonlyArray<AreaPointItem> | null> = { current: null };
-  const previousBaselineRef: MutableRef<AreaBaseLine | undefined> = { current: undefined };
-
   const cartesianLayout = (): CartesianLayout =>
     layout() === "vertical" ? "vertical" : "horizontal";
   const interpolateFn = (): AnimationInterpolateFn<AreaPointItem, CartesianLayout> =>
-    merged.animationInterpolateFn ?? defaultAreaAnimateItems;
-
-  // Mirrors recharts' AreaWithAnimation: a separate snapshot tracks the baseLine
-  // so an interrupted animation resumes its baseLine from the in-flight value.
-  const baseLineSnapshot = useAnimationStartSnapshot<AreaBaseLine | undefined>(
-    () => area(),
-    previousBaselineRef,
-  );
+    merged.animationInterpolateFn;
 
   const activePointsClipPath = (): string | undefined =>
     needClip() ? `url(#clipPath-${dotsClip().clipDot ? "" : "dots-"}${id})` : undefined;
@@ -757,11 +700,11 @@ export const Area = (props: AreaProps): JSX.Element => {
   };
 
   const getStepBaseLine = (
+    prevBaseLine: AreaBaseLine | undefined,
     baseLine: AreaBaseLine,
     animationElapsedTime: number,
     isEntrance: boolean,
   ): AreaBaseLine => {
-    const prevBaseLine = baseLineSnapshot.startValue();
     // The baseLine morphs alongside the points. A per-point (array) baseLine flows
     // through the SAME interpolation fn (matched on the same strategy); a scalar
     // baseLine interpolates linearly. t=1 returns the target identity; the entrance
@@ -789,144 +732,161 @@ export const Area = (props: AreaProps): JSX.Element => {
       <DataLabelThemeContextProvider value={resolveLabelTheme}>
         <DataLabelColorsContextProvider value={labelColors}>
           <Show when={chartSupportsArea() && !merged.hide && area()}>
-            {(computed) => (
-              <ZIndexLayer zIndex={merged.zIndex}>
-                <Layer class={merged.class ? `recharts-area ${merged.class}` : "recharts-area"}>
-                  <Show when={fillObject()}>
-                    {(fill) => (
+            {(computed) => {
+              // The latest visible frame, so that new data animates from where the area is.
+              // Created here, so that an Area that was hidden starts with an entrance animation.
+              const previousPointsRef: MutableRef<ReadonlyArray<AreaPointItem> | null> = {
+                current: null,
+              };
+              const previousBaselineRef: MutableRef<AreaBaseLine | undefined> = {
+                current: undefined,
+              };
+              const baseLineSnapshot = useAnimationStartSnapshot<AreaBaseLine | undefined>(
+                computed,
+                previousBaselineRef,
+              );
+              return (
+                <ZIndexLayer zIndex={merged.zIndex}>
+                  <Layer class={merged.class ? `recharts-area ${merged.class}` : "recharts-area"}>
+                    <Show when={fillObject()}>
+                      {(fill) => (
+                        <defs>
+                          <FillObjectDefinition
+                            id={getSeriesFillId(id)}
+                            fillObject={fill()}
+                            color={merged.fill}
+                          />
+                        </defs>
+                      )}
+                    </Show>
+                    <Show when={needClip()}>
                       <defs>
-                        <FillObjectDefinition
-                          id={getSeriesFillId(id)}
-                          fillObject={fill()}
-                          color={merged.fill}
+                        <GraphicalItemClipPath
+                          clipPathId={id}
+                          xAxisId={merged.xAxisId}
+                          yAxisId={merged.yAxisId}
                         />
+                        <Show when={!dotsClip().clipDot && plotArea()}>
+                          {(pa) => (
+                            <clipPath id={`clipPath-dots-${id}`}>
+                              <rect
+                                x={pa().x - dotsClip().dotSize / 2}
+                                y={pa().y - dotsClip().dotSize / 2}
+                                width={pa().width + dotsClip().dotSize}
+                                height={pa().height + dotsClip().dotSize}
+                              />
+                            </clipPath>
+                          )}
+                        </Show>
                       </defs>
+                    </Show>
+                    <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
+                      <CartesianLabelListContextProvider value={labelContextEntries}>
+                        {props.children}
+                        <AnimatedItems
+                          animationInput={computed()}
+                          animationIdPrefix="recharts-area-"
+                          items={computed().points}
+                          previousItemsRef={previousPointsRef}
+                          isAnimationActive={merged.isAnimationActive}
+                          animationBegin={merged.animationBegin}
+                          animationDuration={merged.animationDuration}
+                          animationEasing={merged.animationEasing}
+                          onAnimationStart={handleAnimationStart}
+                          onAnimationEnd={handleAnimationEnd}
+                          animationInterpolateFn={interpolateFn()}
+                          animationMatchBy={merged.animationMatchBy}
+                          layout={cartesianLayout()}
+                          renderFrame={(frame) => {
+                            const stepBaseLine = createMemo(() => {
+                              const { animationElapsedTime, isEntrance } = frame();
+                              const step = getStepBaseLine(
+                                baseLineSnapshot.startValue(),
+                                computed().baseLine,
+                                animationElapsedTime,
+                                isEntrance,
+                              );
+                              baseLineSnapshot.syncStepValue(
+                                step,
+                                animationElapsedTime,
+                                animationElapsedTime > 0,
+                              );
+                              return step;
+                            });
+                            const shapeProps = (): AreaRevealShapeProps => ({
+                              ...svgProps(),
+                              ...eventHandlers(),
+                              fill:
+                                fillObject() == null
+                                  ? merged.fill
+                                  : getFillUrl(getSeriesFillId(id)),
+                              id,
+                              points: frame().items,
+                              connectNulls: merged.connectNulls,
+                              type: merged.type,
+                              baseLine: stepBaseLine(),
+                              layout: cartesianLayout(),
+                              stroke: merged.stroke,
+                              isRange: computed().isRange,
+                              animationElapsedTime: frame().animationElapsedTime,
+                              isAnimating: isAnimating() || frame().animationElapsedTime < 1,
+                              isEntrance: frame().isEntrance,
+                            });
+                            return (
+                              <>
+                                {/* only draws when there is more than one point; the dots render regardless */}
+                                <Show when={frame().items.length > 1}>
+                                  <Layer clipPath={curveClipPath()}>
+                                    <Shape<AreaRevealShapeProps, SVGPathElement>
+                                      option={merged.shape}
+                                      DefaultShape={AreaRevealShape}
+                                      shapeProps={shapeProps()}
+                                    />
+                                  </Layer>
+                                </Show>
+                                <Dots
+                                  points={frame().items}
+                                  dot={merged.dot}
+                                  class="recharts-area-dots"
+                                  dotClass="recharts-area-dot"
+                                  dataKey={merged.dataKey}
+                                  needClip={needClip()}
+                                  clipPathId={id}
+                                  baseProps={dotBaseProps()}
+                                  unthemedColors={unthemedColors()}
+                                />
+                              </>
+                            );
+                          }}
+                        />
+                        <LabelListFromLabelProp label={merged.label} />
+                      </CartesianLabelListContextProvider>
+                    </SetLabelListClipArea>
+                  </Layer>
+                  <ActivePoints
+                    points={computed().points}
+                    mainColor={mainColor()}
+                    itemDataKey={merged.dataKey}
+                    activeDot={merged.activeDot}
+                    clipPath={activePointsClipPath()}
+                    themedActiveStyles={themedActiveStyles()}
+                  />
+                  {/* Range areas activate a dot on both the high edge (points) and the low edge (baseLine). */}
+                  <Show when={rangeBaseLine()}>
+                    {(baseLine) => (
+                      <ActivePoints
+                        points={baseLine()}
+                        mainColor={mainColor()}
+                        itemDataKey={merged.dataKey}
+                        activeDot={merged.activeDot}
+                        clipPath={activePointsClipPath()}
+                        themedActiveStyles={themedActiveStyles()}
+                      />
                     )}
                   </Show>
-                  <Show when={needClip()}>
-                    <defs>
-                      <GraphicalItemClipPath
-                        clipPathId={id}
-                        xAxisId={merged.xAxisId}
-                        yAxisId={merged.yAxisId}
-                      />
-                      <Show when={!dotsClip().clipDot && plotArea()}>
-                        {(pa) => (
-                          <clipPath id={`clipPath-dots-${id}`}>
-                            <rect
-                              x={pa().x - dotsClip().dotSize / 2}
-                              y={pa().y - dotsClip().dotSize / 2}
-                              width={pa().width + dotsClip().dotSize}
-                              height={pa().height + dotsClip().dotSize}
-                            />
-                          </clipPath>
-                        )}
-                      </Show>
-                    </defs>
-                  </Show>
-                  <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
-                    <CartesianLabelListContextProvider value={labelContextEntries}>
-                      {props.children}
-                      <AnimatedItems
-                        animationInput={computed()}
-                        animationIdPrefix="recharts-area-"
-                        items={computed().points}
-                        previousItemsRef={previousPointsRef}
-                        isAnimationActive={merged.isAnimationActive}
-                        animationBegin={merged.animationBegin}
-                        animationDuration={merged.animationDuration}
-                        animationEasing={merged.animationEasing}
-                        onAnimationStart={handleAnimationStart}
-                        onAnimationEnd={handleAnimationEnd}
-                        animationInterpolateFn={interpolateFn()}
-                        animationMatchBy={merged.animationMatchBy}
-                        layout={cartesianLayout()}
-                        renderFrame={(frame) => {
-                          const stepBaseLine = createMemo(() => {
-                            const { animationElapsedTime, isEntrance } = frame();
-                            const step = getStepBaseLine(
-                              computed().baseLine,
-                              animationElapsedTime,
-                              isEntrance,
-                            );
-                            baseLineSnapshot.syncStepValue(
-                              step,
-                              animationElapsedTime,
-                              animationElapsedTime > 0,
-                            );
-                            return step;
-                          });
-                          const shapeProps = (): AreaRevealShapeProps => ({
-                            ...svgProps(),
-                            ...eventHandlers(),
-                            fill:
-                              fillObject() == null ? merged.fill : getFillUrl(getSeriesFillId(id)),
-                            id,
-                            points: frame().items,
-                            connectNulls: merged.connectNulls,
-                            type: merged.type,
-                            baseLine: stepBaseLine(),
-                            layout: cartesianLayout(),
-                            stroke: merged.stroke,
-                            isRange: computed().isRange,
-                            animationElapsedTime: frame().animationElapsedTime,
-                            isAnimating: isAnimating() || frame().animationElapsedTime < 1,
-                            isEntrance: frame().isEntrance,
-                          });
-                          return (
-                            <>
-                              {/* only draws when there is more than one point; the dots render regardless */}
-                              <Show when={frame().items.length > 1}>
-                                <Layer clipPath={curveClipPath()}>
-                                  <Shape<AreaRevealShapeProps, SVGPathElement>
-                                    option={merged.shape}
-                                    DefaultShape={AreaRevealShape}
-                                    shapeProps={shapeProps()}
-                                  />
-                                </Layer>
-                              </Show>
-                              <Dots
-                                points={frame().items}
-                                dot={merged.dot}
-                                class="recharts-area-dots"
-                                dotClass="recharts-area-dot"
-                                dataKey={merged.dataKey}
-                                needClip={needClip()}
-                                clipPathId={id}
-                                baseProps={dotBaseProps()}
-                                unthemedColors={unthemedColors()}
-                              />
-                            </>
-                          );
-                        }}
-                      />
-                      <LabelListFromLabelProp label={merged.label} />
-                    </CartesianLabelListContextProvider>
-                  </SetLabelListClipArea>
-                </Layer>
-                <ActivePoints
-                  points={computed().points}
-                  mainColor={mainColor()}
-                  itemDataKey={merged.dataKey}
-                  activeDot={merged.activeDot}
-                  clipPath={activePointsClipPath()}
-                  themedActiveStyles={themedActiveStyles()}
-                />
-                {/* Range areas activate a dot on both the high edge (points) and the low edge (baseLine). */}
-                <Show when={rangeBaseLine()}>
-                  {(baseLine) => (
-                    <ActivePoints
-                      points={baseLine()}
-                      mainColor={mainColor()}
-                      itemDataKey={merged.dataKey}
-                      activeDot={merged.activeDot}
-                      clipPath={activePointsClipPath()}
-                      themedActiveStyles={themedActiveStyles()}
-                    />
-                  )}
-                </Show>
-              </ZIndexLayer>
-            )}
+                </ZIndexLayer>
+              );
+            }}
           </Show>
         </DataLabelColorsContextProvider>
       </DataLabelThemeContextProvider>

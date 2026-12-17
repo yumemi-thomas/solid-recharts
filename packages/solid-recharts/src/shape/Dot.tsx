@@ -1,10 +1,12 @@
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import { adaptEventHandlers } from "../util/adaptEventHandlers";
+import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
 import { Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
 import { isNumber } from "../util/DataUtils";
+import type { AttributesWithProps } from "../util/types";
 
 interface DotOwnProps {
   /**
@@ -30,18 +32,20 @@ interface DotOwnProps {
 // Props parity with recharts DotProps; `class` is the only framework-idiomatic deviation
 // (recharts' public prop is `className: string`). We Omit the wide SVG `class` so our
 // `class` stays `string`, matching recharts and keeping the native array `class` form typed.
-export type DotProps = Omit<
+type DotSvgProps = Omit<
   CamelSvgProps<JSX.CircleSVGAttributes<SVGCircleElement>>,
   "cx" | "cy" | "r" | "class" | "fill"
+>;
+
+export type DotProps = AttributesWithProps<
+  DotSvgProps,
+  Omit<DotSvgProps, `on${string}`> & DotOwnProps
 > &
   DotOwnProps;
 
 /**
  * Renders a dot. Accepts X/Y coordinates in pixels; for data-positioned dots use ReferenceDot.
- *
- * Solid handles event props (onClick, ...) via delegation, so they never render as attributes —
- * recharts achieves the same via svgPropertiesNoEvents + adaptEventHandlers. clipDot is omitted
- * because it is not a valid SVG attribute.
+ * Event handlers are called with the props of the dot, then the event.
  */
 export const Dot = (props: DotProps) => {
   const rest = omit(props, "class", "cx", "cy", "r", "clipDot");
@@ -51,12 +55,17 @@ export const Dot = (props: DotProps) => {
     () => getShapeBounds(2 * Number(props.r), 2 * Number(props.r)),
   );
 
+  // Handlers get the `fill` that the dot paints with, never a fill object.
+  const handlerProps = (): object =>
+    typeof props.fill === "object" ? { ...props, fill: fill.paint() } : props;
+
   return (
     <>
       {fill.renderDefinition()}
       <Show when={isNumber(props.cx) && isNumber(props.cy) && isNumber(props.r)}>
         <circle
-          {...svgPropertiesAndEvents({ ...rest, fill: fill.paint() })}
+          {...svgPropertiesNoEvents({ ...rest, fill: fill.paint() })}
+          {...(adaptEventHandlers(handlerProps()) ?? {})}
           class={["recharts-dot", props.class]}
           cx={props.cx}
           cy={props.cy}

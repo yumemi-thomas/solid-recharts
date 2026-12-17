@@ -1,16 +1,7 @@
-// Port of recharts 3.8.1 test/cartesian/Scatter.spec.tsx (commit 7a23854) — the
-// behavioral subset whose features the Solid Scatter implements: symbol geometry,
-// custom component, empty data, function-form `shape`, the function-form `line`
-// connector, the explicit-id DOM element + clipPath, implicit `fill` read from the
-// data array, and Tooltip-payload selector integration.
-//
-// PERMANENT-N/A (NOT ported):
-//   - element-form `shape`/`line` ReactElement cases (no React.isValidElement /
-//     cloneElement in Solid; function form IS ported);
-//   - the <Customized>/render-count state-integration case (Customized +
-//     toHaveBeenCalledTimes — no Customized, render-count coupling out of scope).
+// Port of recharts 3.11.3 test/cartesian/Scatter.spec.tsx. Custom shapes and lines use the function
+// form, because a Solid element cannot be cloned.
 import { describe, expect, it, test, vi } from "vitest";
-import { flush } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
 import {
   Scatter,
   ScatterChart,
@@ -30,6 +21,8 @@ import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { dataWithSpecialNameAndFillProperties, PageData } from "../_data";
+import { useAppSelector } from "../../src/state/hooks";
+import { selectUnfilteredCartesianItems } from "../../src/state/selectors/axisSelectors";
 import { selectTooltipPayload } from "../../src/state/selectors/tooltipSelectors";
 import { selectActiveTooltipPayload } from "../../src/state/selectors/tooltipSelectors";
 
@@ -218,6 +211,52 @@ describe("<Scatter />", () => {
       const clipPath = container.querySelector("#clipPath-test-scatter-id");
       assertNotNull(clipPath);
       expect(clipPath.tagName).toBe("clipPath");
+    });
+  });
+
+  describe("state integration", () => {
+    it("should publish its configuration to redux store, and update it when the props change", () => {
+      const settingsSpy = vi.fn();
+      const Comp = (): null => {
+        const items = useAppSelector(selectUnfilteredCartesianItems);
+        createEffect(items, (value) => settingsSpy(value));
+        return null;
+      };
+      const [name, setName] = createSignal<string | undefined>(undefined);
+      render(() => (
+        <ScatterChart height={400} width={400}>
+          <Scatter
+            data={data}
+            dataKey="cx"
+            xAxisId="xaxis id"
+            yAxisId="yaxis id"
+            zAxisId="zaxis id"
+            name={name()}
+          />
+          <Comp />
+        </ScatterChart>
+      ));
+      flush();
+
+      const expected = {
+        name: undefined,
+        tooltipType: undefined,
+        id: expect.stringMatching("scatter-"),
+        isPanorama: false,
+        type: "scatter",
+        data,
+        dataKey: "cx",
+        hide: false,
+        xAxisId: "xaxis id",
+        yAxisId: "yaxis id",
+        zAxisId: "zaxis id",
+      };
+      expect(settingsSpy).toHaveBeenLastCalledWith([expected]);
+
+      setName("new name");
+      flush();
+
+      expect(settingsSpy).toHaveBeenLastCalledWith([{ ...expected, name: "new name" }]);
     });
   });
 
@@ -457,6 +496,42 @@ describe("<Scatter />", () => {
           ]),
         );
       });
+    });
+  });
+
+  describe("active shape", () => {
+    it("should only re-render the active and previously-active points when hovering, not all points", () => {
+      const shapeSpy = vi.fn((_props: ScatterShapeProps) => <circle r={5} cx={0} cy={0} />);
+      const pointCount = 20;
+      const scatterData = Array.from({ length: pointCount }, (_, i) => ({
+        x: i * 50,
+        y: i * 50,
+        z: 100,
+      }));
+
+      const { container } = render(() => (
+        <ScatterChart width={1000} height={1000}>
+          <XAxis type="number" dataKey="x" />
+          <YAxis type="number" dataKey="y" />
+          <Scatter
+            isAnimationActive={false}
+            data={scatterData}
+            shape={shapeSpy}
+            activeShape={{ fill: "red" }}
+          />
+        </ScatterChart>
+      ));
+      flush();
+      expect(shapeSpy).toHaveBeenCalledTimes(pointCount);
+
+      for (const index of [0, 5]) {
+        shapeSpy.mockClear();
+        const symbol = container.querySelectorAll(".recharts-scatter-symbol")[index];
+        assertNotNull(symbol);
+        fireEvent.mouseEnter(symbol);
+        flush();
+        expect(shapeSpy.mock.calls.length).toBeLessThanOrEqual(2);
+      }
     });
   });
 

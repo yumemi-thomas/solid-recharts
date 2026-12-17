@@ -221,9 +221,10 @@ function ErrorBarImpl(props: {
   });
 
   return (
-    <Show when={lineGroups()}>
-      {(groups) => (
-        <ZIndexLayer zIndex={props.zIndex}>
+    // As in recharts, the z-index layer stays mounted while the bars come and go.
+    <ZIndexLayer zIndex={props.zIndex}>
+      <Show when={lineGroups()}>
+        {(groups) => (
           <Layer class="recharts-errorBars" clipPath={ctx().clipPath}>
             <For each={groups()}>
               {(group) => (
@@ -233,9 +234,10 @@ function ErrorBarImpl(props: {
                   <g class={["recharts-layer", "recharts-errorBar"]} {...groupAttrs()}>
                     <For each={group.lines}>
                       {(c) => {
-                        const lineStyle: JSX.CSSProperties | undefined = props.isAnimationActive
-                          ? { "transform-origin": group.transformOrigin }
-                          : undefined;
+                        const lineStyle = (): JSX.CSSProperties | undefined =>
+                          props.isAnimationActive
+                            ? { "transform-origin": group.transformOrigin }
+                            : undefined;
                         return (
                           <CSSTransitionAnimate
                             animationId={`error-bar-${props.direction}_${c.x1}-${c.x2}-${c.y1}-${c.y2}`}
@@ -257,7 +259,7 @@ function ErrorBarImpl(props: {
                                 x2={c.x2}
                                 y2={c.y2}
                                 style={{
-                                  ...lineStyle,
+                                  ...lineStyle(),
                                   transform: style().transform,
                                   transition: style().transition,
                                 }}
@@ -272,9 +274,9 @@ function ErrorBarImpl(props: {
               )}
             </For>
           </Layer>
-        </ZIndexLayer>
-      )}
-    </Show>
+        )}
+      </Show>
+    </ZIndexLayer>
   );
 }
 

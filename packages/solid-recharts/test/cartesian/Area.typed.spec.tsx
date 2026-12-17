@@ -1,30 +1,8 @@
-// Ported from recharts 3.8.1 test/cartesian/Area.typed.spec.tsx (commit 7a23854).
-//
-// A .typed spec: correctness is enforced by `tsc --noEmit` (the package tsconfig
-// includes test/). Cases that "should allow X" merely compile + render; cases
-// that "should NOT allow X" sit a `// @ts-expect-error` on the line Solid rejects.
-//
-// SOLID PROVENANCE / DEVIATIONS from the React reference:
-//   - Solid's `<Area>` is NOT generic: it is `Area = (props: AreaProps)` with
-//     `dataKey?: DataKey<unknown>`. So:
-//       * A function dataKey's parameter is `unknown`, and accessing any property
-//         on it (`entry.name`, `entry.value`, `entry.foo`) is a genuine tsc error
-//         in Solid — the OPPOSITE of the reference, where the loose `any`-ish form
-//         lets every function dataKey compile. These are ported with @ts-expect-error.
-//       * Putting `data` on the Area does NOT connect to the dataKey type (Solid
-//         keeps `DataKey<unknown>`), so a mismatched STRING dataKey ("foo") does
-//         not error — the reference's @ts-expect-error there would be unused, so
-//         those cases are ported as "allow".
-//       * The whole `with explicit Area type parameters` block (`<Area<...>>`) is a
-//         React-ism: Solid's Area takes 0 type arguments, so every case there fails
-//         to compile. Left unported (see `blocked`).
-//   - Event handlers in Solid are single-arg DOM handlers (`(e) => ...`), not the
-//     recharts props-first `(data, e) => ...` 2-arg form. Ported to the single-arg
-//     shape; `getRelativeCoordinate(e)` still accepts the (SVG) event.
+// Ported from recharts 3.11.3 test/cartesian/Area.typed.spec.tsx.
 import { describe, it } from "vitest";
-import { Area, AreaChart, getRelativeCoordinate } from "../../src";
 import { render } from "@solidjs/testing-library";
-import { expectAreaCurve, type ExpectedArea } from "../helper/expectAreaCurve";
+import { Area, AreaChart, type CurveProps, getRelativeCoordinate } from "../../src";
+import { expectAreaCurve, ExpectedArea } from "../helper/expectAreaCurve";
 
 type ExampleDataPoint = {
   x: number;
@@ -33,7 +11,7 @@ type ExampleDataPoint = {
   name: string;
 };
 
-const data: ReadonlyArray<ExampleDataPoint> = [
+const data: Array<ExampleDataPoint> = [
   { x: 10, y: 50, value: 100, name: "a" },
   { x: 50, y: 50, value: 100, name: "b" },
   { x: 90, y: 50, value: 100, name: "c" },
@@ -48,12 +26,15 @@ describe("Area with strong typing", () => {
      * All test cases in this block are previous behavior:
      * - no explicit type parameters
      * - minimal type safety
+     * - `any` is common
      * - it is important that this behavior continues to work for backward compatibility
+     * - increased type safety here would be nice but is not important
+     * - we mainly want to ensure that the existing behavior continues to work
      */
     it("should render Area with correct data and correct dataKey", () => {
       const { container } = render(() => (
         <AreaChart data={data} width={400} height={400}>
-          <Area dataKey="value" isAnimationActive={false} />
+          <Area dataKey="value" />
         </AreaChart>
       ));
       expectAreaCurve(container, expectedAreas);
@@ -61,12 +42,13 @@ describe("Area with strong typing", () => {
 
     it("should allow using incorrect type dataKey", () => {
       /*
-       * TypeScript can't connect the dataKey type to the AreaChart data type,
-       * so this is not an error at compile time.
+       * TypeScript does not support resolving types by context,
+       * we can't properly connect the dataKey type to the AreaChart data type
+       * and so this is not going to show an error in compile time.
        */
       const { container } = render(() => (
         <AreaChart data={data} width={400} height={400}>
-          <Area dataKey="name" isAnimationActive={false} />
+          <Area dataKey="name" />
         </AreaChart>
       ));
       // the chart does not render - which is what we would like TypeScript to warn about (but it can't)
@@ -74,9 +56,14 @@ describe("Area with strong typing", () => {
     });
 
     it("should allow using non-existent dataKey", () => {
+      /*
+       * TypeScript does not support resolving types by context,
+       * we can't properly connect the dataKey type to the AreaChart data type
+       * and so this is not going to show an error in compile time.
+       */
       const { container } = render(() => (
         <AreaChart data={data} width={400} height={400}>
-          <Area dataKey="foo" isAnimationActive={false} />
+          <Area dataKey="foo" />
         </AreaChart>
       ));
       // the chart does not render - which is what we would like TypeScript to warn about (but it can't)
@@ -85,121 +72,212 @@ describe("Area with strong typing", () => {
 
     it("should error when using dataKey function that returns wrong value", () => {
       /*
-       * SOLID DEVIATION: the function dataKey parameter is `unknown`, so accessing
-       * `entry.name` is a genuine tsc error here (the reference allows it).
+       * TypeScript does not support resolving types by context,
+       * we can't properly connect the dataKey type to the AreaChart data type
+       * and so this is not going to show an error in compile time.
        */
       const { container } = render(() => (
         <AreaChart data={data} width={400} height={400}>
-          {/* @ts-expect-error Solid types the dataKey function arg as `unknown` */}
-          <Area dataKey={(entry) => entry.name} isAnimationActive={false} />
+          <Area dataKey={(entry) => entry.name} />
         </AreaChart>
       ));
-      // the chart does not render - which is what TypeScript warns about
+      // the chart does not render - which is what we would like TypeScript to warn about (but it can't)
       expectAreaCurve(container, []);
     });
 
     it("should error when using dataKey function that accesses non-existent property", () => {
       /*
-       * SOLID DEVIATION: the function dataKey parameter is `unknown`, so accessing
-       * `entry.foo` is a genuine tsc error here (the reference allows it).
+       * TypeScript does not support resolving types by context,
+       * we can't properly connect the dataKey type to the AreaChart data type
+       * and so this is not going to show an error in compile time.
        */
       const { container } = render(() => (
         <AreaChart data={data} width={400} height={400}>
-          {/* @ts-expect-error Solid types the dataKey function arg as `unknown` */}
-          <Area dataKey={(entry) => entry.foo} isAnimationActive={false} />
+          <Area dataKey={(entry) => entry.foo} />
         </AreaChart>
       ));
-      // the chart does not render - which is what TypeScript warns about
+      // the chart does not render - which is what we would like TypeScript to warn about (but it can't)
       expectAreaCurve(container, []);
     });
 
     it("should allow when Area data is matching Area dataKey as string", () => {
+      /*
+       * It is possible to define the data directly on Area,
+       * and in that case the dataKey can be properly checked against that data.
+       * IntelliJ even shows the correct type hints here.
+       */
       const { container } = render(() => (
         <AreaChart width={400} height={400}>
-          <Area data={data} dataKey="value" isAnimationActive={false} />
+          <Area data={data} dataKey="value" />
         </AreaChart>
       ));
       // works fine - no compile errors, and the chart renders correctly
       expectAreaCurve(container, expectedAreas);
     });
 
-    it("should error when Area data is matching Area dataKey as function", () => {
+    it("should allow when Area data is matching Area dataKey as function", () => {
       /*
-       * SOLID DEVIATION: putting `data` on the Area does NOT narrow the dataKey
-       * function arg (Area keeps `DataKey<unknown>`), so `entry.value` is a tsc
-       * error here — the reference allows this.
+       * It is possible to define the data directly on Area,
+       * and in that case the dataKey can be properly checked against that data.
+       * IntelliJ even shows the correct type hints here.
        */
       const { container } = render(() => (
         <AreaChart width={400} height={400}>
-          {/* @ts-expect-error Solid types the dataKey function arg as `unknown` */}
-          <Area data={data} dataKey={(entry) => entry.value} isAnimationActive={false} />
+          <Area data={data} dataKey={(entry) => entry.value} />
         </AreaChart>
       ));
-      // The directive above suppresses the type error, so at runtime the function
-      // dataKey runs and returns `entry.value` — the chart renders.
+      // works fine - no compile errors, and the chart renders correctly
       expectAreaCurve(container, expectedAreas);
     });
 
-    it("should allow when Area data is not matching Area dataKey as string", () => {
+    it("should error when Area data is not matching Area dataKey", () => {
       /*
-       * SOLID DEVIATION: a mismatched STRING dataKey does not error (Area is not
-       * generic over its data), so the reference's @ts-expect-error would be
-       * unused — ported as "allow".
+       * It is possible to define the data directly on Area,
+       * and in that case the dataKey can be properly checked against that data.
+       * TypeScript can show errors here.
        */
       const { container } = render(() => (
         <AreaChart width={400} height={400}>
-          <Area data={data} dataKey="foo" isAnimationActive={false} />
+          {/* @ts-expect-error TypeScript is correct here - the dataKey does not match and this should be an error */}
+          <Area data={data} dataKey="foo" />
+          {/* @ts-expect-error TypeScript is correct here - the dataKey does not match and this should be an error */}
+          <Area data={data} dataKey={(entry) => entry.foo} />
         </AreaChart>
       ));
-      // the chart does not render
+      // the chart does not render - which is what TypeScript warns about
+      expectAreaCurve(container, []);
+    });
+  });
+
+  describe("with explicit Area type parameters", () => {
+    it("should allow correct dataKey when I type the Area to my data type", () => {
+      /*
+       * Here, I define the Area with explicit type parameters, so TypeScript can check the dataKey properly.
+       * The expected type matches so there are no compile errors.
+       */
+      const { container } = render(() => (
+        <AreaChart data={data} width={400} height={400}>
+          <Area<ExampleDataPoint> dataKey="value" />
+        </AreaChart>
+      ));
+      expectAreaCurve(container, expectedAreas);
+    });
+
+    it("should allow correct dataKey function when I inline type the dataKey function to my data type", () => {
+      /*
+       * Defining the dataKey function with explicit type parameters allows TypeScript
+       * to check the dataKey properly. There are no compile errors.
+       * Inlining the function like this may have some minor performance impact,
+       * but for smaller charts it should be negligible.
+       */
+      const { container } = render(() => (
+        <AreaChart data={data} width={400} height={400}>
+          <Area<ExampleDataPoint> dataKey={(entry: ExampleDataPoint) => entry.value} />
+        </AreaChart>
+      ));
+      expectAreaCurve(container, expectedAreas);
+    });
+
+    it("should allow correct dataKey function when I type the dataKey function to my data type", () => {
+      /*
+       * Defining the dataKey function with explicit type parameters allows TypeScript
+       * to check the dataKey properly. There are no compile errors.
+       * This approach also avoids inlining the function in the render,
+       * which may have some minor performance benefits.
+       * This test shows that the chart is still able to accept the inferred type without compile errors.
+       */
+      const dataKey = (entry: ExampleDataPoint) => entry.value;
+      const { container } = render(() => (
+        <AreaChart data={data} width={400} height={400}>
+          <Area<ExampleDataPoint> dataKey={dataKey} />
+        </AreaChart>
+      ));
+      expectAreaCurve(container, expectedAreas);
+    });
+
+    it("should show error if I type the Area to my type explicitly but use wrong dataKey", () => {
+      /*
+       * Here, I define the Area with explicit type parameters, so TypeScript can check the dataKey properly.
+       * ExampleDataPoint is the input, and number is the expected output type of the dataKey.
+       */
+      const { container } = render(() => (
+        <AreaChart data={data} width={400} height={400}>
+          {/* @ts-expect-error TypeScript is correct here - the dataKey does not match and this should be an error */}
+          <Area<ExampleDataPoint, number> dataKey="name" />
+        </AreaChart>
+      ));
+      // the chart does not render - which is what TypeScript warns about
+      expectAreaCurve(container, []);
+    });
+
+    it("should show error when dataKey is inline typed to return wrong value", () => {
+      /*
+       * Here, I define the dataKey function with explicit type parameters that do not match the data.
+       */
+      const { container } = render(() => (
+        <AreaChart data={data} width={400} height={400}>
+          {/* @ts-expect-error TypeScript is correct here - the dataKey return type does not match and this should be an error */}
+          <Area<ExampleDataPoint, number> dataKey={(entry: ExampleDataPoint) => entry.name} />
+        </AreaChart>
+      ));
+      // the chart does not render - which is what TypeScript warns about
+      expectAreaCurve(container, []);
+    });
+
+    it("should show error when dataKey is const typed to return wrong value", () => {
+      /*
+       * Here, I define the dataKey function with explicit type parameters that do not match the data.
+       */
+      const dataKey = (entry: ExampleDataPoint) => entry.name;
+      const { container } = render(() => (
+        <AreaChart data={data} width={400} height={400}>
+          {/* @ts-expect-error TypeScript is correct here - the dataKey return type does not match and this should be an error */}
+          <Area<ExampleDataPoint, number> dataKey={dataKey} />
+        </AreaChart>
+      ));
+      // the chart does not render - which is what TypeScript warns about
       expectAreaCurve(container, []);
     });
   });
 });
 
 describe("event handlers", () => {
-  it("should allow calling getRelativeCoordinate with the type provided by the Solid event handler", () => {
-    /*
-     * SOLID DEVIATION: handlers are single-arg DOM handlers `(e) => ...`, not the
-     * recharts props-first `(data, e) => ...` 2-arg form. The (SVG) event arg is
-     * accepted by getRelativeCoordinate.
-     */
+  it("should allow calling getRelativeCoordinate with the type provided by Recharts event handler", () => {
     render(() => (
       <AreaChart width={100} height={100}>
         <Area
           dataKey="foo"
-          isAnimationActive={false}
-          onClick={(e) => {
+          onClick={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseDown={(e) => {
+          onMouseDown={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseUp={(e) => {
+          onMouseUp={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseMove={(e) => {
+          onMouseMove={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseLeave={(e) => {
+          onMouseLeave={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseOver={(e) => {
+          onMouseOver={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseOut={(e) => {
+          onMouseOut={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseEnter={(e) => {
+          onMouseEnter={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onTouchStart={(e) => {
+          onTouchStart={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onTouchMove={(e) => {
+          onTouchMove={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
-          onTouchEnd={(e) => {
+          onTouchEnd={(_data: CurveProps, e) => {
             getRelativeCoordinate(e);
           }}
         />

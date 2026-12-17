@@ -10,27 +10,82 @@ import { LineChart as OriginalLineChart } from "../chart/LineChart";
 import { ComposedChart as OriginalComposedChart } from "../chart/ComposedChart";
 import { ScatterChart as OriginalScatterChart } from "../chart/ScatterChart";
 import { FunnelChart as OriginalFunnelChart } from "../chart/FunnelChart";
+import type { XAxisProps } from "../cartesian/XAxis";
+import type { YAxisProps } from "../cartesian/YAxis";
+import type { ZAxisProps } from "../cartesian/ZAxis";
+import type { AreaProps } from "../cartesian/Area";
+import type { BarProps } from "../cartesian/Bar";
+import type { LineProps } from "../cartesian/Line";
+import type { ScatterProps } from "../cartesian/Scatter";
+import type { FunnelProps } from "../cartesian/Funnel";
+import type { TooltipProps } from "../component/Tooltip";
+import type { NameType, ValueType } from "../component/DefaultTooltipContent";
 import type { CartesianChartProps } from "./types";
 
 type Component<P> = (props: P) => JSX.Element;
 type ChartComponent<TData> = Component<Omit<CartesianChartProps<TData>, "layout">>;
 
-export type TypedHorizontalChartContext<TData, _TCategorical, _TNumerical, TComponents> = {
+export type TypedHorizontalChartContext<TData, TCategorical, TNumerical, TComponents> = {
   AreaChart: ChartComponent<TData>;
   BarChart: ChartComponent<TData>;
   LineChart: ChartComponent<TData>;
   ComposedChart: ChartComponent<TData>;
   ScatterChart: ChartComponent<TData>;
-} & Omit<TComponents, "Funnel" | "FunnelChart">;
+} & Omit<
+  {
+    [K in keyof TComponents]: K extends "XAxis"
+      ? Component<XAxisProps<TData, TCategorical>>
+      : K extends "YAxis"
+        ? Component<YAxisProps<TData, TNumerical>>
+        : K extends "ZAxis"
+          ? Component<ZAxisProps<TData, TNumerical>>
+          : K extends "Area"
+            ? Component<AreaProps<TData, TNumerical>>
+            : K extends "Bar"
+              ? Component<BarProps<TData, TNumerical>>
+              : K extends "Line"
+                ? Component<LineProps<TData, TNumerical>>
+                : K extends "Scatter"
+                  ? Component<ScatterProps<TData, TNumerical>>
+                  : K extends "Tooltip"
+                    ? Component<
+                        TooltipProps<Extract<TNumerical, ValueType>, Extract<keyof TData, NameType>>
+                      >
+                    : TComponents[K];
+  },
+  "Funnel" | "FunnelChart"
+>;
 
-export type TypedVerticalChartContext<TData, _TCategorical, _TNumerical, TComponents> = {
+export type TypedVerticalChartContext<TData, TCategorical, TNumerical, TComponents> = {
   AreaChart: ChartComponent<TData>;
   BarChart: ChartComponent<TData>;
   LineChart: ChartComponent<TData>;
   ComposedChart: ChartComponent<TData>;
   ScatterChart: ChartComponent<TData>;
   FunnelChart: ChartComponent<TData>;
-} & TComponents;
+} & {
+  [K in keyof TComponents]: K extends "XAxis"
+    ? Component<XAxisProps<TData, TNumerical>>
+    : K extends "YAxis"
+      ? Component<YAxisProps<TData, TCategorical>>
+      : K extends "ZAxis"
+        ? Component<ZAxisProps<TData, TNumerical>>
+        : K extends "Area"
+          ? Component<AreaProps<TData, TNumerical>>
+          : K extends "Bar"
+            ? Component<BarProps<TData, TNumerical>>
+            : K extends "Line"
+              ? Component<LineProps<TData, TNumerical>>
+              : K extends "Scatter"
+                ? Component<ScatterProps<TData, TNumerical>>
+                : K extends "Funnel"
+                  ? Component<FunnelProps<TData, TNumerical>>
+                  : K extends "Tooltip"
+                    ? Component<
+                        TooltipProps<Extract<TNumerical, ValueType>, Extract<keyof TData, NameType>>
+                      >
+                    : TComponents[K];
+};
 
 const createCartesianCharts = <TData,>(
   layout: "horizontal" | "vertical",
@@ -61,14 +116,18 @@ export type NoFunnel<T> = "Funnel" extends keyof T
  *
  * @since 3.8
  */
-export function createHorizontalChart<TData, TCategorical = string, TNumerical = number>() {
-  return function withComponents<TComponents extends Record<string, unknown>>(
+export function createHorizontalChart<TData, TCategorical = string, TNumerical = number>(): <
+  TComponents extends Record<string, unknown>,
+>(
+  components: NoFunnel<TComponents>,
+) => TypedHorizontalChartContext<TData, TCategorical, TNumerical, TComponents>;
+export function createHorizontalChart<TData>() {
+  return <TComponents extends Record<string, unknown>>(
     components: NoFunnel<TComponents>,
-  ): TypedHorizontalChartContext<TData, TCategorical, TNumerical, TComponents> {
-    // `Object.assign` types the merge as an intersection, which `NoFunnel<T>` (T or
-    // never) keeps assignable to the declared result — no cast needed.
-    return Object.assign(createCartesianCharts<TData>("horizontal"), components);
-  };
+  ): object => ({
+    ...createCartesianCharts<TData>("horizontal"),
+    ...components,
+  });
 }
 
 /**
@@ -78,17 +137,17 @@ export function createHorizontalChart<TData, TCategorical = string, TNumerical =
  *
  * @since 3.8
  */
-export function createVerticalChart<TData, TCategorical = string, TNumerical = number>() {
-  return function withComponents<TComponents extends Record<string, unknown>>(
-    components: TComponents,
-  ): TypedVerticalChartContext<TData, TCategorical, TNumerical, TComponents> {
-    const FunnelChart: ChartComponent<TData> = (props) => (
+export function createVerticalChart<TData, TCategorical = string, TNumerical = number>(): <
+  TComponents extends Record<string, unknown>,
+>(
+  components: TComponents,
+) => TypedVerticalChartContext<TData, TCategorical, TNumerical, TComponents>;
+export function createVerticalChart<TData>() {
+  return <TComponents extends Record<string, unknown>>(components: TComponents): object => ({
+    ...createCartesianCharts<TData>("vertical"),
+    FunnelChart: (props: Omit<CartesianChartProps<TData>, "layout">) => (
       <OriginalFunnelChart {...props} layout="vertical" />
-    );
-    return {
-      ...createCartesianCharts<TData>("vertical"),
-      FunnelChart,
-      ...components,
-    };
-  };
+    ),
+    ...components,
+  });
 }

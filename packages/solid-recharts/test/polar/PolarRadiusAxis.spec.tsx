@@ -1,8 +1,10 @@
+import { createSignal, flush, Show } from "solid-js";
 import { beforeEach, describe, expect, it, test, vi } from "vitest";
 import { exampleRadarData, PageData } from "../_data";
 import { PolarRadiusAxis, Radar, RadarChart, RadialBar, RadialBarChart } from "../../src";
 import type { PolarRadiusTickContentProps } from "../../src/polar/PolarRadiusAxis";
 import type { LabelContentType } from "../../src/component/Label";
+import type { RadiusAxisSettings } from "../../src/state/polarAxisSlice";
 import { assertNotNull } from "../helper/assertNotNull";
 import { render } from "@solidjs/testing-library";
 import {
@@ -381,10 +383,6 @@ describe("<PolarRadiusAxis />", () => {
         expectRadiusAxisLabel(container, null);
       });
     });
-
-    // Omitted (documented deferrals in PolarRadiusAxis.tsx / Label.tsx): the custom
-    // `tick` as function/element and `label` as function/element tests — this port
-    // renders the default tick only and drops element/function Label content.
 
     test("Renders ticks when orientation=left", () => {
       const { container } = render(() => (
@@ -789,10 +787,54 @@ describe("<PolarRadiusAxis />", () => {
     });
   });
 
-  // Omitted: state-integration "report settings + remove when component removed"
-  // (needs React rerender to unmount the axis; the Solid equivalent is a signal
-  // toggle — deferred). The two non-rerender state selectors are ported below.
   describe("state integration", () => {
+    it("should report its settings to Redux store, and remove it when component is removed", () => {
+      const [isShown, setIsShown] = createSignal(true);
+      const renderTestCase = createSelectorTestCase((props) => (
+        <RadarChart width={1} height={2}>
+          <Show when={isShown()}>
+            <PolarRadiusAxis
+              allowDataOverflow
+              allowDecimals
+              allowDuplicatedCategory
+              dataKey="foo"
+              includeHidden
+              id="my-axis-id"
+              name="my-name"
+              scale="log"
+              tickCount={20}
+              unit="my-unit"
+            />
+          </Show>
+          {props.children}
+        </RadarChart>
+      ));
+      const { spy } = renderTestCase((state) => selectRadiusAxis(state, 0));
+      const expectedAxis: RadiusAxisSettings = {
+        domain: undefined,
+        allowDataOverflow: true,
+        allowDecimals: true,
+        allowDuplicatedCategory: true,
+        dataKey: "foo",
+        id: 0,
+        includeHidden: true,
+        name: "my-name",
+        reversed: false,
+        niceTicks: "auto",
+        scale: "log",
+        tick: true,
+        tickCount: 20,
+        ticks: undefined,
+        type: "number",
+        unit: undefined,
+      };
+      expect(spy).toHaveBeenLastCalledWith(expectedAxis);
+
+      setIsShown(false);
+      flush();
+      expect(spy).toHaveBeenLastCalledWith({ ...implicitRadiusAxis, type: "number" });
+    });
+
     it("should select radius axis settings", () => {
       const renderTestCase = createSelectorTestCase((props) => (
         <RadarChart width={300} height={200} data={exampleRadarData}>
@@ -961,7 +1003,6 @@ describe("<PolarRadiusAxis />", () => {
       );
       const { container } = render(() => (
         <RadarChart width={500} height={500} data={exampleRadarData}>
-          <Radar dataKey="value" />
           <PolarRadiusAxis
             orientation="left"
             cx={250}
@@ -989,7 +1030,6 @@ describe("<PolarRadiusAxis />", () => {
       );
       const { container } = render(() => (
         <RadarChart width={500} height={500} data={exampleRadarData}>
-          <Radar dataKey="value" />
           <PolarRadiusAxis
             orientation="left"
             cx={250}

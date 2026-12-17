@@ -1,6 +1,24 @@
 // Ported from recharts 3.11.3 src/util/types.ts `adaptEventsOfChild`.
 // Deviation: the data and index are getters, because a row stays mounted while its data changes.
-import { isEventKey } from "./excludeEventProps";
+import type { JSX } from "@solidjs/web";
+import { type EventKeysType, isEventKey, toDomEventKey } from "./excludeEventProps";
+
+type DomEvent<Handler> =
+  Extract<Handler, (event: never) => void> extends (event: infer E) => void ? E : Event;
+
+type ItemEventKey = Exclude<
+  Extract<EventKeysType, keyof JSX.EventHandlersElement<Element>>,
+  "onAnimationStart" | "onAnimationEnd"
+>;
+
+/** The event handlers of the shapes of a graphical item, called with `(data, index, event)`. */
+export type ItemEventHandlers<Data> = {
+  [Key in ItemEventKey]?: (
+    data: Data,
+    index: number,
+    event: DomEvent<JSX.EventHandlersElement<Element>[Key]>,
+  ) => void;
+} & { onDoubleClick?: (data: Data, index: number, event: MouseEvent) => void };
 
 type ChildEventHandler = (data: unknown, index: number, event: Event) => void;
 
@@ -33,7 +51,7 @@ export function adaptEventsOfChild(
       continue;
     }
     if (typeof Reflect.get(props, key) === "function") {
-      result[key] = (event) => {
+      result[toDomEventKey(key)] = (event) => {
         const handler: unknown = Reflect.get(props, key);
         if (isChildEventHandler(handler)) {
           handler(getData(), getIndex(), event);

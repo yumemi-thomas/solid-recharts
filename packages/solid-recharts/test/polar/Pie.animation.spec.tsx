@@ -1,167 +1,119 @@
-// Subset port of recharts 3.9.0 test/polar/Pie/Pie.animation.spec.tsx. Proves the
-// wired Pie ENTER animation on the NEW v3.9 engine (AnimatedItems +
-// AnimationController): sectors grow from a collapsed (zero-sweep) state at t=0 to
-// their byte-identical final geometry at t=1, driven deterministically by the
-// MockControllerAnimationManager (injected via AnimationControllerProvider). Pie's
-// default isAnimationActive is "auto" (≈ active).
-//
-// v3.9 GOTCHA: the new JavascriptAnimation state machine calls onAnimationStart
-// SYNCHRONOUSLY in its constructor (on first render), not lazily when the first
-// frame ticks — so `onAnimationStart` is already called once right after render
-// (matching recharts 3.9 Pie.animation.spec).
-import { describe, expect, it, vi } from "vitest";
-import { createSignal, flush, Show } from "solid-js";
-import { render, fireEvent } from "@solidjs/testing-library";
-import { PieChart, Pie } from "../../src";
-import { expectPieSectors } from "../helper/expectPieSectors";
-import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
-import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
-import { expectAnimatedPieAngles } from "../helper/expectAnimatedPieAngles";
-import { expectAnimatedPiePaths } from "../helper/expectAnimatedPiePaths";
+// Ported from recharts 3.11.3 test/polar/Pie/Pie.animation.spec.tsx.
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createAnimatedTestCase } from "../helper/createAnimatedTestCase";
 import { PageData } from "../_data";
+import { Pie, PieChart } from "../../src";
+import { expectPieSectorAngles, expectPieSectors } from "../helper/expectPieSectors";
+import { assertNotNull } from "../helper/assertNotNull";
+import { MockAnimationManager } from "../animation/mockControllerAnimationManager";
+import { expectAnimatedPiePaths } from "../helper/expectAnimatedPiePaths";
+import { expectAnimatedPieAngles } from "../helper/expectAnimatedPieAngles";
 
 const smallerData = PageData.slice(0, 3);
 
-const SECTOR_SELECTOR = ".recharts-pie-sector path.recharts-sector";
-
-// Same golden as PieChart.spec (cx 255 = props 250 + margin-left 5).
-const pageDataSectorPaths = [
-  "M 455,255 A 200,200,0, 0,0, 267.6184,55.3985 L 255,255 Z",
-  "M 267.6184,55.3985 A 200,200,0, 0,0, 79.7896,158.5566 L 255,255 Z",
-  "M 79.7896,158.5566 A 200,200,0, 0,0, 93.1078,372.4347 L 255,255 Z",
-  "M 93.1078,372.4347 A 200,200,0, 0,0, 217.3458,451.4234 L 255,255 Z",
-  "M 217.3458,451.4234 A 200,200,0, 0,0, 406.3627,385.7261 L 255,255 Z",
-  "M 406.3627,385.7261 A 200,200,0, 0,0, 455,255.0003 L 255,255 Z",
+/**
+ * This is what we expect the final sector paths to be after the animation.
+ */
+const finalSectorPaths = [
+  { d: "M 86,50 A 36,36,0, 0,0, 32,18.8231 L 50,50 Z" },
+  { d: "M 32,18.8231 A 36,36,0, 0,0, 32,81.1769 L 50,50 Z" },
+  { d: "M 32,81.1769 A 36,36,0, 0,0, 86,50 L 50,50 Z" },
 ];
 
-function trim(s: string | null): string {
-  return (s ?? "").replace(/\s+/g, " ").trim();
-}
-
 describe("Pie animation", () => {
-  it("grows the sectors from collapsed (t=0) to the final geometry (t=1)", async () => {
-    const manager = new MockProgressAnimationManager("pie-anim");
-    const { container } = render(() => (
-      <AnimationControllerProvider value={manager.factory}>
-        <PieChart width={500} height={500}>
-          <Pie cx={250} cy={250} innerRadius={0} outerRadius={200} data={PageData} dataKey="uv" />
-        </PieChart>
-      </AnimationControllerProvider>
-    ));
-    flush();
+  const onAnimationStart = vi.fn();
+  const onAnimationEnd = vi.fn();
 
-    // t=0: every sector has zero sweep (start === end) → no sector path renders.
-    expect(container.querySelectorAll(SECTOR_SELECTOR)).toHaveLength(0);
-
-    // Drive to completion → t=1 → full, byte-identical sectors.
-    await manager.completeAnimation();
-    flush();
-
-    const sectors = container.querySelectorAll(SECTOR_SELECTOR);
-    expect(sectors).toHaveLength(PageData.length);
-    expect([...sectors].map((s) => trim(s.getAttribute("d")))).toEqual(pageDataSectorPaths);
-  });
-
-  it("renders the final frame immediately when isAnimationActive is false", () => {
-    const { container } = render(() => (
-      <PieChart width={500} height={500}>
-        <Pie
-          isAnimationActive={false}
-          cx={250}
-          cy={250}
-          innerRadius={0}
-          outerRadius={200}
-          data={PageData}
-          dataKey="uv"
-        />
-      </PieChart>
-    ));
-    flush();
-
-    expect(container.querySelectorAll(SECTOR_SELECTOR)).toHaveLength(PageData.length);
+  beforeEach(() => {
+    onAnimationStart.mockClear();
+    onAnimationEnd.mockClear();
   });
 
   describe("with isAnimationActive=false", () => {
-    it("should render sectors without animation and not call the animation callbacks", () => {
-      const onAnimationStart = vi.fn();
-      const onAnimationEnd = vi.fn();
-      const { container } = render(() => (
-        <PieChart width={100} height={100}>
-          <Pie
-            data={smallerData}
-            dataKey="amt"
-            isAnimationActive={false}
-            onAnimationStart={onAnimationStart}
-            onAnimationEnd={onAnimationEnd}
-          />
-        </PieChart>
-      ));
-      flush();
+    const renderTestCase = createAnimatedTestCase((props) => (
+      <PieChart width={100} height={100}>
+        <Pie
+          data={smallerData}
+          dataKey="amt"
+          isAnimationActive={false}
+          onAnimationStart={onAnimationStart}
+          onAnimationEnd={onAnimationEnd}
+        />
+        {props.children}
+      </PieChart>
+    ));
 
-      expect(container.querySelectorAll(SECTOR_SELECTOR)).toHaveLength(smallerData.length);
+    it("should render sectors without animation", () => {
+      const { container } = renderTestCase();
+
+      expectPieSectors(container, finalSectorPaths);
+      expectPieSectorAngles(container, [
+        { endAngle: 120, startAngle: 0 },
+        { endAngle: 240, startAngle: 120 },
+        { endAngle: 0, startAngle: 240 },
+      ]);
+    });
+
+    it("should not call animation start or end callbacks", () => {
+      renderTestCase();
+
       expect(onAnimationStart).not.toHaveBeenCalled();
       expect(onAnimationEnd).not.toHaveBeenCalled();
     });
   });
 
-  describe("initial animation callbacks", () => {
-    it("should call onAnimationStart when the animation begins and onAnimationEnd when it ends", async () => {
-      const onAnimationStart = vi.fn();
-      const onAnimationEnd = vi.fn();
-      const manager = new MockProgressAnimationManager("pie-cb");
-      render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <PieChart width={100} height={100}>
-            <Pie
-              data={smallerData}
-              dataKey="amt"
-              isAnimationActive
-              onAnimationStart={onAnimationStart}
-              onAnimationEnd={onAnimationEnd}
-            />
-          </PieChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-
-      // v3.9 engine: JavascriptAnimation calls onAnimationStart synchronously in its
-      // constructor (on render), so it has already fired once here.
-      expect(onAnimationStart).toHaveBeenCalledTimes(1);
-      expect(onAnimationEnd).not.toHaveBeenCalled();
-
-      await manager.setAnimationProgress(0.1);
-      flush();
-      expect(onAnimationStart).toHaveBeenCalledTimes(1);
-      expect(onAnimationEnd).not.toHaveBeenCalled();
-
-      await manager.completeAnimation();
-      flush();
-      expect(onAnimationStart).toHaveBeenCalledTimes(1);
-      expect(onAnimationEnd).toHaveBeenCalledTimes(1);
-    });
-  });
-
   describe("initial animation with simple props", () => {
-    function renderTestCase(): {
-      container: Element;
-      animationManager: MockProgressAnimationManager;
-    } {
-      const manager = new MockProgressAnimationManager("pie-angles");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <PieChart width={100} height={100}>
-            <Pie data={smallerData} dataKey="amt" isAnimationActive />
-          </PieChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      return { container, animationManager: manager };
-    }
+    const renderTestCase = createAnimatedTestCase((props) => (
+      <PieChart width={100} height={100}>
+        <Pie
+          data={smallerData}
+          dataKey="amt"
+          isAnimationActive
+          onAnimationStart={onAnimationStart}
+          onAnimationEnd={onAnimationEnd}
+        />
+        {props.children}
+      </PieChart>
+    ));
+
+    it("should first render nothing", () => {
+      const { container } = renderTestCase();
+
+      // Initially, no sectors should be rendered
+      expectPieSectors(container, []);
+    });
+
+    it("should call onAnimationStart callback when the animation begins", async () => {
+      const { animationManager } = renderTestCase();
+      expect(onAnimationStart).toHaveBeenCalledTimes(1);
+
+      await animationManager.setAnimationProgress(0.1);
+      expect(onAnimationStart).toHaveBeenCalledTimes(1);
+      expect(onAnimationStart).toHaveBeenCalledWith();
+
+      await animationManager.completeAnimation();
+      expect(onAnimationStart).toHaveBeenCalledTimes(1);
+    });
+
+    it("should call onAnimationEnd callback when the animation ends", async () => {
+      const { animationManager } = renderTestCase();
+
+      expect(onAnimationEnd).not.toHaveBeenCalled();
+      await animationManager.setAnimationProgress(0.9);
+      expect(onAnimationEnd).not.toHaveBeenCalled();
+
+      await animationManager.completeAnimation();
+      expect(onAnimationEnd).toHaveBeenCalledTimes(1);
+      expect(onAnimationEnd).toHaveBeenCalledWith();
+    });
 
     it("should render sectors with animation", async () => {
       const { container, animationManager } = renderTestCase();
 
       const pathDs = await expectAnimatedPiePaths(container, animationManager, 5);
+
       expect(pathDs).toEqual([
         [
           "M 86,50 A 36,36,0, 0,0, 69.7423,19.8961 L 50,50 Z",
@@ -195,6 +147,7 @@ describe("Pie animation", () => {
       const { container, animationManager } = renderTestCase();
 
       const angles = await expectAnimatedPieAngles(container, animationManager, 4);
+
       expect(angles).toEqual([
         [
           { endAngle: 67.2973, startAngle: 0 },
@@ -220,36 +173,99 @@ describe("Pie animation", () => {
     });
   });
 
-  describe("when changing dataKey prop", () => {
-    function renderTestCase(): {
-      container: Element;
-      animationManager: MockProgressAnimationManager;
-      changeDataKey: () => void;
-    } {
-      const manager = new MockProgressAnimationManager("pie-datakey");
-      const [dataKey, setDataKey] = createSignal("amt");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <PieChart width={100} height={100}>
-            <Pie data={smallerData} dataKey={dataKey()} isAnimationActive />
-          </PieChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      const changeDataKey = (): void => {
-        setDataKey((prev) => (prev === "amt" ? "pv" : "amt"));
-        flush();
-      };
-      return { container, animationManager: manager, changeDataKey };
+  describe("shape prop", () => {
+    function CustomShape(props: {
+      animationElapsedTime?: number;
+      isAnimating?: boolean;
+      isEntrance?: boolean;
+    }) {
+      return (
+        <path
+          class="custom-pie-shape"
+          data-t={props.animationElapsedTime}
+          data-is-animating={String(props.isAnimating)}
+          data-is-entrance={String(props.isEntrance)}
+        />
+      );
     }
 
+    const renderShapeTestCase = createAnimatedTestCase((props) => (
+      <PieChart width={100} height={100}>
+        <Pie
+          data={smallerData}
+          dataKey="amt"
+          isAnimationActive
+          animationEasing="linear"
+          shape={CustomShape}
+        />
+        {props.children}
+      </PieChart>
+    ));
+
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      const shapeDuringAnimation = container.querySelector(".custom-pie-shape");
+      assertNotNull(shapeDuringAnimation);
+      expect(shapeDuringAnimation.getAttribute("data-t")).toBe("0.5");
+      expect(shapeDuringAnimation.getAttribute("data-is-animating")).toBe("true");
+      expect(shapeDuringAnimation.getAttribute("data-is-entrance")).toBe("true");
+
+      await animationManager.completeAnimation();
+      const shapeAfterAnimation = container.querySelector(".custom-pie-shape");
+      assertNotNull(shapeAfterAnimation);
+      expect(shapeAfterAnimation.getAttribute("data-t")).toBe("1");
+      expect(shapeAfterAnimation.getAttribute("data-is-animating")).toBe("false");
+      expect(shapeAfterAnimation.getAttribute("data-is-entrance")).toBe("false");
+    });
+  });
+
+  describe("when changing dataKey prop", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("amt");
+      const changeDataKey = () => {
+        setDataKey((prev) => (prev === "amt" ? "pv" : "amt"));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <PieChart width={100} height={100}>
+            <Pie
+              data={smallerData}
+              dataKey={dataKey()}
+              isAnimationActive
+              onAnimationStart={onAnimationStart}
+              onAnimationEnd={onAnimationEnd}
+            />
+            {props.children}
+          </PieChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
     describe("interaction after initial animation completes", () => {
-      it("should animate the pie sector angles", async () => {
-        const { container, animationManager, changeDataKey } = renderTestCase();
-        // Run the initial ('amt') animation to completion, then switch dataKey.
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        // The test begins initially with the 'amt' dataKey, so we need to run the animation to completion.
         await animationManager.completeAnimation();
-        flush();
-        changeDataKey();
+
+        // change the dataKey prop
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        act(() => {
+          button.click();
+        });
+
+        // now the chart is ready for assertions
+      }
+
+      it("should animate the pie sector angles", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
 
         const angles = await expectAnimatedPieAngles(container, animationManager, 3);
         expect(angles).toEqual([
@@ -273,12 +289,23 @@ describe("Pie animation", () => {
     });
 
     describe("interaction in the middle of the initial animation", () => {
-      it("should animate the pie sector angles from the intermediate state", async () => {
-        const { container, animationManager, changeDataKey } = renderTestCase();
-        // Let the initial animation run half way, then switch dataKey.
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        // The test begins initially with the 'amt' dataKey, so we let the animation run half way
         await animationManager.setAnimationProgress(0.5);
-        flush();
-        changeDataKey();
+
+        // change the dataKey prop
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        act(() => {
+          button.click();
+        });
+
+        // now the chart is ready for assertions
+      }
+
+      it("should animate the pie sector angles from the intermediate state", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
 
         const angles = await expectAnimatedPieAngles(container, animationManager, 3);
         expect(angles).toEqual([
@@ -304,39 +331,54 @@ describe("Pie animation", () => {
   });
 
   describe("when the Pie has a key prop to force re-animation", () => {
-    // Solid has no `key` prop; a keyed <Show> remounts the <Pie> when the dataKey
-    // changes, the port equivalent of upstream's `key={dataKey}` remount.
-    function renderTestCase(): {
-      container: Element;
-      animationManager: MockProgressAnimationManager;
-      changeDataKey: () => void;
-    } {
-      const manager = new MockProgressAnimationManager("pie-key");
+    const MyTestCase = (props: { children: JSX.Element }) => {
       const [dataKey, setDataKey] = createSignal("amt");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
+      const changeDataKey = () => {
+        setDataKey((prev) => (prev === "amt" ? "pv" : "amt"));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
           <PieChart width={100} height={100}>
             <Show when={dataKey()} keyed>
-              {(key) => <Pie data={smallerData} dataKey={key} isAnimationActive />}
+              {(key) => (
+                <Pie
+                  data={smallerData}
+                  dataKey={key}
+                  isAnimationActive
+                  onAnimationStart={onAnimationStart}
+                  onAnimationEnd={onAnimationEnd}
+                />
+              )}
             </Show>
+            {props.children}
           </PieChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      const changeDataKey = (): void => {
-        setDataKey((prev) => (prev === "amt" ? "pv" : "amt"));
-        flush();
-      };
-      return { container, animationManager: manager, changeDataKey };
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      // The test begins initially with the 'amt' dataKey, so we need to run the animation to completion.
+      await animationManager.completeAnimation();
+
+      // change the dataKey prop
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+
+      // now the chart is ready for assertions
     }
 
     it("should re-run the initial animation from the beginning", async () => {
-      const { container, animationManager, changeDataKey } = renderTestCase();
-      await animationManager.completeAnimation();
-      flush();
-      changeDataKey();
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
 
-      // A remount re-runs the ENTER animation, so it starts collapsed (no sectors).
       expectPieSectors(container, []);
 
       const angles = await expectAnimatedPieAngles(container, animationManager, 3);
@@ -364,34 +406,40 @@ describe("Pie animation", () => {
     const data1 = smallerData.slice(0, 2);
     const data2 = smallerData;
 
-    function renderTestCase(): {
-      container: Element;
-      animationManager: MockProgressAnimationManager;
-      changeData: () => void;
-    } {
-      const manager = new MockProgressAnimationManager("pie-data");
+    const MyTestCase = (props: { children: JSX.Element }) => {
       const [data, setData] = createSignal(data1);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
+      const changeData = () => {
+        setData((prevData) => (prevData === data1 ? data2 : data1));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeData}>
+            Change data
+          </button>
           <PieChart width={100} height={100}>
             <Pie data={data()} dataKey="amt" isAnimationActive />
+            {props.children}
           </PieChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      const changeData = (): void => {
-        setData((prev) => (prev === data1 ? data2 : data1));
-        flush();
-      };
-      return { container, animationManager: manager, changeData };
-    }
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
 
     describe("interaction after initial animation completes", () => {
-      it("should animate from 2 to 3 sectors", async () => {
-        const { container, animationManager, changeData } = renderTestCase();
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
         await animationManager.completeAnimation();
-        flush();
-        changeData();
+
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        act(() => {
+          button.click();
+        });
+      }
+
+      it("should animate from 2 to 3 sectors", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
 
         const angles = await expectAnimatedPieAngles(container, animationManager, 3);
         expect(angles).toEqual([
@@ -415,11 +463,19 @@ describe("Pie animation", () => {
     });
 
     describe("interaction in the middle of the initial animation", () => {
-      it("should animate from 2 to 3 sectors from the intermediate state", async () => {
-        const { container, animationManager, changeData } = renderTestCase();
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
         await animationManager.setAnimationProgress(0.5);
-        flush();
-        changeData();
+
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        act(() => {
+          button.click();
+        });
+      }
+
+      it("should animate from 2 to 3 sectors from the intermediate state", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
 
         const angles = await expectAnimatedPieAngles(container, animationManager, 3);
         expect(angles).toEqual([
@@ -444,66 +500,55 @@ describe("Pie animation", () => {
   });
 
   describe("when the pie element hides during the animation", () => {
-    // Upstream drives visibility through an in-tree <button> (createSelectorTestCase +
-    // button.click). We mirror that exactly: the toggle MUST come from a click inside
-    // the render root's reactive owner, not a bare setSignal from test scope — the
-    // re-appearing Pie REMOUNTS <AnimatedItems>, which creates fresh effects, and those
-    // would be ownerless (NO_OWNER_EFFECT) if the write came from the test body.
-    function renderTestCase(): {
-      container: Element;
-      animationManager: MockProgressAnimationManager;
-      toggleVisibility: () => void;
-    } {
-      const manager = new MockProgressAnimationManager("pie-hide");
+    const renderTestCase = createAnimatedTestCase((props) => {
       const [isVisible, setIsVisible] = createSignal(true);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <button
-            type="button"
-            data-testid="toggle"
-            onClick={() => setIsVisible((prev) => !prev)}
-          />
+      const toggleVisibility = () => {
+        setIsVisible((prev) => !prev);
+      };
+      return (
+        <div>
+          <button type="button" onClick={toggleVisibility}>
+            Toggle visibility
+          </button>
           <PieChart width={100} height={100}>
             <Pie data={smallerData} dataKey="amt" isAnimationActive hide={!isVisible()} />
+            {props.children}
           </PieChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="toggle"]');
-      if (button == null) {
-        throw new Error("Missing toggle button");
-      }
-      const toggleVisibility = (): void => {
-        fireEvent.click(button);
-        flush();
-      };
-      return { container, animationManager: manager, toggleVisibility };
-    }
+        </div>
+      );
+    });
 
     it("should not crash when the pie hides during the animation", async () => {
-      const { container, animationManager, toggleVisibility } = renderTestCase();
+      const { container, animationManager } = renderTestCase();
 
       await animationManager.setAnimationProgress(0.3);
-      flush();
-      toggleVisibility();
+
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
 
       expectPieSectors(container, []);
     });
 
     it("should restart the animation from the beginning when the pie appears again", async () => {
-      const { container, animationManager, toggleVisibility } = renderTestCase();
+      const { container, animationManager } = renderTestCase();
 
       await animationManager.setAnimationProgress(0.3);
-      flush();
-      toggleVisibility();
+
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
 
       expectPieSectors(container, []);
 
-      toggleVisibility();
+      act(() => {
+        button.click();
+      });
 
-      // On re-appear the ENTER animation restarts from a collapsed state (empty
-      // sectors at t=0), NOT resuming the mid-progress frame it was at when hidden.
-      // recharts parity: PieImpl drops previousSectorsRef.current while hidden.
       expectPieSectors(container, []);
 
       const angles = await expectAnimatedPieAngles(container, animationManager, 3);

@@ -6,10 +6,8 @@
 //   - ErrorBar-report cases: value asserted via createSelectorTestCase selector
 //     (the Solid-idiomatic equivalent of recharts' <Customized> spy); React
 //     render-count (toHaveBeenCalledTimes) dropped.
-//   - events cases: handler first-arg is the resolved curve props (recharts'
-//     adaptEventHandlers props-first convention); asserted via objectContaining
-//     on the stable observable subset (React-only keys pathRef/width/height
-//     dropped). userEvent → fireEvent.
+//   - events cases: the upstream record, with `class` and a callback `pathRef`.
+//     userEvent → fireEvent.
 //   - tooltip-payload case: value byte-identical; render-count dropped.
 import { describe, expect, it, test, vi } from "vitest";
 import {
@@ -428,14 +426,24 @@ describe("<Line />", () => {
       expect(handleClick).toHaveBeenCalledTimes(1);
       expectLastCalledWith(
         handleClick,
-        expect.objectContaining({
+        {
+          class: "recharts-line-curve",
+          clipPath: undefined,
           connectNulls: false,
           fill: "none",
+          height: 490,
+          id: expect.stringMatching(/recharts-line-.*/),
           layout: "horizontal",
+          onClick: handleClick,
+          // A Solid ref is a callback, not a ref object.
+          pathRef: expect.any(Function),
           stroke: "#3182bd",
+          strokeDasharray: undefined,
+          strokeWidth: 1,
           type: "linear",
+          width: 490,
           points,
-        }),
+        },
         expect.any(Object),
       );
     });
@@ -461,14 +469,25 @@ describe("<Line />", () => {
       expect(handleMouseOver).toHaveBeenCalledTimes(1);
       expectLastCalledWith(
         handleMouseOver,
-        expect.objectContaining({
+        {
+          class: "recharts-line-curve",
+          clipPath: undefined,
           connectNulls: false,
           fill: "none",
+          height: 490,
+          id: expect.stringMatching(/recharts-line-.*/),
           layout: "horizontal",
-          points,
+          onMouseOver: handleMouseOver,
+          onMouseOut: handleMouseOut,
+          // A Solid ref is a callback, not a ref object.
+          pathRef: expect.any(Function),
           stroke: "#3182bd",
+          strokeDasharray: undefined,
+          strokeWidth: 1,
           type: "linear",
-        }),
+          width: 490,
+          points,
+        },
         expect.any(Object),
       );
 
@@ -476,14 +495,25 @@ describe("<Line />", () => {
       expect(handleMouseOut).toHaveBeenCalledTimes(1);
       expectLastCalledWith(
         handleMouseOut,
-        expect.objectContaining({
+        {
+          class: "recharts-line-curve",
+          clipPath: undefined,
           connectNulls: false,
           fill: "none",
+          height: 490,
+          id: expect.stringMatching(/recharts-line-.*/),
           layout: "horizontal",
-          points,
+          onMouseOver: handleMouseOver,
+          onMouseOut: handleMouseOut,
+          // A Solid ref is a callback, not a ref object.
+          pathRef: expect.any(Function),
           stroke: "#3182bd",
+          strokeDasharray: undefined,
+          strokeWidth: 1,
           type: "linear",
-        }),
+          width: 490,
+          points,
+        },
         expect.any(Object),
       );
     });
@@ -509,14 +539,25 @@ describe("<Line />", () => {
       expect(handleTouchMove).toHaveBeenCalledTimes(1);
       expectLastCalledWith(
         handleTouchMove,
-        expect.objectContaining({
+        {
+          class: "recharts-line-curve",
+          clipPath: undefined,
           connectNulls: false,
           fill: "none",
+          height: 490,
+          id: expect.stringMatching(/recharts-line-.*/),
           layout: "horizontal",
-          points,
+          onTouchMove: handleTouchMove,
+          onTouchEnd: handleTouchEnd,
+          // A Solid ref is a callback, not a ref object.
+          pathRef: expect.any(Function),
           stroke: "#3182bd",
+          strokeDasharray: undefined,
+          strokeWidth: 1,
           type: "linear",
-        }),
+          width: 490,
+          points,
+        },
         expect.any(Object),
       );
     });

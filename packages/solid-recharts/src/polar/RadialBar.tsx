@@ -57,7 +57,7 @@ import {
   useGraphicalItemThemeFill,
 } from "../theme/useGraphicalItemIdentity";
 import type { LegendPayload } from "../component/DefaultLegendContent";
-import { adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { pickSvgProps } from "../util/pickSvgProps";
 import { resolvePartialDefaultProps } from "../util/resolveDefaultProps";
 import { useCells } from "../util/useCells";
@@ -75,7 +75,7 @@ import {
   splitFill,
   withEntryFillColor,
 } from "../fill/fillDefinitions";
-import { SetLegendPayload } from "../state/SetLegendPayload";
+import { SetPolarLegendPayload } from "../state/SetLegendPayload";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import { SectorProps } from "../shape/Sector";
 import {
@@ -129,7 +129,7 @@ type StringClassSectorProps = Omit<SectorProps, "class" | "fill"> & {
 };
 
 export type RadialBarDataItem = StringClassSectorProps &
-  PolarViewBoxRequired &
+  Omit<PolarViewBoxRequired, "clockWise"> &
   TooltipTriggerInfo &
   // v3.9: while animating, each sector carries the animation state so a custom-shape
   // render prop can react to it (forwarded through RadialBarSector → Shape → shape fn).
@@ -149,7 +149,10 @@ type RadialBarSvgAttributes = Omit<
 
 /** Shape/activeShape are what RadialBarUtils consumes; the rest is the component surface. */
 export interface RadialBarProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
-  extends RadialBarSvgAttributes, Omit<ColorStyles2D, "fill"> {
+  extends
+    RadialBarSvgAttributes,
+    Omit<ColorStyles2D, "fill">,
+    ItemEventHandlers<RadialBarDataItem> {
   /**
    * If set a function, the function will be called to render a customized shape.
    * During animations, the function shape also receives `animationElapsedTime`,
@@ -305,7 +308,7 @@ function RadialBarBackground(props: {
               if (background == null) {
                 return undefined;
               }
-              const { cx, cy, innerRadius, outerRadius, startAngle, endAngle, clockWise } = rest;
+              const { cx, cy, innerRadius, outerRadius, startAngle, endAngle } = rest;
               return {
                 cx,
                 cy,
@@ -313,7 +316,6 @@ function RadialBarBackground(props: {
                 outerRadius,
                 startAngle,
                 endAngle,
-                clockWise,
                 cornerRadius: parseCornerRadius(props.cornerRadius),
                 ...omitEntrySvgProps(rest),
                 ...themedBackgroundProps(),
@@ -542,7 +544,6 @@ export function computeRadialBarDataItems({
         outerRadius: outerRadius ?? 0,
         startAngle: startAngle ?? 0,
         endAngle: endAngle ?? 0,
-        clockWise: false,
         ...getCellSectorProps(cell),
       },
       entry,
@@ -676,9 +677,21 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
 
   // Per-sector <Cell> overrides (collected from children, in data order).
   const cells = useCells(() => props.children);
-  const sectors = useAppSelector((state) =>
-    selectRadialBarSectors(state, merged.radiusAxisId, merged.angleAxisId, settings(), cells()),
-  );
+  // Reads the registered settings: a changed prop reaches the store one step later, and looking up the
+  // new settings before that finds no sectors, which would unmount the shapes.
+  const sectors = useAppSelector((state) => {
+    const current =
+      state.graphicalItems.polarItems.find(
+        (item): item is RadialBarSettings => item.type === "radialBar" && item.id === id,
+      ) ?? settings();
+    return selectRadialBarSectors(
+      state,
+      current.radiusAxisId,
+      current.angleAxisId,
+      current,
+      cells(),
+    );
+  });
 
   const visibleSectors = (): ReadonlyArray<RadialBarDataItem> | null => {
     const s = sectors();
@@ -864,7 +877,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
   return (
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-      <SetLegendPayload id={id} legendPayload={legendPayload()} />
+      <SetPolarLegendPayload id={id} legendPayload={legendPayload()} />
       <Show when={visibleSectors()}>
         {(secs) => {
           const hasEntryFills = createMemo(() =>

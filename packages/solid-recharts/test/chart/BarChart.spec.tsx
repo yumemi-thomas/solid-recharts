@@ -9,9 +9,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffect, createSignal, flush } from "solid-js";
 import { render, fireEvent } from "@solidjs/testing-library";
-import { BarChart, Bar, ComposedChart, Rectangle, Tooltip, XAxis, YAxis } from "../../src";
+import { BarChart, Bar, Brush, ComposedChart, Rectangle, Tooltip, XAxis, YAxis } from "../../src";
 import type { BarChartProps, BarRectangleItem } from "../../src";
-import { PageData, boxPlotData } from "../_data";
+import { PageData, boxPlotData, pageData } from "../_data";
 import {
   useChartHeight,
   useChartWidth,
@@ -51,6 +51,7 @@ import type { CartesianGraphicalItemSettings } from "../../src/state/graphicalIt
 import { defaultAxisId } from "../../src/state/cartesianAxisSlice";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
 import { assertNotNull } from "../helper/assertNotNull";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
 import {
@@ -83,30 +84,47 @@ describe("<BarChart />", () => {
     expect(container.querySelectorAll(".recharts-label")).toHaveLength(4);
   });
 
-  it("renders a tooltip shell when Tooltip item is added", () => {
-    const { container } = render(() => (
+  test("Renders tooltip when Tooltip item is added", () => {
+    const { container } = rechartsTestRender(() => (
       <BarChart width={100} height={50} data={data}>
-        <Bar dataKey="uv" stackId="test" fill="#ff7300" isAnimationActive={false} />
-        <Bar dataKey="pv" stackId="test" fill="#387908" isAnimationActive={false} />
+        <Bar dataKey="uv" stackId="test" fill="#ff7300" />
+        <Bar dataKey="pv" stackId="test" fill="#387908" />
         <Tooltip />
       </BarChart>
     ));
-    flush();
-
+    // Both the default Tooltip as well as the Tooltip wrapper are rendered even if not visible
     expect(container.querySelectorAll(".recharts-default-tooltip")).toHaveLength(1);
     expect(container.querySelectorAll(".recharts-tooltip-wrapper")).toHaveLength(1);
+
+    expectBars(container, []);
   });
 
-  it("renders empty when data is empty", () => {
-    const { container } = render(() => (
-      <BarChart width={100} height={50} data={[]}>
-        <Bar dataKey="uv" label fill="#ff7300" isAnimationActive={false} />
+  it("renders 4 bar labels when label is a function", () => {
+    const { container } = rechartsTestRender(() => (
+      <BarChart width={100} height={50} data={data}>
+        <Bar
+          isAnimationActive={false}
+          dataKey="uv"
+          fill="#ff7300"
+          label={(props) => (
+            <text x={props.x} y={props.y} class="customized-label">
+              test
+            </text>
+          )}
+        />
       </BarChart>
     ));
-    flush();
 
-    expect(container.querySelectorAll(".recharts-bar-rectangle")).toHaveLength(0);
-    expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+    expect(container.querySelectorAll(".customized-label")).toHaveLength(4);
+  });
+
+  test("Render empty when data is empty", () => {
+    const { container } = rechartsTestRender(() => (
+      <BarChart width={100} height={50} data={[]}>
+        <Bar dataKey="uv" label fill="#ff7300" />
+      </BarChart>
+    ));
+    expect(container.querySelectorAll("path")).toHaveLength(0);
   });
 
   // Hovers the chart surface near the first bar, drives the active-bar rAF staging,
@@ -211,10 +229,6 @@ describe("<BarChart />", () => {
             dataKey="uv"
             stackId="test"
             fill="#ff7300"
-            // recharts' BarShapeProps is SVG-prop-spreadable (strokeWidth et al);
-            // the ported BarShapeProps types only the geometry/presentation subset,
-            // so cast the object-form activeBar to the prop type (the extra SVG
-            // attrs flow through to the rendered Rectangle just as in recharts).
             activeBar={{ strokeWidth: 4, fill: "green" }}
           />
           <Tooltip />
@@ -3477,15 +3491,6 @@ describe("rendering bar rectangles", () => {
     ]);
   });
 
-  // PERMANENT-N/A: "renders bars in Brush panorama" — the outer ComposedChart's
-  // own bars and the in-brush panorama-mirror bars share a y-domain/plot-area
-  // differently in this port than in recharts (the reference renders 14 bars with
-  // the outer set scaled to a tiny top band; the port renders the panorama mirror
-  // and re-scales the outer set, yielding a different bar count + geometry). This
-  // is a Brush-panorama × ComposedChart shared-domain LAYOUT divergence (tracked in
-  // the Brush/panorama infra), not a Bar feature gap — the Bar-level bar positions
-  // selector (offset 11.2857 / size 90) is already correct.
-
   test("should render whiskers in boxplot simulation", () => {
     const barPositionsSpy = vi.fn();
     const barRectanglesSpy = vi.fn();
@@ -3539,35 +3544,129 @@ describe("rendering bar rectangles", () => {
       },
     ]);
     expect(barRectanglesSpy).toHaveBeenLastCalledWith([
-      expect.objectContaining({
+      {
+        average: 150,
+        background: {
+          height: 160,
+          width: 88,
+          x: 76,
+          y: 5,
+        },
+        bottomBox: 50,
+        bottomWhisker: 100,
+        height: 40,
+        min: 100,
         originalDataIndex: 0,
+        payload: {
+          average: 150,
+          bottomBox: 50,
+          bottomWhisker: 100,
+          min: 100,
+          size: 150,
+          topBox: 200,
+          topWhisker: 200,
+        },
+        size: 150,
+        stackedBarStart: 165,
+        tooltipPosition: {
+          x: 120,
+          y: 55,
+        },
+        topBox: 200,
+        topWhisker: 200,
         value: [450, 650],
         width: 88,
         x: 76,
         y: 35,
-        height: 40,
-        stackedBarStart: 165,
-        tooltipPosition: { x: 120, y: 55 },
-        background: { height: 160, width: 88, x: 76, y: 5 },
-      }),
-      expect.objectContaining({
+        parentViewBox: {
+          height: expect.any(Number),
+          width: expect.any(Number),
+          x: expect.any(Number),
+          y: expect.any(Number),
+        },
+      },
+      {
+        average: 550,
+        background: {
+          height: 160,
+          width: 88,
+          x: 186,
+          y: 5,
+        },
+        bottomBox: 200,
+        bottomWhisker: 200,
+        height: 20,
+        min: 200,
         originalDataIndex: 1,
+        payload: {
+          average: 550,
+          bottomBox: 200,
+          bottomWhisker: 200,
+          min: 200,
+          size: 250,
+          topBox: 100,
+          topWhisker: 100,
+        },
+        size: 250,
+        stackedBarStart: 165,
+        tooltipPosition: {
+          x: 230,
+          y: 15,
+        },
+        topBox: 100,
+        topWhisker: 100,
         value: [700, 800],
         width: 88,
         x: 186,
         y: 5,
-        height: 20,
-        tooltipPosition: { x: 230, y: 15 },
-      }),
-      expect.objectContaining({
+        parentViewBox: {
+          height: expect.any(Number),
+          width: expect.any(Number),
+          x: expect.any(Number),
+          y: expect.any(Number),
+        },
+      },
+      {
+        average: 400,
+        background: {
+          height: 160,
+          width: 88,
+          x: 296,
+          y: 5,
+        },
+        bottomBox: 200,
+        bottomWhisker: 200,
+        height: 40,
+        min: 0,
         originalDataIndex: 2,
+        payload: {
+          average: 400,
+          bottomBox: 200,
+          bottomWhisker: 200,
+          min: 0,
+          size: 350,
+          topBox: 200,
+          topWhisker: 200,
+        },
+        size: 350,
+        stackedBarStart: 165,
+        tooltipPosition: {
+          x: 340,
+          y: 25,
+        },
+        topBox: 200,
+        topWhisker: 200,
         value: [600, 800],
         width: 88,
         x: 296,
         y: 5,
-        height: 40,
-        tooltipPosition: { x: 340, y: 25 },
-      }),
+        parentViewBox: {
+          height: expect.any(Number),
+          width: expect.any(Number),
+          x: expect.any(Number),
+          y: expect.any(Number),
+        },
+      },
     ]);
 
     expectBars(container, [
@@ -3721,41 +3820,213 @@ describe("BarChart chart synchronization", () => {
   });
 
   it("should render two connected charts when given same syncId", () => {
-    const { container } = render(() => (
+    const { container } = rechartsTestRender(() => (
       <>
-        <div id="barOne">
-          <BarChart syncId={1} width={100} height={50} data={data}>
-            <Bar dataKey="uv" />
-            <Tooltip />
-          </BarChart>
-        </div>
-        <div id="barTwo">
-          <BarChart syncId={1} width={100} height={50} data={data}>
-            <Bar dataKey="pv" />
-            <Tooltip />
-          </BarChart>
-        </div>
+        <BarChart syncId={1} width={100} height={50} data={data}>
+          <Bar dataKey="uv" />
+          <Tooltip />
+        </BarChart>
+        <BarChart syncId={1} width={100} height={50} data={data}>
+          <Bar dataKey="pv" />
+          <Tooltip />
+        </BarChart>
       </>
     ));
 
-    const wrapperOne = container.querySelector("#barOne");
-    assertNotNull(wrapperOne);
-    const wrapperTwo = container.querySelector("#barTwo");
-    assertNotNull(wrapperTwo);
+    const barCharts = container.querySelectorAll(".recharts-wrapper");
+    expect(barCharts).toHaveLength(2);
+    assertNotNull(barCharts[0]);
+    assertNotNull(barCharts[1]);
+    const tooltips0 = container.querySelectorAll(".recharts-tooltip-wrapper");
+    // all tooltip wrapper are in the document at all times, they just happen to be hidden sometimes
+    expect(tooltips0).toHaveLength(2);
+    expect(tooltips0[0]).not.toBeVisible();
+    expect(tooltips0[1]).not.toBeVisible();
 
-    expectTooltipNotVisible(wrapperOne);
-    expectTooltipNotVisible(wrapperTwo);
+    fireEvent.mouseMove(barCharts[0], { clientX: 20, clientY: 20 });
+    flush();
+    vi.runOnlyPendingTimers();
+    flush();
 
-    // Hovering chart one makes BOTH show their own data (synchronised by index).
-    showTooltipOnCoordinate(wrapperOne, barChartMouseHoverTooltipSelector, {
-      clientX: 20,
-      clientY: 20,
-    });
-    expectTooltipPayload(wrapperOne, "0", ["uv : 400"]);
-    expectTooltipPayload(wrapperTwo, "0", ["pv : 2400"]);
+    const tooltips1 = container.querySelectorAll(".recharts-tooltip-wrapper");
+    // Tooltips are synchronized, but each chart still shows their own data
+    expect(tooltips1[0]).toBeVisible();
+    expectTooltipPayload(barCharts[0], "0", ["uv : 400"]);
+    expect(tooltips1[1]).toBeVisible();
+    expectTooltipPayload(barCharts[1], "0", ["pv : 2400"]);
 
-    hideTooltip(wrapperOne, barChartMouseHoverTooltipSelector);
-    expectTooltipNotVisible(wrapperOne);
-    expectTooltipNotVisible(wrapperTwo);
+    fireEvent.mouseMove(barCharts[1], { clientX: 20, clientY: 20 });
+    flush();
+    vi.runOnlyPendingTimers();
+    flush();
+
+    const tooltips2 = container.querySelectorAll(".recharts-tooltip-wrapper");
+    expect(tooltips2[0]).toBeVisible();
+    expect(tooltips2[1]).toBeVisible();
+
+    fireEvent.mouseLeave(barCharts[0]);
+    flush();
+    const tooltips3 = container.querySelectorAll(".recharts-tooltip-wrapper");
+    expect(tooltips3[0]).toBeVisible();
+    expect(tooltips3[1]).toBeVisible();
+
+    fireEvent.mouseLeave(barCharts[1]);
+    flush();
+    const tooltips4 = container.querySelectorAll(".recharts-tooltip-wrapper");
+    expect(tooltips4[0]).not.toBeVisible();
+    expect(tooltips4[1]).not.toBeVisible();
+  });
+});
+
+describe("BarChart with a Brush", () => {
+  test("renders bars in Brush panorama", () => {
+    const barPositionsSpy = vi.fn();
+
+    const Comp = (): null => {
+      createEffect(
+        useAppSelector((state) => selectAllBarPositions(state, "my-bar-id", false)),
+        (value) => barPositionsSpy(value),
+      );
+      return null;
+    };
+
+    const { container } = rechartsTestRender(() => (
+      <ComposedChart width={800} height={400} data={pageData}>
+        <Bar dataKey="uv" isAnimationActive={false} id="my-bar-id" />
+        <Comp />
+
+        <Brush>
+          <ComposedChart data={pageData}>
+            <Bar dataKey="uv" isAnimationActive={false} />
+          </ComposedChart>
+        </Brush>
+      </ComposedChart>
+    ));
+
+    expect(barPositionsSpy).toHaveBeenLastCalledWith([
+      {
+        dataKeys: ["uv"],
+        position: {
+          offset: 11.285714285714286,
+          size: 90,
+        },
+        stackId: undefined,
+      },
+    ]);
+
+    expectBars(container, [
+      {
+        d: "M 12.2571,24.9875 h 90 v 14.0125 h -90 Z",
+        height: "14.0125",
+        radius: "0",
+        width: "90",
+        x: "12.2571",
+        y: "24.9875",
+      },
+      {
+        d: "M 124.8286,24.9875 h 90 v 14.0125 h -90 Z",
+        height: "14.0125",
+        radius: "0",
+        width: "90",
+        x: "124.8286",
+        y: "24.9875",
+      },
+      {
+        d: "M 237.4,18.385 h 90 v 20.615 h -90 Z",
+        height: "20.615",
+        radius: "0",
+        width: "90",
+        x: "237.4",
+        y: "18.385",
+      },
+      {
+        d: "M 349.9714,5.8212 h 90 v 33.1788 h -90 Z",
+        height: "33.1788",
+        radius: "0",
+        width: "90",
+        x: "349.9714",
+        y: "5.8212",
+      },
+      {
+        d: "M 462.5429,3.85 h 90 v 35.15 h -90 Z",
+        height: "35.15",
+        radius: "0",
+        width: "90",
+        x: "462.5429",
+        y: "3.85",
+      },
+      {
+        d: "M 575.1143,2.9 h 90 v 36.1 h -90 Z",
+        height: "36.1",
+        radius: "0",
+        width: "90",
+        x: "575.1143",
+        y: "2.9",
+      },
+      {
+        d: "M 687.6857,5.75 h 90 v 33.25 h -90 Z",
+        height: "33.25",
+        radius: "0",
+        width: "90",
+        x: "687.6857",
+        y: "5.75",
+      },
+      {
+        d: "M 16.2857,225.9375 h 90 v 129.0625 h -90 Z",
+        height: "129.0625",
+        radius: "0",
+        width: "90",
+        x: "16.2857",
+        y: "225.9375",
+      },
+      {
+        d: "M 129.1429,225.9375 h 90 v 129.0625 h -90 Z",
+        height: "129.0625",
+        radius: "0",
+        width: "90",
+        x: "129.1429",
+        y: "225.9375",
+      },
+      {
+        d: "M 242,165.125 h 90 v 189.875 h -90 Z",
+        height: "189.875",
+        radius: "0",
+        width: "90",
+        x: "242",
+        y: "165.125",
+      },
+      {
+        d: "M 354.8571,49.4062 h 90 v 305.5938 h -90 Z",
+        height: "305.5938",
+        radius: "0",
+        width: "90",
+        x: "354.8571",
+        y: "49.4062",
+      },
+      {
+        d: "M 467.7143,31.25 h 90 v 323.75 h -90 Z",
+        height: "323.75",
+        radius: "0",
+        width: "90",
+        x: "467.7143",
+        y: "31.25",
+      },
+      {
+        d: "M 580.5714,22.5 h 90 v 332.5 h -90 Z",
+        height: "332.5",
+        radius: "0",
+        width: "90",
+        x: "580.5714",
+        y: "22.5",
+      },
+      {
+        d: "M 693.4286,48.75 h 90 v 306.25 h -90 Z",
+        height: "306.25",
+        radius: "0",
+        width: "90",
+        x: "693.4286",
+        y: "48.75",
+      },
+    ]);
   });
 });

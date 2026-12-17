@@ -5,9 +5,6 @@
 //
 // Deviations:
 //  - The registered settings carry a generated `id` (proxy-safe removal).
-//  - Mouse handlers are wrapped props-first (`(dotProps, e)`) on the default dot
-//    via adaptEventHandlers (recharts does this inside Dot; the port's Dot
-//    forwards raw delegated handlers).
 //  - There is no element form of `shape` (a Solid element can't be cloned): use the render function.
 import { createMemo, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -26,7 +23,6 @@ import { selectAxisScale } from "../state/selectors/axisSelectors";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useClipPathId } from "../container/ClipPathProvider";
 import { svgPropertiesAndEventsKeepCase } from "../util/svgPropertiesAndEvents";
-import { adaptEventHandlers } from "../util/adaptEventHandlers";
 import { useUniqueId } from "../util/useUniqueId";
 import type { AxisId } from "../state/cartesianAxisSlice";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
@@ -180,14 +176,7 @@ const renderDot = (option: Props["shape"], props: DotProps): JSX.Element => {
   if (typeof option === "function") {
     return option(props);
   }
-  // recharts' Dot rewraps its event handlers props-first via adaptEventHandlers
-  // (a user's onClick is called `(dotProps, event)`); the port's Dot forwards raw
-  // delegated handlers, so the wrapping happens here on the default-dot branch
-  // (a custom `shape` receives the raw props, as in recharts).
-  const dotProps: DotProps = { ...props, class: "recharts-reference-dot-dot" };
-  return (
-    <Dot {...dotProps} {...(adaptEventHandlers(dotProps) ?? {})} cx={props.cx} cy={props.cy} />
-  );
+  return <Dot {...props} cx={props.cx} cy={props.cy} class="recharts-reference-dot-dot" />;
 };
 
 const referenceDotDefaultProps = {

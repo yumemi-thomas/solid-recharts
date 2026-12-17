@@ -116,7 +116,7 @@ function DotItem(props: DotItemProps): JSX.Element {
       return props.dot(dotProps());
     }
     const symbol = getDotSymbol(props.dot);
-    const attrs = omit(dotProps(), "index", "dataKey", "value", "payload", "points");
+    const attrs = omit(dotProps(), "points");
     return symbol == null ? (
       <Dot {...attrs} class={className()} />
     ) : (

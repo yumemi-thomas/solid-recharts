@@ -47,10 +47,9 @@ export const selectDisplayedData = (
   if (chartData != null && chartData.length > 0) {
     return chartData;
   }
-  // recharts: when the Pie has neither its own data nor inherited chart data, the
-  // <Cell> children become the data rows (each cell's props is a row).
+  // Without any data, each <Cell> becomes a data row, on top of the presentation props of the Pie.
   if (cells != null && cells.length > 0) {
-    return cells;
+    return cells.map((cell) => ({ ...pieSettings.presentationProps, ...cell }));
   }
   return chartData;
 };

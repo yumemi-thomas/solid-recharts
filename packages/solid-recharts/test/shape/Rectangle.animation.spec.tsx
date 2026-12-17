@@ -1,40 +1,5 @@
-// Ported from recharts 3.9.2 test/shape/Rectangle.animation.spec.tsx (full
-// stroke-dasharray + path matrix over the 4 isAnimationActive/isUpdateAnimationActive
-// combos).
-//
-// Harness adaptations:
-//  - React render(element) + button-click `prime` -> Solid render(() => …) driven by
-//    a `width` signal (`prime` toggles 80<->100 and flush()es).
-//  - createSelectorTestCase -> a local `renderTestCase(params)` that wires the
-//    ported MockControllerAnimationManager through <AnimationControllerProvider> and
-//    returns { container, animationManager, prime } (createSelectorTestCase does not
-//    expose an animationManager in this repo).
-//  - React's `act()` around stepping -> the mock's promises + `flush()`.
-//  - `className` -> `class`.
-//
-// The mock controller is a byte-faithful port of upstream's MockProgressAnimationManager
-// (identical firstTick=16 and timeToAdvance = duration*percent + begin + firstTick).
-//
-// TWO documented port divergences make a subset of the per-frame matrices non-verbatim
-// (all endpoints and all boolean/immediate cases DO match upstream verbatim):
-//
-//  1. Render-count coupling (path matrices). The port's <Rectangle> tweens the geometry
-//     with the recharts pattern of MUTATING the prev-value closure every frame
-//     (`prevWidth = currWidth`), so the intermediate frame values depend on how many
-//     times the render-prop child runs between progress steps. Solid's flush cadence
-//     differs from React's act()/batching cadence, so the mid-animation values drift
-//     (endpoints — before/after — still land exactly). These cases assert the OBSERVABLE
-//     animation instead: first == before, last == after, strictly monotonic between.
-//
-//  2. Deferred totalLength measurement (initial-frame dasharray). Upstream reads
-//     `getTotalLength()` synchronously so the very first animation frame already has the
-//     real length; the port measures it in a deferred effect that only reaches the
-//     rendered frame on the NEXT tick. So at the pre-tick mount frame the port shows the
-//     `-1` sentinel (`from` guards it to `0px 1px`; `to` shows `-1px -1px`). One tick
-//     later the length propagates and the value matches upstream exactly. The affected
-//     dasharray cases drive one tick (or assert the reveal starts hidden) — the intent
-//     (no transition when isAnimationActive=false; a stroke-dasharray reveal when true)
-//     is preserved.
+// Ported from recharts 3.11.3 test/shape/Rectangle.animation.spec.tsx. `prime` toggles a signal instead
+// of clicking a button.
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
@@ -126,45 +91,6 @@ async function expectAnimatedPath(
   expect(allPaths[allPaths.length - 1]).toEqual(finalPath);
 
   return allPaths;
-}
-
-/**
- * Extract the animated horizontal extent of the rectangle from its path `d`
- * (the first `L X,50` command, i.e. the top-right corner x). This is the value
- * that moves as the width tweens (126 at width 80, 146 at width 100).
- */
-function topRightX(path: string | null | undefined): number {
-  const match = /L ([\d.]+),50/.exec(path ?? "");
-  assertNotNull(match);
-  return Number(match[1]);
-}
-
-/**
- * OBSERVABLE assertion for a width tween (see divergence #1 in the file header):
- * the frames start at `before`, end at `after`, and move strictly monotonically
- * in between. Replaces upstream's brittle verbatim mid-frame matrix, which is
- * render-count-coupled through the port's per-frame prev-value mutation.
- */
-function expectMonotonicWidthTween(
-  paths: ReadonlyArray<string | null | undefined>,
-  direction: "increase" | "decrease",
-): void {
-  const coords = paths.map(topRightX);
-  const start = direction === "increase" ? 126 : 146;
-  const end = direction === "increase" ? 146 : 126;
-  expect(coords[0]).toBe(start);
-  expect(coords[coords.length - 1]).toBe(end);
-  for (let k = 1; k < coords.length; k++) {
-    const prev = coords[k - 1]!;
-    const cur = coords[k]!;
-    if (direction === "increase") {
-      expect(cur).toBeGreaterThanOrEqual(prev);
-    } else {
-      expect(cur).toBeLessThanOrEqual(prev);
-    }
-  }
-  // The tween actually moves (not all frames identical).
-  expect(coords[0]).not.toBe(coords[coords.length - 1]);
 }
 
 function expectNoStrokeDasharray(container: Element): void {
@@ -305,13 +231,8 @@ describe("Rectangle animation", () => {
           return expectPathDoesNotAnimate(container, animationManager);
         });
 
-        it("should not animate stroke-dasharray property", async () => {
-          // Port divergence #2: len is measured in a deferred effect, so drive one
-          // tick for it to reach the frame. isAnimationActive=false → the dasharray is
-          // static (equal dashes, NO transition), matching upstream's expected value.
-          const { container, animationManager } = renderTestCase();
-          await animationManager.setAnimationProgress(0.1);
-          flush();
+        it("should not animate stroke-dasharray property", () => {
+          const { container } = renderTestCase();
           expect(getStyle(container)).toEqual("stroke-dasharray: 1234px 1234px;");
         });
       });
@@ -324,18 +245,20 @@ describe("Rectangle animation", () => {
         });
 
         it("should animate the rectangle path", async () => {
-          // Observable (divergence #1): endpoints exact, strictly monotonic between.
           const { container, animationManager, prime } = renderTestCase();
           await prime();
-          const paths = await expectAnimatedPath(container, animationManager);
-          expectMonotonicWidthTween(paths, "increase");
+          expect(await expectAnimatedPath(container, animationManager)).toEqual([
+            "M 50,54 A 4,4,0,0,1,54,50 L 126,50 A 4,4,0,0,1,130,54 L 130,146 A 4,4,0,0,1,126,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 127.8959,50 A 4,4,0,0,1,131.8959,54 L 131.8959,146 A 4,4,0,0,1,127.8959,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 139.6508,50 A 4,4,0,0,1,143.6508,54 L 143.6508,146 A 4,4,0,0,1,139.6508,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 144.8153,50 A 4,4,0,0,1,148.8153,54 L 148.8153,146 A 4,4,0,0,1,144.8153,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 146,50 A 4,4,0,0,1,150,54 L 150,146 A 4,4,0,0,1,146,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+          ]);
         });
 
         it("should not animate stroke-dasharray property", async () => {
-          const { container, animationManager, prime } = renderTestCase();
+          const { container, prime } = renderTestCase();
           await prime();
-          await animationManager.setAnimationProgress(0.1);
-          flush();
           expect(getStyle(container)).toEqual("stroke-dasharray: 1234px 1234px;");
         });
       });
@@ -404,13 +327,9 @@ describe("Rectangle animation", () => {
         });
 
         it("should animate stroke-dasharray", async () => {
-          // Port divergence #2: pre-tick mount frame has an unmeasured length, so the
-          // reveal starts at `0px 1px` (`from` -1 guard) rather than upstream's
-          // `0px 1234px` — semantically identical (0px visible = fully hidden). The
-          // post-tick full-length dasharray + transition matches upstream exactly.
           const { container, animationManager } = renderTestCase();
           expect(await expectAnimatedStrokeDasharray(container, animationManager)).toEqual([
-            "stroke-dasharray: 0px 1px;",
+            "stroke-dasharray: 0px 1234px;",
             "stroke-dasharray: 1234px 1234px; transition: stroke-dasharray 1500ms;",
           ]);
         });
@@ -424,17 +343,37 @@ describe("Rectangle animation", () => {
         });
 
         it("should animate the rectangle path", async () => {
-          // Observable (divergence #1): endpoints exact, strictly monotonic between,
-          // for both the increase and the subsequent decrease.
           const { container, animationManager, prime } = renderTestCase();
           await prime();
           // animation when the rectangle width increases
-          const increasePaths = await expectAnimatedPath(container, animationManager);
-          expectMonotonicWidthTween(increasePaths, "increase");
+          expect(await expectAnimatedPath(container, animationManager)).toEqual([
+            "M 50,54 A 4,4,0,0,1,54,50 L 126,50 A 4,4,0,0,1,130,54 L 130,146 A 4,4,0,0,1,126,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 127.8959,50 A 4,4,0,0,1,131.8959,54 L 131.8959,146 A 4,4,0,0,1,127.8959,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 139.6508,50 A 4,4,0,0,1,143.6508,54 L 143.6508,146 A 4,4,0,0,1,139.6508,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 144.8153,50 A 4,4,0,0,1,148.8153,54 L 148.8153,146 A 4,4,0,0,1,144.8153,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 146,50 A 4,4,0,0,1,150,54 L 150,146 A 4,4,0,0,1,146,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+          ]);
           await prime();
           // animation when the rectangle width decreases
-          const decreasePaths = await expectAnimatedPath(container, animationManager);
-          expectMonotonicWidthTween(decreasePaths, "decrease");
+          expect(await expectAnimatedPath(container, animationManager)).toEqual([
+            "M 50,54 A 4,4,0,0,1,54,50 L 146,50 A 4,4,0,0,1,150,54 L 150,146 A 4,4,0,0,1,146,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 144.1041,50 A 4,4,0,0,1,148.1041,54 L 148.1041,146 A 4,4,0,0,1,144.1041,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 132.3492,50 A 4,4,0,0,1,136.3492,54 L 136.3492,146 A 4,4,0,0,1,132.3492,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 127.1847,50 A 4,4,0,0,1,131.1847,54 L 131.1847,146 A 4,4,0,0,1,127.1847,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+            "M 50,54 A 4,4,0,0,1,54,50 L 126,50 A 4,4,0,0,1,130,54 L 130,146 A 4,4,0,0,1,126,150 L 54,150 A 4,4,0,0,1,50,146 Z",
+          ]);
+        });
+
+        it("should keep the same element for the whole animation", async () => {
+          const { container, animationManager, prime } = renderTestCase();
+          await prime();
+          const rect = getFirstRect(container);
+          await animationManager.setAnimationProgress(0.5);
+          flush();
+          expect(getFirstRect(container)).toBe(rect);
+          await animationManager.completeAnimation();
+          flush();
+          expect(getFirstRect(container)).toBe(rect);
         });
 
         it("should animate stroke-dasharray", async () => {

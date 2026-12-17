@@ -8,17 +8,7 @@
 //  - The animation starts from the sectors of the selector, not from the themed ones, so a theme change
 //    repaints the sectors in place.
 //  - Without data, the <Cell> rows become the data. Solid finds them only by creating the children.
-import {
-  type Accessor,
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  merge,
-  omit,
-  Show,
-  untrack,
-} from "solid-js";
+import { type Accessor, createMemo, createSignal, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useUniqueId } from "../util/useUniqueId";
@@ -93,7 +83,8 @@ import {
 } from "../util/Constants";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import type { Formatter } from "../component/DefaultTooltipContent";
-import { SetLegendPayload } from "../state/SetLegendPayload";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { SetPolarLegendPayload } from "../state/SetLegendPayload";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import {
   useMouseClickItemDispatch,
@@ -442,8 +433,11 @@ type PieSvgAttributes = Omit<
   | keyof ColorStyles2D
 >;
 
+/** Pie passes these to the tooltip handlers, so `adaptEventsOfChild` must leave them out. */
+const itemDispatchEvents: ReadonlyArray<string> = ["onMouseEnter", "onMouseLeave", "onClick"];
+
 export interface PieProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
-  extends PieSvgAttributes, Omit<ColorStyles2D, "fill"> {
+  extends PieSvgAttributes, Omit<ColorStyles2D, "fill">, ItemEventHandlers<PieSectorDataItem> {
   cx?: number | string;
   cy?: number | string;
   startAngle?: number;
@@ -1081,24 +1075,6 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     id,
   );
 
-  // Plain per-sector handlers (no tooltip dispatch) forwarded to the wrapping Layer.
-  const fwdMouse =
-    (
-      handler: ((data: PieSectorDataItem, index: number, e: MouseEvent) => void) | undefined,
-      entry: PieSectorDataItem,
-      index: number,
-    ) =>
-    (event: MouseEvent): void =>
-      handler?.(entry, index, event);
-  const fwdTouch =
-    (
-      handler: ((data: PieSectorDataItem, index: number, e: TouchEvent) => void) | undefined,
-      entry: PieSectorDataItem,
-      index: number,
-    ) =>
-    (event: TouchEvent): void =>
-      handler?.(entry, index, event);
-
   // Enter / re-animation: the sectors grow from their start angle, driven by the
   // new v3.9 engine via <AnimatedItems>. `previousSectorsRef` holds the latest
   // visible frame so a re-animation (data change) tweens from where the sectors
@@ -1109,18 +1085,6 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   const previousSectorsRef: MutableRef<ReadonlyArray<PieSectorDataItem> | null | undefined> = {
     current: null,
   };
-  // recharts parity (Pie.tsx PieImpl: `if (hide || sectors == null) previousSectorsRef.current
-  // = null`): while hidden or without sectors, drop the previous-frame snapshot so a Pie that
-  // re-appears re-runs the ENTER animation from a collapsed state instead of resuming the
-  // tween from the last visible (mid-progress) frame. Plain-ref write (no reactive graph).
-  createEffect(
-    () => merged.hide || sectors() == null,
-    (shouldReset) => {
-      if (shouldReset) {
-        previousSectorsRef.current = null;
-      }
-    },
-  );
   const polarLayout = usePolarChartLayout();
 
   // Tracks animation in-progress (gates the labels). ownedWrite: handleAnimationEnd
@@ -1234,28 +1198,26 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
       };
     });
 
+    const events = createMemo(() =>
+      adaptEventsOfChild(props, entry, () => index, itemDispatchEvents),
+    );
+
     return (
-      <Layer
-        tabIndex={-1}
-        class="recharts-pie-sector"
+      // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
+      <g
+        tabindex={-1}
+        class="recharts-layer recharts-pie-sector"
+        {...events()}
         onMouseEnter={onItemEnter(entry(), index)}
         onMouseLeave={onItemLeave(entry(), index)}
         onClick={onItemClick(entry(), index)}
-        onMouseDown={fwdMouse(props.onMouseDown, entry(), index)}
-        onMouseUp={fwdMouse(props.onMouseUp, entry(), index)}
-        onMouseMove={fwdMouse(props.onMouseMove, entry(), index)}
-        onMouseOver={fwdMouse(props.onMouseOver, entry(), index)}
-        onMouseOut={fwdMouse(props.onMouseOut, entry(), index)}
-        onTouchStart={fwdTouch(props.onTouchStart, entry(), index)}
-        onTouchMove={fwdTouch(props.onTouchMove, entry(), index)}
-        onTouchEnd={fwdTouch(props.onTouchEnd, entry(), index)}
       >
         <Shape<PieSectorShapeProps, SVGPathElement>
           option={option()}
           DefaultShape={Sector}
           shapeProps={shapeProps()}
         />
-      </Layer>
+      </g>
     );
   };
 
@@ -1274,7 +1236,7 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   return (
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-      <SetLegendPayload id={id} legendPayload={legendPayload()} />
+      <SetPolarLegendPayload id={id} legendPayload={legendPayload()} />
       <Show
         when={!merged.hide && polarLayout() ? sectors() : undefined}
         fallback={

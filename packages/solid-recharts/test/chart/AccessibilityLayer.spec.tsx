@@ -1078,9 +1078,9 @@ describe("Multiple charts navigation", () => {
       </div>
     ));
 
-    const [tooltip1, tooltip2] = Array.from(
-      container.querySelectorAll(".recharts-tooltip-wrapper"),
-    );
+    const tooltips = container.querySelectorAll(".recharts-tooltip-wrapper");
+    expect(tooltips).toHaveLength(2);
+    const [tooltip1, tooltip2] = Array.from(tooltips);
     assertNotNull(tooltip1);
     assertNotNull(tooltip2);
 

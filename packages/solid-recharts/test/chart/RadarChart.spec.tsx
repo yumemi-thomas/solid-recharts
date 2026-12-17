@@ -7,15 +7,13 @@
 // Reference cases that use `rerender` to change a CHART-LEVEL prop (innerRadius /
 // outerRadius / clockWise / startAngle "does nothing") are ported via a reactive
 // signal driving that prop — the assertion (unchanged geometry) is identical.
-//
-// PERMANENT-N/A: the `Customized`-component-based "Renders polygon with
-// implicit/default axes" cases (no Customized in the port) — the selector
-// assertions they make are already covered by the createSelectorTestCase cases here.
 import { createEffect, createSignal, flush } from "solid-js";
 import { describe, expect, it, test, vi } from "vitest";
 import { exampleRadarData } from "../_data";
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart } from "../../src";
 import { render, fireEvent } from "@solidjs/testing-library";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
+import { useAppSelector } from "../../src/state/hooks";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { expectLastCalledWithScale } from "../helper/expectScale";
@@ -28,6 +26,7 @@ import {
   selectRadiusAxisRangeWithReversed,
 } from "../../src/state/selectors/polarAxisSelectors";
 import { selectPolarAxisScale } from "../../src/state/selectors/polarScaleSelectors";
+import { useClipPathId } from "../../src/container/ClipPathProvider";
 import { useChartHeight, useChartWidth, useViewBox } from "../../src/context/chartLayoutContext";
 
 type ExpectedRadarPolygon = {
@@ -97,6 +96,28 @@ describe("<RadarChart />", () => {
       expectLastCalledWith(spy, "band");
     });
 
+    it("should select radius axis settings", () => {
+      const { spy } = renderTestCase((state) => selectAngleAxis(state, 0));
+      expectLastCalledWith(spy, {
+        allowDataOverflow: false,
+        allowDecimals: false,
+        allowDuplicatedCategory: false,
+        dataKey: undefined,
+        domain: undefined,
+        id: 0,
+        includeHidden: false,
+        name: undefined,
+        reversed: false,
+        niceTicks: "auto",
+        scale: "auto",
+        tick: true,
+        tickCount: undefined,
+        ticks: undefined,
+        type: "category",
+        unit: undefined,
+      });
+    });
+
     it("should select max radius", () => {
       const { spy } = renderTestCase(selectMaxRadius);
       expectLastCalledWith(spy, 245);
@@ -158,6 +179,136 @@ describe("<RadarChart />", () => {
     });
   });
 
+  test("Renders polygon with implicit axes", () => {
+    const angleAxisSettingsSpy = vi.fn();
+    const angleAxisRealScaleTypeSpy = vi.fn();
+    const radiusAxisRealScaleTypeSpy = vi.fn();
+    const Comp = (): null => {
+      createEffect(
+        useAppSelector((state) => selectAngleAxis(state, 0)),
+        (value) => angleAxisSettingsSpy(value),
+      );
+      createEffect(
+        useAppSelector((state) => selectRealScaleType(state, "angleAxis", 0)),
+        (value) => angleAxisRealScaleTypeSpy(value),
+      );
+      createEffect(
+        useAppSelector((state) => selectRealScaleType(state, "radiusAxis", 0)),
+        (value) => radiusAxisRealScaleTypeSpy(value),
+      );
+      return null;
+    };
+    const { container } = rechartsTestRender(() => (
+      <RadarChart
+        cx={100}
+        cy={150}
+        outerRadius={150}
+        width={600}
+        height={500}
+        data={exampleRadarData}
+      >
+        <Radar dataKey="value" />
+        <Comp />
+      </RadarChart>
+    ));
+
+    expect(angleAxisSettingsSpy).toHaveBeenLastCalledWith({
+      allowDataOverflow: false,
+      allowDecimals: false,
+      allowDuplicatedCategory: false,
+      dataKey: undefined,
+      domain: undefined,
+      id: 0,
+      includeHidden: false,
+      name: undefined,
+      reversed: false,
+      niceTicks: "auto",
+      scale: "auto",
+      tick: true,
+      tickCount: undefined,
+      ticks: undefined,
+      type: "category",
+      unit: undefined,
+    });
+
+    expect(angleAxisRealScaleTypeSpy).toHaveBeenLastCalledWith("band");
+    expect(radiusAxisRealScaleTypeSpy).toHaveBeenLastCalledWith("linear");
+
+    expectRadarPolygons(container, [
+      {
+        d: "M100,150L100,150L100,150L100,150L100,150L100,150L100,150L100,150L100,150Z",
+        fill: null,
+        fillOpacity: null,
+      },
+    ]);
+  });
+
+  test("Renders polygon with default axes", () => {
+    const angleAxisSettingsSpy = vi.fn();
+    const angleAxisRealScaleTypeSpy = vi.fn();
+    const radiusAxisRealScaleTypeSpy = vi.fn();
+    const Comp = (): null => {
+      createEffect(
+        useAppSelector((state) => selectAngleAxis(state, 0)),
+        (value) => angleAxisSettingsSpy(value),
+      );
+      createEffect(
+        useAppSelector((state) => selectRealScaleType(state, "angleAxis", 0)),
+        (value) => angleAxisRealScaleTypeSpy(value),
+      );
+      createEffect(
+        useAppSelector((state) => selectRealScaleType(state, "radiusAxis", 0)),
+        (value) => radiusAxisRealScaleTypeSpy(value),
+      );
+      return null;
+    };
+    const { container } = rechartsTestRender(() => (
+      <RadarChart
+        cx={100}
+        cy={150}
+        outerRadius={150}
+        width={600}
+        height={500}
+        data={exampleRadarData}
+      >
+        <PolarAngleAxis />
+        <PolarRadiusAxis />
+        <Radar dataKey="value" />
+        <Comp />
+      </RadarChart>
+    ));
+
+    expect(angleAxisSettingsSpy).toHaveBeenLastCalledWith({
+      allowDataOverflow: false,
+      allowDecimals: false,
+      allowDuplicatedCategory: false,
+      dataKey: undefined,
+      domain: undefined,
+      id: 0,
+      includeHidden: false,
+      name: undefined,
+      reversed: false,
+      niceTicks: "auto",
+      scale: "auto",
+      tick: true,
+      tickCount: undefined,
+      ticks: undefined,
+      type: "category",
+      unit: undefined,
+    });
+
+    expect(angleAxisRealScaleTypeSpy).toHaveBeenLastCalledWith("band");
+    expect(radiusAxisRealScaleTypeSpy).toHaveBeenLastCalledWith("linear");
+
+    expectRadarPolygons(container, [
+      {
+        d: "M100,150L100,150L100,150L100,150L100,150L100,150L100,150L100,150L100,150Z",
+        fill: null,
+        fillOpacity: null,
+      },
+    ]);
+  });
+
   test("innerRadius prop does not do anything", () => {
     const [innerRadius, setInnerRadius] = createSignal(10);
     const expectedPolygons: ReadonlyArray<ExpectedRadarPolygon> = [
@@ -198,6 +349,33 @@ describe("<RadarChart />", () => {
     expectRadarPolygons(container, expectedPolygons);
 
     setOuterRadius(20);
+    flush();
+    expectRadarPolygons(container, expectedPolygons);
+  });
+
+  test("clockWise prop does not do anything", () => {
+    const [clockWise, setClockWise] = createSignal(true);
+    const expectedPolygons: ReadonlyArray<ExpectedRadarPolygon> = [
+      {
+        d: "M300,250L300,250L300,250L300,250L300,250L300,250L300,250L300,250L300,250Z",
+        fill: null,
+        fillOpacity: null,
+      },
+    ];
+    // not in the props type, but documented by recharts
+    const undeclaredProps = {
+      get clockWise(): boolean {
+        return clockWise();
+      },
+    };
+    const { container } = rechartsTestRender(() => (
+      <RadarChart {...undeclaredProps} width={600} height={500} data={exampleRadarData}>
+        <Radar dataKey="value" />
+      </RadarChart>
+    ));
+    expectRadarPolygons(container, expectedPolygons);
+
+    setClockWise(false);
     flush();
     expectRadarPolygons(container, expectedPolygons);
   });
@@ -487,6 +665,15 @@ describe("<RadarChart />", () => {
       ));
       flush();
       expect(spy).toHaveBeenLastCalledWith({ height: 40, width: 90, x: 5, y: 5 });
+    });
+
+    it("should provide clipPathId", () => {
+      const { spy } = createSelectorTestCase((props) => (
+        <RadarChart width={100} height={50} barSize={20}>
+          {props.children}
+        </RadarChart>
+      ))(useClipPathId);
+      expectLastCalledWith(spy, expect.stringMatching(/recharts\d+-clip/));
     });
 
     it("should provide chart width", () => {

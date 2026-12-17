@@ -108,7 +108,7 @@ export const BarStackClipLayer = (props: {
   const clipPathUrl = createMemo(() => useBarStackClipPathUrl(props.index));
   return (
     <g
-      class={["recharts-layer", "recharts-bar-stack-layer", props.class]}
+      class={["recharts-layer", props.class ?? "recharts-bar-stack-layer"]}
       clip-path={clipPathUrl()}
       {...props.events}
     >

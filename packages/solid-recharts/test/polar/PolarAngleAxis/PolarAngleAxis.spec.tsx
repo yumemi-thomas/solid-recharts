@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffect, createSignal, flush, Show } from "solid-js";
 import {
   PolarAngleAxis,
@@ -30,7 +30,7 @@ import {
 } from "../../../src/state/selectors/polarSelectors";
 import { expectLastCalledWithScale } from "../../helper/expectScale";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
-import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
+import { expectLastCalledWith, expectNthCalledWith } from "../../helper/expectLastCalledWith";
 import { render } from "@solidjs/testing-library";
 import type { PolarAngleTickContentProps } from "../../../src/polar/PolarAngleAxis";
 
@@ -668,6 +668,148 @@ describe("<PolarAngleAxis />", () => {
       });
     });
 
+    test("renders regularly spaced ticks, even if the data is different", () => {
+      const data = [
+        { angle: 0, value: 5 },
+        { angle: 45, value: 5 },
+        { angle: 90, value: 5 },
+        { angle: 125, value: 5 },
+        { angle: 180, value: 5 },
+        { angle: 225, value: 5 },
+        { angle: 270, value: 5 },
+        { angle: 315, value: 5 },
+        { angle: 360, value: 5 },
+      ];
+
+      const renderTestCase = createSelectorTestCase((props) => (
+        <RadarChart width={500} height={500} data={data}>
+          <PolarAngleAxis dataKey="angle" type="number" domain={[0, 360]} tickCount={9} />
+          <Radar dataKey="value" />
+          {props.children}
+        </RadarChart>
+      ));
+      const { spy: angleAxisSettingsSpy, container } = renderTestCase((state) =>
+        selectAngleAxis(state, 0),
+      );
+      const { spy: niceTicksSpy } = renderTestCase((state) =>
+        selectPolarNiceTicks(state, "angleAxis", 0),
+      );
+
+      expect(angleAxisSettingsSpy).toHaveBeenLastCalledWith({
+        allowDataOverflow: false,
+        allowDecimals: false,
+        allowDuplicatedCategory: false,
+        dataKey: "angle",
+        domain: [0, 360],
+        id: 0,
+        includeHidden: false,
+        name: undefined,
+        reversed: false,
+        niceTicks: "auto",
+        scale: "auto",
+        tick: true,
+        tickCount: 9,
+        ticks: undefined,
+        type: "number",
+        unit: undefined,
+      });
+
+      expect(niceTicksSpy).toHaveBeenLastCalledWith([0, 45, 90, 135, 180, 225, 270, 315, 360]);
+
+      expectAngleAxisTicks(container, [
+        {
+          x1: "250",
+          x2: "250",
+          y1: "54",
+          y2: "46",
+        },
+        {
+          x1: "388.5929291125633",
+          x2: "394.2497833620557",
+          y1: "111.4070708874367",
+          y2: "105.7502166379443",
+        },
+        {
+          x1: "446",
+          x2: "454",
+          y1: "250",
+          y2: "250",
+        },
+        {
+          x1: "388.5929291125633",
+          x2: "394.2497833620557",
+          y1: "388.5929291125633",
+          y2: "394.2497833620557",
+        },
+        {
+          x1: "250",
+          x2: "250",
+          y1: "446",
+          y2: "454",
+        },
+        {
+          x1: "111.4070708874367",
+          x2: "105.7502166379443",
+          y1: "388.5929291125633",
+          y2: "394.2497833620557",
+        },
+        {
+          x1: "54",
+          x2: "46",
+          y1: "250.00000000000003",
+          y2: "250.00000000000003",
+        },
+        {
+          x1: "111.40707088743665",
+          x2: "105.75021663794428",
+          y1: "111.4070708874367",
+          y2: "105.7502166379443",
+        },
+      ]);
+      expectAngleAxisTickLabels(container, [
+        {
+          textContext: "0",
+          x: "250",
+          y: "46",
+        },
+        {
+          textContext: "45",
+          x: "394.2497833620557",
+          y: "105.7502166379443",
+        },
+        {
+          textContext: "90",
+          x: "454",
+          y: "250",
+        },
+        {
+          textContext: "135",
+          x: "394.2497833620557",
+          y: "394.2497833620557",
+        },
+        {
+          textContext: "180",
+          x: "250",
+          y: "454",
+        },
+        {
+          textContext: "225",
+          x: "105.7502166379443",
+          y: "394.2497833620557",
+        },
+        {
+          textContext: "270",
+          x: "46",
+          y: "250.00000000000003",
+        },
+        {
+          textContext: "315",
+          x: "105.75021663794428",
+          y: "105.7502166379443",
+        },
+      ]);
+    });
+
     // Adaptation: the reference passes `type="number"` to <Radar> too, but the
     // port's RadarProps has no `type` (recharts' Radar ignores it as well).
     it("renders 4 ticks", () => {
@@ -992,6 +1134,22 @@ describe("<PolarAngleAxis />", () => {
         expectLastCalledWith(spy, expectedScale);
       });
     });
+
+    it.each([
+      { axisType: "number", expectedScale: "linear" },
+      { axisType: "category", expectedScale: "band" },
+      { axisType: undefined, expectedScale: "band" },
+    ] as const)("uses $expectedScale scale when type=$axisType", ({ axisType, expectedScale }) => {
+      const renderTestCase = createSelectorTestCase((props) => (
+        <RadarChart width={500} height={500} data={PageData}>
+          <Radar dataKey="uv" />
+          <PolarAngleAxis dataKey="uv" type={axisType} />
+          {props.children}
+        </RadarChart>
+      ));
+      const { spy } = renderTestCase((state) => selectRealScaleType(state, "angleAxis", 0));
+      expect(spy).toHaveBeenLastCalledWith(expectedScale);
+    });
   });
 
   describe("in RadialBarChart", () => {
@@ -1111,9 +1269,7 @@ describe("<PolarAngleAxis />", () => {
         const { spy } = renderTestCase((state) => selectPolarItemsSettings(state, "angleAxis", 0));
         expectLastCalledWith(spy, [
           {
-            // Deviation: recharts auto-ids RadialBar as `radialBar-N`; this port uses
-            // the kebab `recharts-radialBar-…` prefix (an internal id detail).
-            id: expect.stringMatching(/recharts-radialBar-/),
+            id: expect.stringMatching("radialBar-"),
             maxBarSize: undefined,
             minAngle: 0,
             minPointSize: 0,
@@ -1855,6 +2011,22 @@ describe("<PolarAngleAxis />", () => {
         expectLastCalledWith(spy, expectedScale);
       });
     });
+
+    it.each([
+      { axisType: "number", expectedScale: "linear" },
+      { axisType: "category", expectedScale: "band" },
+      { axisType: undefined, expectedScale: "linear" },
+    ] as const)("uses $expectedScale scale when type=$axisType", ({ axisType, expectedScale }) => {
+      const renderTestCase = createSelectorTestCase((props) => (
+        <RadialBarChart width={500} height={500} data={PageData}>
+          <RadialBar dataKey="uv" />
+          <PolarAngleAxis dataKey="uv" type={axisType} />
+          {props.children}
+        </RadialBarChart>
+      ));
+      const { spy } = renderTestCase((state) => selectRealScaleType(state, "angleAxis", 0));
+      expect(spy).toHaveBeenLastCalledWith(expectedScale);
+    });
   });
 
   describe("state integration", () => {
@@ -2050,10 +2222,16 @@ describe("<PolarAngleAxis />", () => {
   });
 
   describe("with custom tick formatter and numerical values", () => {
+    const formatter = vi.fn((value: unknown) => `${String(value)}°`);
+
+    beforeEach(() => {
+      formatter.mockClear();
+    });
+
     const renderTestCase = createSelectorTestCase((props) => (
       <RadialBarChart width={500} height={500} data={PageData}>
         <RadialBar dataKey="uv" />
-        <PolarAngleAxis tickFormatter={(value) => `${String(value)}°`} />
+        <PolarAngleAxis tickFormatter={formatter} />
         {props.children}
       </RadialBarChart>
     ));
@@ -2072,29 +2250,29 @@ describe("<PolarAngleAxis />", () => {
       ]);
     });
 
-    it("should call the custom tick formatter with the tick value and index", () => {
-      const formatter = vi.fn((value: unknown) => `${String(value)}°`);
-      const renderFormatterCase = createSelectorTestCase((props) => (
-        <RadialBarChart width={500} height={500} data={PageData}>
-          <RadialBar dataKey="uv" />
-          <PolarAngleAxis tickFormatter={formatter} />
-          {props.children}
-        </RadialBarChart>
-      ));
-      renderFormatterCase();
-      expect(formatter).toHaveBeenCalledWith(0, 0);
-      expect(formatter).toHaveBeenCalledWith(50, 1);
-      expect(formatter).toHaveBeenCalledWith(100, 2);
+    it("should call the custom tick formatter function with the tick value, and index", () => {
+      renderTestCase();
+      expect(formatter).toHaveBeenCalledTimes(8);
+      expect(formatter).toHaveBeenNthCalledWith(1, 0, 0);
+      expect(formatter).toHaveBeenNthCalledWith(2, 50, 1);
+      expect(formatter).toHaveBeenNthCalledWith(3, 100, 2);
+      expect(formatter).toHaveBeenNthCalledWith(4, 150, 3);
       expect(formatter).toHaveBeenLastCalledWith(350, 7);
     });
   });
 
   describe("with custom tick formatter and category values", () => {
     // https://github.com/recharts/recharts/issues/6010
+    const formatter = vi.fn((value: unknown) => `Formatted: ${String(value)}`);
+
+    beforeEach(() => {
+      formatter.mockClear();
+    });
+
     const renderTestCase = createSelectorTestCase((props) => (
       <RadarChart width={500} height={500} data={exampleRadarData}>
         <Radar dataKey="value" />
-        <PolarAngleAxis dataKey="name" tickFormatter={(value) => `Formatted: ${String(value)}`} />
+        <PolarAngleAxis dataKey="name" tickFormatter={formatter} />
         {props.children}
       </RadarChart>
     ));
@@ -2126,6 +2304,19 @@ describe("<PolarAngleAxis />", () => {
         { textContext: "Formatted: iPhone 5se", x: "105.75021663794428", y: "105.7502166379443" },
       ]);
     });
+
+    it("should call the custom tick formatter function with the tick value, and index", () => {
+      renderTestCase();
+      expect(formatter).toHaveBeenCalledTimes(exampleRadarData.length);
+      expect(formatter).toHaveBeenNthCalledWith(1, "iPhone 3GS", 0);
+      expect(formatter).toHaveBeenNthCalledWith(2, "iPhone 4", 1);
+      expect(formatter).toHaveBeenNthCalledWith(3, "iPhone 4s", 2);
+      expect(formatter).toHaveBeenNthCalledWith(4, "iPhone 5", 3);
+      expect(formatter).toHaveBeenNthCalledWith(5, "iPhone 5s", 4);
+      expect(formatter).toHaveBeenNthCalledWith(6, "iPhone 6", 5);
+      expect(formatter).toHaveBeenNthCalledWith(7, "iPhone 6s", 6);
+      expect(formatter).toHaveBeenNthCalledWith(8, "iPhone 5se", 7);
+    });
   });
 
   describe("function-form tick", () => {
@@ -2150,19 +2341,13 @@ describe("<PolarAngleAxis />", () => {
 
       render(() => (
         <RadarChart width={500} height={500} data={exampleRadarData}>
-          <Radar dataKey="value" />
           <PolarAngleAxis tick={tick} />
         </RadarChart>
       ));
+      flush();
 
-      // Harness deviation: Solid re-runs the renderer when the polar layout
-      // settles after the first flush, so assert on the final round of calls
-      // (recharts' single React render calls it exactly once per tick).
-      expect(tick.mock.calls.length % exampleRadarData.length).toBe(0);
-      const lastRound = tick.mock.calls
-        .slice(-exampleRadarData.length)
-        .map((args: ReadonlyArray<unknown>) => args[0]);
-      expect(lastRound[0]).toEqual({
+      expect(tick).toHaveBeenCalledTimes(exampleRadarData.length);
+      expectNthCalledWith(tick, 1, {
         angle: 0,
         cx: 250,
         cy: 250,
@@ -2182,7 +2367,7 @@ describe("<PolarAngleAxis />", () => {
         x: 250,
         y: 46,
       });
-      expect(lastRound[1]).toEqual({
+      expectNthCalledWith(tick, 2, {
         angle: 0,
         cx: 250,
         cy: 250,
@@ -2200,6 +2385,126 @@ describe("<PolarAngleAxis />", () => {
         textAnchor: "start",
         verticalAnchor: "end",
         x: 394.2497833620557,
+        y: 105.7502166379443,
+      });
+      expectNthCalledWith(tick, 3, {
+        angle: 0,
+        cx: 250,
+        cy: 250,
+        fill: undefined,
+        index: 2,
+        orientation: "outer",
+        payload: {
+          coordinate: 0,
+          index: 2,
+          offset: 45,
+          value: 2,
+        },
+        radius: 196,
+        stroke: "none",
+        textAnchor: "start",
+        verticalAnchor: "middle",
+        x: 454,
+        y: 250,
+      });
+      expectNthCalledWith(tick, 4, {
+        angle: 0,
+        cx: 250,
+        cy: 250,
+        fill: undefined,
+        index: 3,
+        orientation: "outer",
+        payload: {
+          coordinate: -45,
+          index: 3,
+          offset: 45,
+          value: 3,
+        },
+        radius: 196,
+        stroke: "none",
+        textAnchor: "start",
+        verticalAnchor: "start",
+        x: 394.2497833620557,
+        y: 394.2497833620557,
+      });
+      expectNthCalledWith(tick, 5, {
+        angle: 0,
+        cx: 250,
+        cy: 250,
+        fill: undefined,
+        index: 4,
+        orientation: "outer",
+        payload: {
+          coordinate: -90,
+          index: 4,
+          offset: 45,
+          value: 4,
+        },
+        radius: 196,
+        stroke: "none",
+        textAnchor: "middle",
+        verticalAnchor: "start",
+        x: 250,
+        y: 454,
+      });
+      expectNthCalledWith(tick, 6, {
+        angle: 0,
+        cx: 250,
+        cy: 250,
+        fill: undefined,
+        index: 5,
+        orientation: "outer",
+        payload: {
+          coordinate: -135,
+          index: 5,
+          offset: 45,
+          value: 5,
+        },
+        radius: 196,
+        stroke: "none",
+        textAnchor: "end",
+        verticalAnchor: "start",
+        x: 105.7502166379443,
+        y: 394.2497833620557,
+      });
+      expectNthCalledWith(tick, 7, {
+        angle: 0,
+        cx: 250,
+        cy: 250,
+        fill: undefined,
+        index: 6,
+        orientation: "outer",
+        payload: {
+          coordinate: -180,
+          index: 6,
+          offset: 45,
+          value: 6,
+        },
+        radius: 196,
+        stroke: "none",
+        textAnchor: "end",
+        verticalAnchor: "middle",
+        x: 46,
+        y: 250.00000000000003,
+      });
+      expectNthCalledWith(tick, 8, {
+        angle: 0,
+        cx: 250,
+        cy: 250,
+        fill: undefined,
+        index: 7,
+        orientation: "outer",
+        payload: {
+          coordinate: -225,
+          index: 7,
+          offset: 45,
+          value: 7,
+        },
+        radius: 196,
+        stroke: "none",
+        textAnchor: "end",
+        verticalAnchor: "middle",
+        x: 105.75021663794428,
         y: 105.7502166379443,
       });
     });

@@ -6,7 +6,7 @@
 // pattern lands (ActiveShapeUtils). Element inputs currently fall through to
 // `null`. React's `SVGProps`/`CSSProperties` types are replaced with JSX.*
 // from '@solidjs/web'.
-import { isEventKey } from "./excludeEventProps";
+import { isEventKey, toDomEventKey } from "./excludeEventProps";
 import { isDataAttribute, isSvgElementPropKey, toSvgAttributeName } from "./svgPropertiesNoEvents";
 import { svgPropertiesNoEventsKeepCase } from "./svgPropertiesNoEvents";
 
@@ -30,7 +30,7 @@ export function svgPropertiesAndEvents(obj: Record<string, unknown>): Record<str
         result[toSvgAttributeName(key)] = obj[key];
       } else if (isEventKey(key)) {
         // Solid event props (`onMouseEnter`, …) must keep their camelCase key.
-        result[key] = obj[key];
+        result[toDomEventKey(key)] = obj[key];
       }
     }
   }

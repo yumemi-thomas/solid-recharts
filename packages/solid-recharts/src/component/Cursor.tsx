@@ -3,15 +3,14 @@
 // Draws the default cursor highlight: a Curve (line) for Line/Area/Composed
 // charts, a band Rectangle for BarChart, a Cross for ScatterChart, and a Sector
 // for radial-layout charts. `cursor` is acted on as a boolean (show/hide) plus an
-// optional SVG-props object (className/styling); a custom cursor ELEMENT
-// (recharts' `ReactElement` + cloneElement) is PERMANENT-N/A — there is no Solid
-// equivalent of React.isValidElement/cloneElement. Solid deviations: `clsx` →
+// optional SVG-props object (className/styling), or as a function that draws a custom
+// cursor from the same props that recharts clones into a cursor element. Solid deviations: `clsx` →
 // `class={[...]}`; the connected `Cursor` resolves context then delegates to
 // `CursorInternal`, which (like recharts) takes fully-resolved props so it can be
 // rendered standalone in tests; all reactive reads live in a tracking memo that
 // returns plain shape DATA, so the <Show> children read only plain properties.
 import { createMemo, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
+import { Dynamic, type JSX } from "@solidjs/web";
 import {
   ChartOffsetInternal,
   Coordinate,
@@ -46,13 +45,36 @@ import {
 } from "../util/svgPropertiesNoEvents";
 
 /**
+ * What a custom cursor receives. The geometry depends on the chart: `points` is the line of most
+ * charts, `x`/`y`/`width`/`height` the band of a BarChart (the plot area in other charts),
+ * `x`/`y` the center of the cross in a ScatterChart, and the polar fields a sector.
+ * @public
+ */
+export type CustomCursorProps = Partial<Omit<ChartOffsetInternal, "width" | "height">> &
+  Partial<RectanglePosition> & {
+    class: string;
+    payload: TooltipPayload;
+    payloadIndex: TooltipIndex | undefined;
+    pointerEvents: "none";
+    stroke?: string;
+    fill?: string;
+    points?: ReadonlyArray<Coordinate>;
+    cx?: number;
+    cy?: number;
+    startAngle?: number;
+    endAngle?: number;
+    innerRadius?: number;
+    outerRadius?: number;
+  };
+
+/**
  * `false` hides the cursor; the default (`true`) draws the shape below. An object is the configuration of
- * the cursor: SVG props for that shape. Deviation: recharts' union includes a `ReactElement`; the port drops
- * it because Solid's `JSX.Element` already subsumes `boolean`, which would make the show/hide flag redundant.
+ * the cursor: SVG props for that shape. A function draws a custom cursor (recharts takes an element there).
  * @public
  */
 export type CursorDefinition =
   | boolean
+  | ((props: CustomCursorProps) => JSX.Element)
   | WithFillObject<CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>>;
 
 export interface CursorProps extends ZIndexable {
@@ -173,6 +195,9 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
     ...props.offset,
   }));
   const ownProps = createMemo((): Record<string, unknown> => {
+    if (typeof props.cursor === "function") {
+      return {};
+    }
     const explicitProps = svgPropertiesNoEventsFromUnknownKeepCase(props.cursor) ?? {};
     const themedCursor = theme()?.cursor;
     if (themedCursor == null) {
@@ -204,7 +229,48 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
   const preferredZIndex = (): number =>
     cursorShape()?.kind === "rect" ? DefaultZIndexes.cursorRectangle : DefaultZIndexes.cursorLine;
 
+  const customCursorProps = (): CustomCursorProps => {
+    const shape = cursorShape();
+    const common = {
+      ...(theme() == null ? legacyCursorStyle : {}),
+      ...props.offset,
+      pointerEvents: "none" as const,
+      class: cls(),
+      payload: props.payload,
+      payloadIndex: props.index,
+    };
+    switch (shape?.kind) {
+      case "rect":
+        return { ...common, ...shape.rect };
+      case "curve":
+        return { ...common, points: shape.points };
+      case "cross":
+        return { ...common, ...shape.coordinate };
+      case "sector": {
+        const { cx, cy, startAngle, endAngle, radius } = shape;
+        return {
+          ...common,
+          cx,
+          cy,
+          startAngle,
+          endAngle,
+          innerRadius: radius,
+          outerRadius: radius,
+        };
+      }
+      default:
+        return common;
+    }
+  };
+  const customCursor = () => (typeof props.cursor === "function" ? props.cursor : undefined);
+
   const cursorElement = (): JSX.Element => (
+    <Show when={customCursor()} fallback={defaultCursor()}>
+      {(component) => <Dynamic component={component()} {...customCursorProps()} />}
+    </Show>
+  );
+
+  const defaultCursor = (): JSX.Element => (
     <>
       <Show when={rect()}>
         {(r) => <Rectangle {...baseProps()} {...r()} {...ownProps()} class={cls()} />}

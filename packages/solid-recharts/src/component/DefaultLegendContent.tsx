@@ -5,9 +5,9 @@
 // `DataKey<any>`→`DataKey<unknown>`, `ReactNode`→`Element`, `CSSProperties`→
 // `JSX.CSSProperties`, `className`→`class`, clsx→`class={[...]}`; `LegendItemSorter`
 // is co-located here (reference keeps it in Legend.tsx) so the slice can import it
-// without depending on the Legend component. `adaptEventsOfChild` events deferred, and so is
-// `legendIcon` (a React element to clone).
-import { For, Match, Show, Switch, createMemo } from "solid-js";
+// without depending on the Legend component. `legendIcon` is a function that draws the icon, because
+// Solid cannot clone an element.
+import { For, Match, Show, Switch, createMemo, omit } from "solid-js";
 import type { Element } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { DataKey, LegendType, MousePointer, SymbolType } from "../util/types";
@@ -17,6 +17,7 @@ import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { useRechartsTheme } from "../theme/RechartsThemeContext";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { FillObjectDefinition, getFillUrl } from "../fill/fillDefinitions";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { useUniqueId } from "../util/useUniqueId";
 
 const SIZE = 32;
@@ -37,6 +38,8 @@ export interface LegendPayload {
   payload?: object;
   formatter?: Formatter;
   inactive?: boolean;
+  /** Draws a custom icon in place of the symbols. Receives this entry without `legendIcon` and `fill`. */
+  legendIcon?: (props: Omit<LegendPayload, "legendIcon" | "fill">) => JSX.Element;
   dataKey?: DataKey<unknown>;
   /**
    * The dots of the graphical item, if it draws one of the predefined symbols at its data points.
@@ -84,7 +87,10 @@ export type LegendItemEventHandler = (
   event: MousePointer,
 ) => void;
 
-export interface Props {
+export interface Props extends Omit<
+  ItemEventHandlers<LegendPayload>,
+  "onClick" | "onMouseEnter" | "onMouseLeave"
+> {
   iconSize?: number;
   iconType?: LegendType;
   layout?: "horizontal" | "vertical";
@@ -318,6 +324,9 @@ const LegendIcon = (props: {
             class="recharts-legend-icon"
           />
         </Match>
+        <Match when={props.data.legendIcon}>
+          {(legendIcon) => <>{legendIcon()(omit(props.data, "legendIcon", "fill"))}</>}
+        </Match>
         <Match when={preferredIcon() === props.data.dot?.symbol ? props.data.dot : undefined}>
           {(dot) => <DotSymbolIcon dot={dot()} color={color()} dotColors={dotColors(dot())} />}
         </Match>
@@ -375,35 +384,36 @@ export const DefaultLegendContent = (props: Props): JSX.Element => {
   return (
     <Show when={merged.payload && merged.payload.length}>
       <ul class="recharts-default-legend" style={listStyle()}>
-        <For each={merged.payload}>
+        {/* Keyed by index, so an item keeps its element (hover, focus) when the payload changes. */}
+        <For each={merged.payload} keyed={false}>
           {(entry, i) => (
-            <Show when={entry.type !== "none"}>
+            <Show when={entry().type !== "none"}>
               <li
                 class={[
                   "recharts-legend-item",
-                  `legend-item-${i()}`,
-                  entry.inactive ? "inactive" : undefined,
+                  `legend-item-${i}`,
+                  entry().inactive ? "inactive" : undefined,
                 ]}
                 style={itemStyle()}
-                onClick={(event) => merged.onClick?.(entry, i(), event)}
-                onMouseEnter={(event) => merged.onMouseEnter?.(entry, i(), event)}
-                onMouseLeave={(event) => merged.onMouseLeave?.(entry, i(), event)}
+                {...adaptEventsOfChild(props, entry, () => i, [])}
               >
                 <Surface
                   width={merged.iconSize}
                   height={merged.iconSize}
                   viewBox={{ x: 0, y: 0, width: SIZE, height: SIZE }}
                   style={svgStyle}
-                  aria-label={entry.value == null ? "legend icon" : `${entry.value} legend icon`}
+                  aria-label={
+                    entry().value == null ? "legend icon" : `${entry().value} legend icon`
+                  }
                 >
                   <LegendIcon
-                    data={entry}
+                    data={entry()}
                     iconType={merged.iconType}
                     inactiveColor={merged.inactiveColor}
                   />
                 </Surface>
-                <span class="recharts-legend-item-text" style={labelStyleOf(entry)}>
-                  {valueOf(entry, i())}
+                <span class="recharts-legend-item-text" style={labelStyleOf(entry())}>
+                  {valueOf(entry(), i)}
                 </span>
               </li>
             </Show>

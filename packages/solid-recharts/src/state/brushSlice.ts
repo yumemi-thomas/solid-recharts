@@ -17,11 +17,10 @@ export type BrushSettings = {
 };
 
 export const initialBrushState: BrushSettings = {
-  // x/y/width are nullable: when unset, selectBrushDimensions derives them from the
-  // chart offset (brush spans the plot width, just below the plot area).
-  x: undefined,
-  y: undefined,
-  width: undefined,
+  // Zero, not undefined: without a Brush every brush dimension is 0.
+  x: 0,
+  y: 0,
+  width: 0,
   height: 0,
   padding: { top: 0, right: 0, bottom: 0, left: 0 },
 };

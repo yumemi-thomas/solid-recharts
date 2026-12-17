@@ -51,13 +51,12 @@ import {
   useSeriesLabelThemeResolver,
 } from "../theme/labelTheme";
 import {
-  type CartesianLabelListEntry,
   CartesianLabelListContextProvider,
+  getPointLabelListEntries,
   type ImplicitLabelListType,
   LabelListFromLabelProp,
   SetLabelListClipArea,
 } from "../component/LabelList";
-import type { TrapezoidViewBox } from "../util/types";
 import { getRadiusAndStrokeWidthFromDot } from "../util/getRadiusAndStrokeWidthFromDot";
 import { pickEventHandlers } from "../util/adaptEventHandlers";
 import { usePlotArea } from "../hooks";
@@ -173,11 +172,14 @@ type LineSvgProps = Omit<
   | "children"
 >;
 
-export interface LineProps extends LineSvgProps {
+export interface LineProps<
+  DataPointType = Record<string, unknown>,
+  DataValueType = unknown,
+> extends LineSvgProps {
   xAxisId?: AxisId;
   yAxisId?: AxisId;
-  dataKey?: DataKey<unknown>;
-  data?: ChartData;
+  dataKey?: DataKey<DataPointType, DataValueType>;
+  data?: ChartData<DataPointType>;
   /** Tooltip/legend display name; falls back to the dataKey. */
   name?: string | number;
   /** Unit appended in the tooltip (recharts `unit` prop). */
@@ -382,7 +384,14 @@ export const lineDefaultProps = {
   zIndex: DefaultZIndexes.line,
 } as const;
 
-export const Line = (props: LineProps): JSX.Element => {
+interface LineComponent {
+  <DataPointType = Record<string, unknown>, DataValueType = unknown>(
+    props: LineProps<DataPointType, DataValueType>,
+  ): JSX.Element;
+  (props: LineProps<unknown>): JSX.Element;
+}
+
+export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
   const store = useAppStore();
   // The props as the user wrote them. From here on, `fill` is a color.
   const outsideProps = merge(omit(props, "fill"), {
@@ -501,6 +510,8 @@ export const Line = (props: LineProps): JSX.Element => {
   }));
 
   // Legend payload entry for this line.
+  // Without the children: reading them would render them.
+  const legendProps = omit(merged, "children");
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
@@ -514,33 +525,7 @@ export const Line = (props: LineProps): JSX.Element => {
       ),
       color: merged.stroke,
       value: getTooltipNameProp(merged.name, merged.dataKey),
-      payload: {
-        activeDot: merged.activeDot,
-        animateNewValues: merged.animateNewValues,
-        animationBegin: merged.animationBegin,
-        animationDuration: merged.animationDuration,
-        animationEasing: merged.animationEasing,
-        connectNulls: merged.connectNulls,
-        dataKey: merged.dataKey,
-        dot: merged.dot,
-        fill: merged.fill,
-        fillOpacity: merged.fillOpacity,
-        hide: merged.hide,
-        id: merged.id,
-        isAnimationActive: merged.isAnimationActive,
-        label: merged.label,
-        legendType: merged.legendType,
-        name: merged.name,
-        shape: merged.shape,
-        stroke: merged.stroke,
-        strokeDasharray: merged.strokeDasharray,
-        strokeOpacity: merged.strokeOpacity,
-        strokeWidth: merged.strokeWidth,
-        type: merged.type,
-        xAxisId: merged.xAxisId,
-        yAxisId: merged.yAxisId,
-        zIndex: merged.zIndex,
-      },
+      payload: { ...legendProps },
     },
   ]);
 
@@ -561,10 +546,6 @@ export const Line = (props: LineProps): JSX.Element => {
   const forwardPathRef = (el: SVGPathElement): void => {
     curveEl = el;
   };
-  const previousPointsRef: MutableRef<ReadonlyArray<LinePointItem> | null | undefined> = {
-    current: null,
-  };
-  const animatedLineLength = useAnimatedLineLength();
 
   const { needClip } = useNeedsClip(
     () => merged.xAxisId,
@@ -579,33 +560,7 @@ export const Line = (props: LineProps): JSX.Element => {
   // One LabelList entry per data point: a zero-size viewBox at the point's (x, y).
   // recharts does not pass parentViewBox here (labels can escape) — mirrored.
   // Lazy: without a LabelList nothing reads the data points.
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(
-    () => {
-      const pts = points();
-      if (pts == null) {
-        return [];
-      }
-      return pts.map((point): CartesianLabelListEntry => {
-        const viewBox: TrapezoidViewBox = {
-          x: point.x ?? 0,
-          y: point.y ?? 0,
-          width: 0,
-          lowerWidth: 0,
-          upperWidth: 0,
-          height: 0,
-        };
-        return {
-          ...viewBox,
-          value: point.value,
-          payload: point.payload,
-          viewBox,
-          parentViewBox: undefined,
-          fill: undefined,
-        };
-      });
-    },
-    { lazy: true },
-  );
+  const labelListEntries = createMemo(() => getPointLabelListEntries(points()), { lazy: true });
   // Labels are hidden while the entrance animation runs and shown once it ends
   // (matching recharts: showLabels = !isAnimating).
   const { isAnimating, handleAnimationStart, handleAnimationEnd } = useAnimationCallbacks(
@@ -621,7 +576,7 @@ export const Line = (props: LineProps): JSX.Element => {
   // settled dasharray the new curve's true length — mirroring recharts, which
   // recomputes totalLength on the post-animation re-render.
   createEffect(
-    () => ({ points: points(), showLabels: !isAnimating() }),
+    () => ({ points: points(), hide: merged.hide, showLabels: !isAnimating() }),
     () => {
       if (curveEl?.getTotalLength == null) {
         return;
@@ -678,132 +633,141 @@ export const Line = (props: LineProps): JSX.Element => {
         <DataLabelColorsContextProvider value={labelColors}>
           <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
             <Show when={!merged.hide && points()}>
-              {(pts) => (
-                <ZIndexLayer zIndex={merged.zIndex}>
-                  <Layer
-                    class={merged.class == null ? "recharts-line" : `recharts-line ${merged.class}`}
-                  >
-                    <Show when={needClip()}>
-                      <defs>
-                        <GraphicalItemClipPath
-                          clipPathId={id}
-                          xAxisId={merged.xAxisId}
-                          yAxisId={merged.yAxisId}
-                        />
-                        <Show when={!dotsClip().clipDot && plotArea()}>
-                          {(area) => (
-                            <clipPath id={`clipPath-dots-${id}`}>
-                              <rect
-                                x={area().x - dotsClip().dotSize / 2}
-                                y={area().y - dotsClip().dotSize / 2}
-                                width={area().width + dotsClip().dotSize}
-                                height={area().height + dotsClip().dotSize}
-                              />
-                            </clipPath>
-                          )}
-                        </Show>
-                      </defs>
-                    </Show>
-                    <CartesianLabelListContextProvider value={labelContextEntries}>
-                      <AnimatedItems
-                        animationInput={pts()}
-                        animationIdPrefix="recharts-line-"
-                        items={pts()}
-                        previousItemsRef={previousPointsRef}
-                        isAnimationActive={merged.isAnimationActive}
-                        animationBegin={merged.animationBegin}
-                        animationDuration={merged.animationDuration}
-                        animationEasing={merged.animationEasing}
-                        onAnimationStart={handleAnimationStart}
-                        onAnimationEnd={handleAnimationEnd}
-                        animationInterpolateFn={merged.animationInterpolateFn}
-                        animationMatchBy={merged.animationMatchBy}
-                        shouldUpdatePreviousRef={shouldUpdatePreviousRef}
-                        layout={cartesianLayout()}
-                        renderFrame={(frame) => {
-                          const drawing = createMemo(() => {
-                            const { animationElapsedTime } = frame();
-                            // Detect a data change (ref-compare) before measuring the visible
-                            // length, so a mid-animation data swap resumes the dash from the
-                            // furthest length already drawn.
-                            animatedLineLength.markDataChange(untrack(pts));
-                            const animationActive = isAnimating() || animationElapsedTime < 1;
-                            /*
-                             * The final frame (animationElapsedTime=1) renders in the same batch as onAnimationEnd,
-                             * so isAnimating is already false. It must still reach getVisibleLength, or the hook never
-                             * learns that the line is fully drawn and the next data update draws it in again.
-                             */
-                            const lineLength =
-                              animationActive || animationElapsedTime >= 1
-                                ? animatedLineLength.getVisibleLength(
-                                    animationElapsedTime,
-                                    untrack(totalLength),
-                                  )
-                                : null;
-                            return {
-                              animationActive,
-                              visibleLength: animationActive ? lineLength : null,
-                            };
-                          });
-                          const shapeProps = (): LineDrawShapeProps => ({
-                            ...svgProps(),
-                            ...eventHandlers(),
-                            fill: "none",
-                            class: "recharts-line-curve",
-                            id,
-                            clipPath: curveClipPath(),
-                            points: frame().items,
-                            type: merged.type,
-                            layout: layout(),
-                            connectNulls: merged.connectNulls,
-                            strokeDasharray: merged.strokeDasharray,
-                            animationElapsedTime: frame().animationElapsedTime,
-                            isAnimating: drawing().animationActive,
-                            isEntrance: merged.animateNewValues ? frame().isEntrance : false,
-                            visibleLength: drawing().visibleLength,
-                            forwardPathRef,
-                          });
-                          return (
-                            <>
-                              {/* a single point is a lone dot, no line */}
-                              <Show when={frame().items.length > 1}>
-                                <Shape<LineDrawShapeProps, SVGPathElement>
-                                  option={merged.shape}
-                                  DefaultShape={LineDrawShape}
-                                  shapeProps={shapeProps()}
+              {(pts) => {
+                // Created here, so that a Line that was hidden starts with an entrance animation.
+                const previousPointsRef: MutableRef<
+                  ReadonlyArray<LinePointItem> | null | undefined
+                > = { current: null };
+                const animatedLineLength = useAnimatedLineLength();
+                return (
+                  <ZIndexLayer zIndex={merged.zIndex}>
+                    <Layer
+                      class={
+                        merged.class == null ? "recharts-line" : `recharts-line ${merged.class}`
+                      }
+                    >
+                      <Show when={needClip()}>
+                        <defs>
+                          <GraphicalItemClipPath
+                            clipPathId={id}
+                            xAxisId={merged.xAxisId}
+                            yAxisId={merged.yAxisId}
+                          />
+                          <Show when={!dotsClip().clipDot && plotArea()}>
+                            {(area) => (
+                              <clipPath id={`clipPath-dots-${id}`}>
+                                <rect
+                                  x={area().x - dotsClip().dotSize / 2}
+                                  y={area().y - dotsClip().dotSize / 2}
+                                  width={area().width + dotsClip().dotSize}
+                                  height={area().height + dotsClip().dotSize}
                                 />
-                              </Show>
-                              {/* Dots live inside the animation frame (recharts StaticCurve
+                              </clipPath>
+                            )}
+                          </Show>
+                        </defs>
+                      </Show>
+                      <CartesianLabelListContextProvider value={labelContextEntries}>
+                        <AnimatedItems
+                          animationInput={pts()}
+                          animationIdPrefix="recharts-line-"
+                          items={pts()}
+                          previousItemsRef={previousPointsRef}
+                          isAnimationActive={merged.isAnimationActive}
+                          animationBegin={merged.animationBegin}
+                          animationDuration={merged.animationDuration}
+                          animationEasing={merged.animationEasing}
+                          onAnimationStart={handleAnimationStart}
+                          onAnimationEnd={handleAnimationEnd}
+                          animationInterpolateFn={merged.animationInterpolateFn}
+                          animationMatchBy={merged.animationMatchBy}
+                          shouldUpdatePreviousRef={shouldUpdatePreviousRef}
+                          layout={cartesianLayout()}
+                          renderFrame={(frame) => {
+                            const drawing = createMemo(() => {
+                              const { animationElapsedTime } = frame();
+                              // Detect a data change (ref-compare) before measuring the visible
+                              // length, so a mid-animation data swap resumes the dash from the
+                              // furthest length already drawn.
+                              animatedLineLength.markDataChange(untrack(pts));
+                              const animationActive = isAnimating() || animationElapsedTime < 1;
+                              /*
+                               * The final frame (animationElapsedTime=1) renders in the same batch as onAnimationEnd,
+                               * so isAnimating is already false. It must still reach getVisibleLength, or the hook never
+                               * learns that the line is fully drawn and the next data update draws it in again.
+                               */
+                              const lineLength =
+                                animationActive || animationElapsedTime >= 1
+                                  ? animatedLineLength.getVisibleLength(
+                                      animationElapsedTime,
+                                      untrack(totalLength),
+                                    )
+                                  : null;
+                              return {
+                                animationActive,
+                                visibleLength: animationActive ? lineLength : null,
+                              };
+                            });
+                            const shapeProps = (): LineDrawShapeProps => ({
+                              ...svgProps(),
+                              ...eventHandlers(),
+                              fill: "none",
+                              class: "recharts-line-curve",
+                              id,
+                              clipPath: curveClipPath(),
+                              points: frame().items,
+                              type: merged.type,
+                              layout: layout(),
+                              connectNulls: merged.connectNulls,
+                              strokeDasharray: merged.strokeDasharray,
+                              animationElapsedTime: frame().animationElapsedTime,
+                              isAnimating: drawing().animationActive,
+                              isEntrance: merged.animateNewValues ? frame().isEntrance : false,
+                              visibleLength: drawing().visibleLength,
+                              forwardPathRef,
+                            });
+                            return (
+                              <>
+                                {/* a single point is a lone dot, no line */}
+                                <Show when={frame().items.length > 1}>
+                                  <Shape<LineDrawShapeProps, SVGPathElement>
+                                    option={merged.shape}
+                                    DefaultShape={LineDrawShape}
+                                    shapeProps={shapeProps()}
+                                  />
+                                </Show>
+                                {/* Dots live inside the animation frame (recharts StaticCurve
                                 renders them from stepData), so a data-change morph moves
                                 the dots with the curve. */}
-                              <Dots
-                                points={frame().items}
-                                dot={merged.dot}
-                                class="recharts-line-dots"
-                                dotClass="recharts-line-dot"
-                                dataKey={merged.dataKey}
-                                needClip={needClip()}
-                                clipPathId={id}
-                                baseProps={dotBaseProps()}
-                                unthemedColors={unthemedColors()}
-                              />
-                            </>
-                          );
-                        }}
-                      />
-                      <LabelListFromLabelProp label={merged.label} />
-                    </CartesianLabelListContextProvider>
-                  </Layer>
-                  <ActivePoints
-                    activeDot={merged.activeDot}
-                    points={pts()}
-                    mainColor={merged.stroke}
-                    itemDataKey={merged.dataKey}
-                    clipPath={activePointsClipPath()}
-                    themedActiveStyles={themedActiveStyles()}
-                  />
-                </ZIndexLayer>
-              )}
+                                <Dots
+                                  points={frame().items}
+                                  dot={merged.dot}
+                                  class="recharts-line-dots"
+                                  dotClass="recharts-line-dot"
+                                  dataKey={merged.dataKey}
+                                  needClip={needClip()}
+                                  clipPathId={id}
+                                  baseProps={dotBaseProps()}
+                                  unthemedColors={unthemedColors()}
+                                />
+                              </>
+                            );
+                          }}
+                        />
+                        <LabelListFromLabelProp label={merged.label} />
+                      </CartesianLabelListContextProvider>
+                    </Layer>
+                    <ActivePoints
+                      activeDot={merged.activeDot}
+                      points={pts()}
+                      mainColor={merged.stroke}
+                      itemDataKey={merged.dataKey}
+                      clipPath={activePointsClipPath()}
+                      themedActiveStyles={themedActiveStyles()}
+                    />
+                  </ZIndexLayer>
+                );
+              }}
             </Show>
             {/* Provide the item's id + data/axes to children (ErrorBar/LabelList).
               Rendered independently of the points, so that ErrorBar registers and can extend

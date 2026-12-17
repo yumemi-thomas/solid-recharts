@@ -2,8 +2,7 @@
 //
 // MINIMAL PORT — renders the legend into the wrapper via a Portal, dispatches the
 // legend settings + measured size into the store, and positions the wrapper div.
-// Deferred (documented): custom `content` element cloning (a function content is
-// supported), React.memo. Solid deviations: createPortal →
+// A `content` element renders as it is, without the injected props. Solid deviations: createPortal →
 // `<Portal mount>`; useLayoutEffect dispatches → createEffect; hooks return
 // accessors; `className`→`class`, React CSSProperties → JSX.CSSProperties.
 //
@@ -255,10 +254,19 @@ export const Legend = (props: LegendProps): JSX.Element => {
     getUniqPayload(contextPayload() ?? [], merged.payloadUniqBy, defaultUniqBy),
   );
 
-  // Props handed to a function-form `content`. Built as a plain object (spreading
-  // the Solid `merge()` proxy leaks a MERGE_SOURCE symbol and doesn't materialize
-  // keys); reads finalPayload()/chart dims so the enclosing reactive insert re-runs
-  // when the payload populates.
+  // Read once: an inline element is created again on every read of the prop.
+  const content = createMemo(() => props.content);
+  const contentFunction = () => {
+    const value = content();
+    return typeof value === "function" ? value : undefined;
+  };
+  // Deviation: rendered as it is. Solid cannot clone an element to inject the props of the Legend.
+  const contentElement = () => {
+    const value = content();
+    return typeof value === "object" && value != null ? value : undefined;
+  };
+
+  // Props handed to a function-form `content`, which runs again when one of them changes.
   const buildContentProps = (): LegendContentProps => {
     const w = chartWidth() ?? 0;
     const h = chartHeight() ?? 0;
@@ -266,6 +274,7 @@ export const Legend = (props: LegendProps): JSX.Element => {
     const maxWidth = w - (m?.left ?? 0) - (m?.right ?? 0);
     const widthOrHeight = getWidthOrHeight(layout(), merged.height, merged.width, maxWidth);
     return {
+      ...props,
       align: merged.align,
       iconSize: merged.iconSize,
       inactiveColor: merged.inactiveColor,
@@ -273,17 +282,10 @@ export const Legend = (props: LegendProps): JSX.Element => {
       labelStyle: merged.labelStyle,
       layout: layout(),
       verticalAlign: merged.verticalAlign,
-      content: merged.content,
+      content: content(),
       offset: offset(),
-      ...(merged.iconType == null ? {} : { iconType: merged.iconType }),
-      ...(merged.formatter == null ? {} : { formatter: merged.formatter }),
-      ...(merged.onClick == null ? {} : { onClick: merged.onClick }),
-      ...(merged.onMouseEnter == null ? {} : { onMouseEnter: merged.onMouseEnter }),
-      ...(merged.onMouseLeave == null ? {} : { onMouseLeave: merged.onMouseLeave }),
-      ...(wrapperStyle() == null ? {} : { wrapperStyle: wrapperStyle() }),
-      ...(merged.payloadUniqBy == null ? {} : { payloadUniqBy: merged.payloadUniqBy }),
-      ...(merged.portal == null ? {} : { portal: merged.portal }),
-      ...(position() == null ? {} : { position: position() }),
+      position: position(),
+      wrapperStyle: wrapperStyle(),
       ...widthOrHeight,
       margin: m,
       chartWidth: w,
@@ -370,22 +372,27 @@ export const Legend = (props: LegendProps): JSX.Element => {
               />
             </Show>
             <Show
-              when={typeof merged.content === "function" ? merged.content : null}
+              when={contentFunction()}
               fallback={
-                <DefaultLegendContent
-                  payload={finalPayload()}
-                  iconSize={merged.iconSize}
-                  iconType={merged.iconType}
-                  layout={layout()}
-                  align={merged.align}
-                  verticalAlign={merged.verticalAlign}
-                  inactiveColor={merged.inactiveColor}
-                  formatter={merged.formatter}
-                  labelStyle={merged.labelStyle}
-                  onClick={merged.onClick}
-                  onMouseEnter={merged.onMouseEnter}
-                  onMouseLeave={merged.onMouseLeave}
-                />
+                <Show
+                  when={contentElement()}
+                  fallback={
+                    <DefaultLegendContent
+                      {...props}
+                      payload={finalPayload()}
+                      iconSize={merged.iconSize}
+                      iconType={merged.iconType}
+                      layout={layout()}
+                      align={merged.align}
+                      verticalAlign={merged.verticalAlign}
+                      inactiveColor={merged.inactiveColor}
+                      formatter={merged.formatter}
+                      labelStyle={merged.labelStyle}
+                    />
+                  }
+                >
+                  {contentElement()}
+                </Show>
               }
             >
               {(contentFn) => <>{contentFn()(buildContentProps())}</>}

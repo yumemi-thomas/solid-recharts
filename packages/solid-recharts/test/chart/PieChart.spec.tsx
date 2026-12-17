@@ -4,12 +4,7 @@
 // helper is the Solid one; `flush()` after render because the Pie registers via
 // an effect and computes sectors from the store. Active-shape interactions use
 // `fireEvent.mouseEnter`/`mouseLeave` + `flush()` (recharts uses mouseOver/mouseOut).
-//
-// PERMANENT-N/A (omitted): render-count assertions (`toHaveBeenCalledTimes` tied to
-// React's render model); the `recharts-active-shape` default-class probe combined
-// with `.recharts-active-shape` click bubbling (chart-level onClick payload depends
-// on the unported PieChart-level mouse-state forwarding); reselect reference checks.
-import { describe, expect, it, test, vi } from "vitest";
+import { describe, expect, it, test, vi, type Mock } from "vitest";
 import { flush, For } from "solid-js";
 import { Cell, Label, Legend, Pie, PieChart, Sector, Tooltip } from "../../src";
 import type { Props as LabelProps } from "../../src/component/Label";
@@ -27,6 +22,9 @@ import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { selectDisplayedData, selectPieLegend } from "../../src/state/selectors/pieSelectors";
 import { render, fireEvent } from "@solidjs/testing-library";
 import { PageData } from "../_data";
+import { click, hover, unhover } from "../helper/userActions";
+import { assertNotNull } from "../helper/assertNotNull";
+import type { JSX } from "@solidjs/web";
 
 const SECTOR_SELECTOR = ".recharts-pie-sector path.recharts-sector";
 
@@ -719,6 +717,17 @@ describe("<PieChart />", () => {
         ]);
       });
 
+      test("Legend payload dataKey matches the Pie dataKey prop", () => {
+        const { spy } = renderIssueTestCase((state) =>
+          selectPieLegend(state, "issue-pie", undefined),
+        );
+        const payload = spy.mock.lastCall?.[0];
+        expect(payload).toBeDefined();
+        payload?.forEach((entry: { dataKey: unknown }) => {
+          expect(entry.dataKey).toBe("visits");
+        });
+      });
+
       test("Legend payload should contain dataKey even when dataKey is a function", () => {
         const dataKeyFn = (d: { browser: string; visits: number }): number => d.visits;
         const renderFnTestCase = createSelectorTestCase((props) => (
@@ -784,6 +793,126 @@ describe("<PieChart />", () => {
 
     expect(container.querySelectorAll(".recharts-tooltip-wrapper")).toHaveLength(1);
     expect(container.querySelectorAll(".recharts-default-tooltip")).toHaveLength(1);
+  });
+
+  describe("mouse events", () => {
+    const getPieChart =
+      (eventProps: { onClick?: Mock; onMouseEnter?: Mock; onMouseLeave?: Mock }) =>
+      (): JSX.Element => {
+        return (
+          <PieChart width={800} height={400} {...eventProps} throttledEvents={["mouseenter"]}>
+            <Pie
+              dataKey="value"
+              isAnimationActive={false}
+              data={data}
+              cx={200}
+              cy={200}
+              outerRadius={80}
+              fill="#ff7300"
+              label
+            />
+          </PieChart>
+        );
+      };
+
+    test("click on Sector should invoke onClick callback", () => {
+      const onClick = vi.fn();
+
+      const { container } = rechartsTestRender(getPieChart({ onClick }));
+      const sectors = container.querySelectorAll(".recharts-sector");
+      const sector = sectors[2];
+      assertNotNull(sector);
+
+      expect(onClick).toHaveBeenCalledTimes(0);
+      hover(sector);
+      const activeShape = container.querySelector(".recharts-layer .recharts-active-shape");
+      assertNotNull(activeShape);
+      click(activeShape);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onClick).toHaveBeenCalledTimes(1);
+      expect(onClick).toHaveBeenLastCalledWith(
+        {
+          activeCoordinate: {
+            x: 165.08751071020006,
+            y: 207.64446567223055,
+          },
+          activeDataKey: "value",
+          activeIndex: "2",
+          activeLabel: 2,
+          activeTooltipIndex: "2",
+          isTooltipActive: true,
+        },
+        // second argument is the event
+        expect.any(Object),
+      );
+    });
+
+    test("onMouseEnter Sector should invoke onMouseEnter callback", () => {
+      const onMouseEnter = vi.fn();
+
+      const { container } = rechartsTestRender(getPieChart({ onMouseEnter }));
+      const sectors = container.querySelectorAll(".recharts-sector");
+      const sector = sectors[2];
+      assertNotNull(sector);
+
+      expect(onMouseEnter).toHaveBeenCalledTimes(0);
+      hover(sector);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onMouseEnter).toHaveBeenCalledTimes(1);
+      const firstArg = onMouseEnter.mock.calls[0]?.[0];
+      expect(firstArg).toEqual({
+        activeCoordinate: {
+          x: 165.08751071020006,
+          y: 207.64446567223055,
+        },
+        activeDataKey: "value",
+        activeIndex: "2",
+        activeLabel: 2,
+        activeTooltipIndex: "2",
+        isTooltipActive: true,
+      });
+    });
+
+    test("onMouseLeave Sector should invoke onMouseLeave callback", () => {
+      const onMouseLeave = vi.fn();
+
+      const { container } = rechartsTestRender(getPieChart({ onMouseLeave }));
+      const sectors = container.querySelectorAll(".recharts-sector");
+      const sector = sectors[2];
+      assertNotNull(sector);
+
+      hover(sector);
+      expect(onMouseLeave).toHaveBeenCalledTimes(0);
+      const activeShape = container.querySelector(".recharts-layer .recharts-active-shape");
+      assertNotNull(activeShape);
+      unhover(activeShape);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onMouseLeave).toHaveBeenCalledTimes(1);
+      hover(activeShape);
+      unhover(activeShape);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onMouseLeave).toHaveBeenCalledTimes(2);
+      expect(onMouseLeave).toHaveBeenLastCalledWith(
+        {
+          activeCoordinate: { x: 165.08751071020006, y: 207.64446567223055 },
+          activeDataKey: undefined,
+          activeIndex: null,
+          activeLabel: undefined,
+          activeTooltipIndex: null,
+          isTooltipActive: false,
+        },
+        // second argument is the event
+        expect.any(Object),
+      );
+    });
   });
 
   describe("PieChart layout context", () => {

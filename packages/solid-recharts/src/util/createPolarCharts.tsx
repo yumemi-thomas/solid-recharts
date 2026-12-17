@@ -5,19 +5,64 @@ import type { JSX } from "@solidjs/web";
 import { RadialBarChart as OriginalRadialBarChart } from "../chart/RadialBarChart";
 import { RadarChart as OriginalRadarChart } from "../chart/RadarChart";
 import { PieChart as OriginalPieChart } from "../chart/PieChart";
+import type { PolarAngleAxisProps } from "../polar/PolarAngleAxis";
+import type { PolarRadiusAxisProps } from "../polar/PolarRadiusAxis";
+import type { RadialBarProps } from "../polar/RadialBar";
+import type { RadarProps } from "../polar/Radar";
+import type { PieProps } from "../polar/Pie";
+import type { TooltipProps } from "../component/Tooltip";
+import type { NameType, ValueType } from "../component/DefaultTooltipContent";
 import type { PolarChartProps } from "./types";
 
 type Component<P> = (props: P) => JSX.Element;
 type ChartComponent<TData> = Component<Omit<PolarChartProps<TData>, "layout">>;
 
-export type TypedCentricChartContext<TData, _TCategorical, _TNumerical, TComponents> = {
+export type TypedCentricChartContext<TData, TCategorical, TNumerical, TComponents> = {
   RadarChart: ChartComponent<TData>;
-} & Omit<TComponents, "RadialBar" | "RadialBarChart" | "Pie" | "PieChart">;
+} & Omit<
+  {
+    [K in keyof TComponents]: K extends "PolarAngleAxis"
+      ? Component<PolarAngleAxisProps<TData, TCategorical>>
+      : K extends "PolarRadiusAxis"
+        ? Component<PolarRadiusAxisProps<TData, TNumerical>>
+        : K extends "RadialBar"
+          ? Component<RadialBarProps<TData, TNumerical>>
+          : K extends "Radar"
+            ? Component<RadarProps<TData, TNumerical>>
+            : K extends "Pie"
+              ? Component<PieProps<TData, TNumerical>>
+              : K extends "Tooltip"
+                ? Component<
+                    TooltipProps<Extract<TNumerical, ValueType>, Extract<keyof TData, NameType>>
+                  >
+                : TComponents[K];
+  },
+  "RadialBar" | "RadialBarChart" | "Pie" | "PieChart"
+>;
 
-export type TypedRadialChartContext<TData, _TCategorical, _TNumerical, TComponents> = {
+export type TypedRadialChartContext<TData, TCategorical, TNumerical, TComponents> = {
   RadialBarChart: ChartComponent<TData>;
   PieChart: ChartComponent<TData>;
-} & Omit<TComponents, "Radar" | "RadarChart">;
+} & Omit<
+  {
+    [K in keyof TComponents]: K extends "PolarAngleAxis"
+      ? Component<PolarAngleAxisProps<TData, TNumerical>>
+      : K extends "PolarRadiusAxis"
+        ? Component<PolarRadiusAxisProps<TData, TCategorical>>
+        : K extends "RadialBar"
+          ? Component<RadialBarProps<TData, TNumerical>>
+          : K extends "Radar"
+            ? Component<RadarProps<TData, TNumerical>>
+            : K extends "Pie"
+              ? Component<PieProps<TData, TNumerical>>
+              : K extends "Tooltip"
+                ? Component<
+                    TooltipProps<Extract<TNumerical, ValueType>, Extract<keyof TData, NameType>>
+                  >
+                : TComponents[K];
+  },
+  "Radar" | "RadarChart"
+>;
 
 export type NoRadial<T> = "RadialBar" extends keyof T
   ? never
@@ -42,15 +87,20 @@ export type NoCentric<T> = "Radar" extends keyof T
  *
  * @since 3.8
  */
-export function createCentricChart<TData, TCategorical = string, TNumerical = number>() {
-  return function withComponents<TComponents extends Record<string, unknown>>(
+export function createCentricChart<TData, TCategorical = string, TNumerical = number>(): <
+  TComponents extends Record<string, unknown>,
+>(
+  components: NoRadial<TComponents>,
+) => TypedCentricChartContext<TData, TCategorical, TNumerical, TComponents>;
+export function createCentricChart<TData>() {
+  return <TComponents extends Record<string, unknown>>(
     components: NoRadial<TComponents>,
-  ): TypedCentricChartContext<TData, TCategorical, TNumerical, TComponents> {
-    const RadarChart: ChartComponent<TData> = (props) => (
+  ): object => ({
+    RadarChart: (props: Omit<PolarChartProps<TData>, "layout">) => (
       <OriginalRadarChart {...props} layout="centric" />
-    );
-    return Object.assign({ RadarChart }, components);
-  };
+    ),
+    ...components,
+  });
 }
 
 /**
@@ -60,16 +110,21 @@ export function createCentricChart<TData, TCategorical = string, TNumerical = nu
  *
  * @since 3.8
  */
-export function createRadialChart<TData, TCategorical = string, TNumerical = number>() {
-  return function withComponents<TComponents extends Record<string, unknown>>(
+export function createRadialChart<TData, TCategorical = string, TNumerical = number>(): <
+  TComponents extends Record<string, unknown>,
+>(
+  components: NoCentric<TComponents>,
+) => TypedRadialChartContext<TData, TCategorical, TNumerical, TComponents>;
+export function createRadialChart<TData>() {
+  return <TComponents extends Record<string, unknown>>(
     components: NoCentric<TComponents>,
-  ): TypedRadialChartContext<TData, TCategorical, TNumerical, TComponents> {
-    const RadialBarChart: ChartComponent<TData> = (props) => (
+  ): object => ({
+    RadialBarChart: (props: Omit<PolarChartProps<TData>, "layout">) => (
       <OriginalRadialBarChart {...props} layout="radial" />
-    );
-    const PieChart: ChartComponent<TData> = (props) => (
+    ),
+    PieChart: (props: Omit<PolarChartProps<TData>, "layout">) => (
       <OriginalPieChart {...props} layout="radial" />
-    );
-    return Object.assign({ RadialBarChart, PieChart }, components);
-  };
+    ),
+    ...components,
+  });
 }

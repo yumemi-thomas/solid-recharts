@@ -5,11 +5,7 @@
 // duplicate-category, ifOverflow="extendDomain", the Redux settings report
 // (with/without segment), and event handlers.
 //
-// Reclassified (removed, blocked on source work): the Brush-panorama case
-// ("should render two ReferenceLines in a Brush panorama") — ReferenceLine does
-// not render inside a panorama in the port (only the two root lines appear), and
-// selectAxisRangeWithReverse(..., isPanorama=true) returns [0,0] without updating.
-// Going green requires wiring the panorama scale/range for ReferenceLine in src.
+// The Brush-panorama case lives in ReferenceLine.panorama.spec.tsx.
 //
 // Solid deviations (documented):
 //  - React render → Solid `render(() => …)` thunk + `flush()`.

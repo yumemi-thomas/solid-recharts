@@ -121,7 +121,7 @@ describe.each(["Line", "Area"] as const)("%s lazy label entries", (series) => {
     expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
   });
 
-  it("builds entries when nested consumers mount and shares them across consumers", () => {
+  it("builds entries when nested consumers mount and shares them across consumers and remounts", () => {
     const mocked = createPoints();
     const { readValue, payload } = mocked;
     mockPoints(mocked);
@@ -155,6 +155,19 @@ describe.each(["Line", "Area"] as const)("%s lazy label entries", (series) => {
       fill: undefined,
     });
     expect(entry.payload).toBe(payload);
+    expect(
+      valueAccessor.mock.calls
+        .filter(([, index]) => index === 0)
+        .every(([received]) => received === entry),
+    ).toBe(true);
+
+    setConsumers([]);
+    flush();
+    expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+    setConsumers([1, 2]);
+    flush();
+    expect(container.querySelectorAll(".recharts-label")).toHaveLength(4);
+    expect(readValue).toHaveBeenCalledTimes(1);
     expect(
       valueAccessor.mock.calls
         .filter(([, index]) => index === 0)

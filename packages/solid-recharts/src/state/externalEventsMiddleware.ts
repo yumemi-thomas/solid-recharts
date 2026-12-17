@@ -1,6 +1,7 @@
 // Ported from recharts 3.8.1 src/state/externalEventsMiddleware.ts (commit 7a23854).
 //
 // Solid rewrite: redux listener middleware → `dispatchExternalEvent(store, payload)`.
+import { flush } from "solid-js";
 import { createEventProxy } from "../util/createEventProxy";
 import type { CategoricalChartFunc } from "../chart/types";
 import type { MouseHandlerDataParam } from "../synchronisation/types";
@@ -85,6 +86,8 @@ export function dispatchExternalEvent<E extends Event & { currentTarget: unknown
       }
 
       const { invoke } = latestAction;
+      // Commit what this event wrote to the tooltip state: the handler receives that state.
+      flush();
       const currentState = store.state;
       const tooltipEventType = selectTooltipEventType(
         currentState,

@@ -33,9 +33,17 @@ import {
   selectActiveTooltipGraphicalItemId,
   selectTooltipAxisTicks,
   selectTooltipDataKey,
+  selectTooltipInteractionState,
 } from "../state/selectors/tooltipSelectors";
 import { selectChartLayout, useViewBox } from "../context/chartLayoutContext";
-import { Coordinate, TickItem, TooltipEventType } from "../util/types";
+import type {
+  CartesianViewBoxRequired,
+  Coordinate,
+  LayoutType,
+  TickItem,
+  TooltipEventType,
+} from "../util/types";
+import { shallowEqual } from "../util/ShallowEqual";
 import { TooltipTrigger } from "../chart/types";
 import { TooltipIndex, TooltipSyncState } from "../state/tooltipSlice";
 import { ActiveLabel, MouseHandlerDataParam } from "./types";
@@ -53,185 +61,207 @@ const inactiveSyncState: TooltipSyncState = {
   graphicalItemId: undefined,
 };
 
-/** The order in which the synchronised charts were mounted, by their event emitter symbol. */
-const chartMountOrders = new Map<symbol, number>();
-let mountedCharts = 0;
-const takeMountOrder = (): number => {
-  mountedCharts += 1;
-  return mountedCharts;
+/** The wrapper elements of the charts that listen to tooltip events, by their event emitter symbol. */
+const chartElements = new Map<symbol, () => HTMLElement | null>();
+
+/** React runs the effects of one commit in tree order, for which the document order stands in. */
+function isEarlierInDocument(emitter: symbol, element: HTMLElement | null): boolean {
+  const getEmitterElement = chartElements.get(emitter);
+  const emitterElement = getEmitterElement && untrack(getEmitterElement);
+  return (
+    emitterElement != null &&
+    element != null &&
+    // strictly: a removed chart is "disconnected" as well, and React cleans up removed trees first
+    emitterElement.compareDocumentPosition(element) === Node.DOCUMENT_POSITION_FOLLOWING
+  );
+}
+
+type ListenerInputs = {
+  mySyncId: SyncId | undefined;
+  myEventEmitter: symbol | undefined;
+  syncMethod: ReturnType<typeof selectSyncMethod>;
+  tooltipTicks: ReadonlyArray<TickItem> | undefined;
+  layout: LayoutType;
+  box: CartesianViewBoxRequired | undefined;
 };
+
+function areListenerInputsEqual(a: ListenerInputs, b: ListenerInputs): boolean {
+  // The view box is a new object on every read, all the others are stable.
+  return (
+    shallowEqual({ ...a, box: undefined }, { ...b, box: undefined }) && shallowEqual(a.box, b.box)
+  );
+}
 
 /**
  * Listens for tooltip sync events from other charts and writes the appropriate
  * sync interaction state based on this chart's `syncMethod`. Mirrors recharts'
  * `useTooltipSyncEventsListener` 1:1.
  */
-function useTooltipSyncEventsListener(store: RechartsStore): void {
+function useTooltipSyncEventsListener(
+  store: RechartsStore,
+  element: () => HTMLElement | null,
+): void {
   const viewBox = useViewBox();
-  const mountOrder = takeMountOrder();
   // A write is visible from the next flush, so this differs from the token of the current
   // subscription for as long as the effects that run together with it.
   const [settledSubscription, setSettledSubscription] = createSignal<symbol | undefined>(undefined);
 
-  createEffect(
-    () => {
-      const mySyncId = selectSyncId(store.state);
-      const myEventEmitter = selectEventEmitter(store.state);
-      const syncMethod = selectSyncMethod(store.state);
-      const tooltipTicks = selectTooltipAxisTicks(store.state);
-      const layout = selectChartLayout(store.state);
-      const box = viewBox();
-      return { mySyncId, myEventEmitter, syncMethod, tooltipTicks, layout, box };
-    },
-    ({ mySyncId, myEventEmitter, syncMethod, tooltipTicks, layout, box }) => {
-      if (mySyncId == null) {
-        // Not synchronised with any other chart — nothing to listen for.
+  const listenerInputs = (): ListenerInputs => ({
+    mySyncId: selectSyncId(store.state),
+    myEventEmitter: selectEventEmitter(store.state),
+    syncMethod: selectSyncMethod(store.state),
+    tooltipTicks: selectTooltipAxisTicks(store.state),
+    layout: selectChartLayout(store.state),
+    box: viewBox(),
+  });
+
+  createEffect(listenerInputs, (subscribedInputs) => {
+    const { mySyncId, myEventEmitter } = subscribedInputs;
+    if (mySyncId == null) {
+      // Not synchronised with any other chart — nothing to listen for.
+      return;
+    }
+
+    const listener = (incomingSyncId: SyncId, payload: TooltipSyncState, emitter: symbol): void => {
+      if (myEventEmitter === emitter) {
+        // Don't react to our own emissions.
+        return;
+      }
+      const inputs = untrack(listenerInputs);
+      if (inputs.mySyncId !== incomingSyncId) {
+        // Not for this chart.
+        return;
+      }
+      /*
+       * React runs the cleanups of all effects of a commit before its effects. So when this chart changes
+       * in the same commit, it is unsubscribed while the charts before it send their events, and it has
+       * its new ticks when the charts after it do. Solid replaces each subscription in its own turn.
+       */
+      const isResubscribing =
+        untrack(settledSubscription) !== subscription ||
+        !areListenerInputsEqual(inputs, subscribedInputs);
+      if (isResubscribing && isEarlierInDocument(emitter, untrack(element))) {
+        return;
+      }
+      const { syncMethod, tooltipTicks, layout, box } = inputs;
+
+      // Source deactivation (mouseLeave) clears state for ALL sync methods,
+      // including sourceViewBox so emission can resume.
+      if (payload.active === false) {
+        store.actions.tooltip.setSyncInteraction(inactiveSyncState);
         return;
       }
 
-      const listener = (
-        incomingSyncId: SyncId,
-        payload: TooltipSyncState,
-        emitter: symbol,
-      ): void => {
-        if (myEventEmitter === emitter) {
-          // Don't react to our own emissions.
-          return;
-        }
-        if (mySyncId !== incomingSyncId) {
-          // Not for this chart.
-          return;
-        }
-        /*
-         * React runs the cleanups of all effects before it runs the effects, in mount order. So when both
-         * charts change in the same commit, a chart mounted earlier sends its event while this one is
-         * unsubscribed. Solid subscribes first and sends after, so the event has to be ignored here.
-         */
-        if (
-          untrack(settledSubscription) !== subscription &&
-          (chartMountOrders.get(emitter) ?? mountOrder) < mountOrder
-        ) {
-          return;
-        }
-
-        // Source deactivation (mouseLeave) clears state for ALL sync methods,
-        // including sourceViewBox so emission can resume.
-        if (payload.active === false) {
-          store.actions.tooltip.setSyncInteraction(inactiveSyncState);
-          return;
-        }
-
-        if (syncMethod === "index") {
-          if (box && payload.coordinate && payload.sourceViewBox) {
-            const { coordinate } = payload;
-            const { x, y } = coordinate;
-            const {
-              x: sourceX,
-              y: sourceY,
-              width: sourceWidth,
-              height: sourceHeight,
-            } = payload.sourceViewBox;
-            const scaledCoordinate: Coordinate = {
-              ...coordinate,
-              x: box.x + (sourceWidth ? (x - sourceX) / sourceWidth : 0) * box.width,
-              y: box.y + (sourceHeight ? (y - sourceY) / sourceHeight : 0) * box.height,
-            };
-
-            // Scaling alone assumes that both charts place the same index at the same relative
-            // position. That is not true when the axes have different scales - for example LineChart
-            // puts points on the edges of the plot area, while BarChart puts them in the middle of
-            // each band. So along the tooltip axis, snap to where this chart renders the index.
-            const tickAtIndex = tooltipTicks?.find(
-              (tick) => String(tick.index) === String(payload.index),
-            );
-            if (tickAtIndex != null) {
-              if (layout === "horizontal") {
-                scaledCoordinate.x = tickAtIndex.coordinate;
-              } else if (layout === "vertical") {
-                scaledCoordinate.y = tickAtIndex.coordinate;
-              }
-            }
-            store.actions.tooltip.setSyncInteraction({
-              ...payload,
-              coordinate: scaledCoordinate,
-            });
-          } else {
-            store.actions.tooltip.setSyncInteraction(payload);
-          }
-          return;
-        }
-
-        if (tooltipTicks == null) {
-          // 'value'/function need ticks.
-          return;
-        }
-
-        let activeTick: TickItem | undefined;
-        if (typeof syncMethod === "function") {
-          const syncMethodParam: MouseHandlerDataParam = {
-            activeTooltipIndex: payload.index == null ? undefined : Number(payload.index),
-            isTooltipActive: payload.active,
-            activeIndex: payload.index == null ? undefined : Number(payload.index),
-            activeLabel: payload.label,
-            activeDataKey: payload.dataKey,
-            activeCoordinate: payload.coordinate,
+      if (syncMethod === "index") {
+        if (box && payload.coordinate && payload.sourceViewBox) {
+          const { coordinate } = payload;
+          const { x, y } = coordinate;
+          const {
+            x: sourceX,
+            y: sourceY,
+            width: sourceWidth,
+            height: sourceHeight,
+          } = payload.sourceViewBox;
+          const scaledCoordinate: Coordinate = {
+            ...coordinate,
+            x: box.x + (sourceWidth ? (x - sourceX) / sourceWidth : 0) * box.width,
+            y: box.y + (sourceHeight ? (y - sourceY) / sourceHeight : 0) * box.height,
           };
-          const activeTooltipIndex = syncMethod(tooltipTicks, syncMethodParam);
-          activeTick = tooltipTicks[activeTooltipIndex];
-        } else if (syncMethod === "value") {
-          activeTick = tooltipTicks.find((tick) => String(tick.value) === payload.label);
-        }
 
-        const { coordinate } = payload;
-        if (coordinate == null || box == null) {
-          store.actions.tooltip.setSyncInteraction(inactiveSyncState);
-          return;
-        }
-
-        if (activeTick == null) {
-          // No matching tick (sparse data): hide locally but KEEP sourceViewBox so
-          // the emission guard still sees us as "receiving" (no counter-cascade).
+          // Scaling alone assumes that both charts place the same index at the same relative
+          // position. That is not true when the axes have different scales - for example LineChart
+          // puts points on the edges of the plot area, while BarChart puts them in the middle of
+          // each band. So along the tooltip axis, snap to where this chart renders the index.
+          const tickAtIndex = tooltipTicks?.find(
+            (tick) => String(tick.index) === String(payload.index),
+          );
+          if (tickAtIndex != null) {
+            if (layout === "horizontal") {
+              scaledCoordinate.x = tickAtIndex.coordinate;
+            } else if (layout === "vertical") {
+              scaledCoordinate.y = tickAtIndex.coordinate;
+            }
+          }
           store.actions.tooltip.setSyncInteraction({
-            ...inactiveSyncState,
-            sourceViewBox: payload.sourceViewBox,
+            ...payload,
+            coordinate: scaledCoordinate,
           });
-          return;
+        } else {
+          store.actions.tooltip.setSyncInteraction(payload);
         }
-
-        const validateChartX = Math.min(coordinate.x, box.x + box.width);
-        const validateChartY = Math.min(coordinate.y, box.y + box.height);
-        const activeCoordinate: Coordinate = {
-          x: layout === "horizontal" ? activeTick.coordinate : validateChartX,
-          y: layout === "horizontal" ? validateChartY : activeTick.coordinate,
-        };
-
-        store.actions.tooltip.setSyncInteraction({
-          active: payload.active,
-          coordinate: activeCoordinate,
-          dataKey: payload.dataKey,
-          index: String(activeTick.index),
-          label: payload.label,
-          sourceViewBox: payload.sourceViewBox,
-          graphicalItemId: payload.graphicalItemId,
-        });
-      };
-
-      const subscription = Symbol("tooltip sync subscription");
-      setSettledSubscription(subscription);
-      if (myEventEmitter != null) {
-        chartMountOrders.set(myEventEmitter, mountOrder);
+        return;
       }
-      syncEventCenter.on(TOOLTIP_SYNC_EVENT, listener);
-      // The effect (apply) callback is a leaf scope — return cleanup, don't call
-      // onCleanup (which would warn NO_OWNER_CLEANUP). Runs before the next apply.
-      return () => {
-        syncEventCenter.off(TOOLTIP_SYNC_EVENT, listener);
-        if (myEventEmitter != null) {
-          chartMountOrders.delete(myEventEmitter);
-        }
+
+      if (tooltipTicks == null) {
+        // 'value'/function need ticks.
+        return;
+      }
+
+      let activeTick: TickItem | undefined;
+      if (typeof syncMethod === "function") {
+        const syncMethodParam: MouseHandlerDataParam = {
+          activeTooltipIndex: payload.index == null ? undefined : Number(payload.index),
+          isTooltipActive: payload.active,
+          activeIndex: payload.index == null ? undefined : Number(payload.index),
+          activeLabel: payload.label,
+          activeDataKey: payload.dataKey,
+          activeCoordinate: payload.coordinate,
+        };
+        const activeTooltipIndex = syncMethod(tooltipTicks, syncMethodParam);
+        activeTick = tooltipTicks[activeTooltipIndex];
+      } else if (syncMethod === "value") {
+        activeTick = tooltipTicks.find((tick) => String(tick.value) === payload.label);
+      }
+
+      const { coordinate } = payload;
+      if (coordinate == null || box == null) {
+        store.actions.tooltip.setSyncInteraction(inactiveSyncState);
+        return;
+      }
+
+      if (activeTick == null) {
+        // No matching tick (sparse data): hide locally but KEEP sourceViewBox so
+        // the emission guard still sees us as "receiving" (no counter-cascade).
+        store.actions.tooltip.setSyncInteraction({
+          ...inactiveSyncState,
+          sourceViewBox: payload.sourceViewBox,
+        });
+        return;
+      }
+
+      const validateChartX = Math.min(coordinate.x, box.x + box.width);
+      const validateChartY = Math.min(coordinate.y, box.y + box.height);
+      const activeCoordinate: Coordinate = {
+        x: layout === "horizontal" ? activeTick.coordinate : validateChartX,
+        y: layout === "horizontal" ? validateChartY : activeTick.coordinate,
       };
-    },
-  );
+
+      store.actions.tooltip.setSyncInteraction({
+        active: payload.active,
+        coordinate: activeCoordinate,
+        dataKey: payload.dataKey,
+        index: String(activeTick.index),
+        label: payload.label,
+        sourceViewBox: payload.sourceViewBox,
+        graphicalItemId: payload.graphicalItemId,
+      });
+    };
+
+    const subscription = Symbol("tooltip sync subscription");
+    setSettledSubscription(subscription);
+    if (myEventEmitter != null) {
+      chartElements.set(myEventEmitter, element);
+    }
+    syncEventCenter.on(TOOLTIP_SYNC_EVENT, listener);
+    // The effect (apply) callback is a leaf scope — return cleanup, don't call
+    // onCleanup (which would warn NO_OWNER_CLEANUP). Runs before the next apply.
+    return () => {
+      syncEventCenter.off(TOOLTIP_SYNC_EVENT, listener);
+      if (myEventEmitter != null) {
+        chartElements.delete(myEventEmitter);
+      }
+    };
+  });
 }
 
 /**
@@ -273,8 +303,10 @@ function useBrushSyncEventsListener(store: RechartsStore): void {
  * Wires this chart up to RECEIVE synchronisation events from other charts.
  * Creates the chart's event-emitter symbol (used to ignore its own emissions)
  * and registers the tooltip + brush listeners. No-op outside a chart.
+ *
+ * @param element the chart wrapper
  */
-export function useSynchronisedEventsFromOtherCharts(): void {
+export function useSynchronisedEventsFromOtherCharts(element: () => HTMLElement | null): void {
   const store = useAppStore();
   if (store == null) {
     return;
@@ -288,7 +320,7 @@ export function useSynchronisedEventsFromOtherCharts(): void {
     () => undefined,
     () => store.actions.options.createEventEmitter(),
   );
-  useTooltipSyncEventsListener(store);
+  useTooltipSyncEventsListener(store, element);
   useBrushSyncEventsListener(store);
 }
 
@@ -326,6 +358,7 @@ export function useTooltipChartSynchronisation(
   // fresh object each compute, so the effect can re-run with an unchanged payload
   // — guard against emitting an identical sync state twice in a row.
   let lastEmitted: string | undefined;
+  let lastDefaultIndexSources: ReadonlyArray<unknown> = [];
   let lastSyncId: SyncId | undefined;
   // Where the active tooltip was sent that other charts still show. Undefined if there is none.
   let activeElsewhere: { syncId: SyncId; emitter: symbol } | undefined;
@@ -368,9 +401,24 @@ export function useTooltipChartSynchronisation(
         sourceViewBox: box == null ? undefined : { ...box },
         graphicalItemId: selectActiveTooltipGraphicalItemId(store.state),
       };
-      return { eventEmitterSymbol, syncId, isReceivingSynchronisation, payload };
+      // Without an interaction the coordinate comes from `defaultIndex`. recharts then makes a new one,
+      // and sends it, whenever one of these changes, even if it ends up in the same place.
+      const isFromDefaultIndex =
+        rawCoordinate != null &&
+        selectTooltipInteractionState(store.state, tooltipEventType(), trigger(), undefined)
+          .coordinate == null;
+      const defaultIndexSources = isFromDefaultIndex
+        ? [selectTooltipAxisTicks(store.state), store.state.tooltip.tooltipItemPayloads]
+        : [];
+      return {
+        eventEmitterSymbol,
+        syncId,
+        isReceivingSynchronisation,
+        payload,
+        defaultIndexSources,
+      };
     },
-    ({ eventEmitterSymbol, syncId, isReceivingSynchronisation, payload }) => {
+    ({ eventEmitterSymbol, syncId, isReceivingSynchronisation, payload, defaultIndexSources }) => {
       if (syncId !== lastSyncId) {
         // Charts of another syncId have not seen the last event.
         deactivateElsewhere();
@@ -397,10 +445,14 @@ export function useTooltipChartSynchronisation(
       // Dedupe identical consecutive emissions (see lastEmitted note above). The
       // payload is already a plain snapshot, so stringifying it here is safe.
       const fingerprint = JSON.stringify(payload);
-      if (fingerprint === lastEmitted) {
+      if (
+        fingerprint === lastEmitted &&
+        shallowEqual(defaultIndexSources, lastDefaultIndexSources)
+      ) {
         return;
       }
       lastEmitted = fingerprint;
+      lastDefaultIndexSources = defaultIndexSources;
       activeElsewhere = payload.active ? { syncId, emitter: eventEmitterSymbol } : undefined;
       syncEventCenter.emit(TOOLTIP_SYNC_EVENT, syncId, payload, eventEmitterSymbol);
     },

@@ -8,12 +8,12 @@
  *
  * The update-animation path (`isUpdateAnimationActive`) is WIRED, mirroring the
  * Rectangle port: JavascriptAnimate keyed on a geometry animationId, per-frame
- * geometry interpolation from prev-value closures, and the strokeDasharray
+ * geometry interpolation from the last drawn frame, and the strokeDasharray
  * fade-in driven by a CSS transition. It defaults to false, so the common path
  * stays the static shape.
  */
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { createEffect, createSignal, Show, omit, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, Show, omit, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
@@ -87,6 +87,14 @@ export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
   const lowerWidth = (): number => props.lowerWidth ?? 0;
   const height = (): number => props.height ?? 0;
 
+  const geometry = () => ({
+    x: x(),
+    y: y(),
+    upperWidth: upperWidth(),
+    lowerWidth: lowerWidth(),
+    height: height(),
+  });
+
   const valid = (): boolean =>
     !(
       x() !== +x() ||
@@ -115,47 +123,45 @@ export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
   const measurePath = (el: SVGPathElement): void => {
     pathEl = el;
   };
-  createEffect(
-    () => ({
-      x: x(),
-      y: y(),
-      upperWidth: upperWidth(),
-      lowerWidth: lowerWidth(),
-      height: height(),
-    }),
-    () => {
-      if (pathEl?.getTotalLength == null) {
-        return;
-      }
-      let len = 0;
-      try {
-        len = pathEl.getTotalLength();
-      } catch {
-        return; // getTotalLength can throw on detached/empty paths — keep the last value.
-      }
-      if (len) {
-        setTotalLength(len);
-      }
-    },
-  );
+  createEffect(geometry, () => {
+    if (pathEl?.getTotalLength == null) {
+      return;
+    }
+    let len = 0;
+    try {
+      len = pathEl.getTotalLength();
+    } catch {
+      return; // getTotalLength can throw on detached/empty paths — keep the last value.
+    }
+    if (len) {
+      setTotalLength(len);
+    }
+  });
 
-  const animationId = useAnimationId(
-    () => ({
-      x: x(),
-      y: y(),
-      upperWidth: upperWidth(),
-      lowerWidth: lowerWidth(),
-      height: height(),
-    }),
-    "trapezoid-",
-  );
+  const animationId = useAnimationId(geometry, "trapezoid-");
 
-  // Seed prev-values without a tracked top-level read (untrack avoids STRICT_READ).
-  let prevUpperWidth = untrack(upperWidth);
-  let prevLowerWidth = untrack(lowerWidth);
-  let prevHeight = untrack(height);
-  let prevX = untrack(x);
-  let prevY = untrack(y);
+  // The geometry of the last drawn frame. A new animation starts from it.
+  let previous = untrack(geometry);
+
+  const animatedStyle = (t: number): JSX.CSSProperties => {
+    const length = totalLength();
+    const easing = animationEasing();
+    const dashes: JSX.CSSProperties =
+      t > 0
+        ? {
+            transition: getTransitionVal(
+              ["strokeDasharray"],
+              animationDuration(),
+              typeof easing === "string" ? easing : "ease",
+            ),
+            "stroke-dasharray": `${length}px ${length}px`,
+          }
+        : { "stroke-dasharray": `0px ${length === -1 ? 1 : length}px` };
+    // `props.style` may be a string in Solid JSX; only merge object styles.
+    return typeof props.style === "object" && props.style != null
+      ? { ...dashes, ...props.style }
+      : dashes;
+  };
 
   const restStatic = omit(props, "class");
   const restAnimated = omit(props, "class", "style");
@@ -180,77 +186,54 @@ export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
       <Show when={valid()}>
         <g>
           <Show when={isUpdateAnimationActive()} fallback={staticPath()}>
-            {/* Keyed on animationId: a geometry change → new id → this recreates
-              the JavascriptAnimate, restarting the animation from the (updated)
-              prev values — the Solid equivalent of recharts' key={animationId}. */}
+            {/* Keyed on animationId: new geometry gives a new id, and that starts a new animation. */}
             <Show when={animationId()} keyed>
-              {(animId) => (
-                <JavascriptAnimate
-                  animationId={animId}
-                  canBegin={totalLength() > 0}
-                  duration={animationDuration()}
-                  easing={animationEasing()}
-                  isActive={isUpdateAnimationActive()}
-                  begin={animationBegin()}
-                >
-                  {(t) => {
-                    // The render-prop child is NOT an auto-tracking scope: read a
-                    // per-frame SNAPSHOT via untrack (prop changes restart the
-                    // animation via the keyed id, so each invocation sees fresh
-                    // values; untrack also clears STRICT_READ).
-                    const snap = untrack(() => ({
-                      uw: upperWidth(),
-                      lw: lowerWidth(),
-                      h: height(),
-                      cx: x(),
-                      cy: y(),
-                      len: totalLength(),
-                      dur: animationDuration(),
-                      easing: animationEasing(),
-                    }));
-                    const currUpperWidth = interpolate(prevUpperWidth, snap.uw, t);
-                    const currLowerWidth = interpolate(prevLowerWidth, snap.lw, t);
-                    const currHeight = interpolate(prevHeight, snap.h, t);
-                    const currX = interpolate(prevX, snap.cx, t);
-                    const currY = interpolate(prevY, snap.cy, t);
-                    if (pathEl) {
-                      prevUpperWidth = currUpperWidth;
-                      prevLowerWidth = currLowerWidth;
-                      prevHeight = currHeight;
-                      prevX = currX;
-                      prevY = currY;
-                    }
-                    const len = snap.len;
-                    const from = `0px ${len === -1 ? 1 : len}px`;
-                    const to = `${len}px ${len}px`;
-                    const transition = getTransitionVal(
-                      ["strokeDasharray"],
-                      snap.dur,
-                      typeof snap.easing === "string" ? snap.easing : "ease",
-                    );
-                    const dashStyle: JSX.CSSProperties =
-                      t > 0 ? { transition, "stroke-dasharray": to } : { "stroke-dasharray": from };
-                    // `props.style` may be a string in Solid JSX; only merge object styles.
-                    const userStyle: JSX.CSSProperties =
-                      typeof props.style === "object" && props.style != null ? props.style : {};
-                    return (
-                      <path
-                        {...svgPropertiesAndEvents({ ...restAnimated, fill: fill.paint() })}
-                        ref={measurePath}
-                        class={layerClass()}
-                        d={getTrapezoidPath(
-                          currX,
-                          currY,
-                          currUpperWidth,
-                          currLowerWidth,
-                          currHeight,
-                        )}
-                        style={{ ...dashStyle, ...userStyle }}
-                      />
-                    );
-                  }}
-                </JavascriptAnimate>
-              )}
+              {(animId) => {
+                // The animation goes from the geometry that was on screen when it started.
+                const target = untrack(geometry);
+                const start = previous;
+                return (
+                  <JavascriptAnimate
+                    animationId={animId}
+                    canBegin={totalLength() > 0}
+                    duration={animationDuration()}
+                    easing={animationEasing()}
+                    isActive={isUpdateAnimationActive()}
+                    begin={animationBegin()}
+                    renderStable={(time) => {
+                      const path = createMemo(() => {
+                        const t = time();
+                        const current = {
+                          x: interpolate(start.x, target.x, t),
+                          y: interpolate(start.y, target.y, t),
+                          upperWidth: interpolate(start.upperWidth, target.upperWidth, t),
+                          lowerWidth: interpolate(start.lowerWidth, target.lowerWidth, t),
+                          height: interpolate(start.height, target.height, t),
+                        };
+                        if (pathEl) {
+                          previous = current;
+                        }
+                        return getTrapezoidPath(
+                          current.x,
+                          current.y,
+                          current.upperWidth,
+                          current.lowerWidth,
+                          current.height,
+                        );
+                      });
+                      return (
+                        <path
+                          {...svgPropertiesAndEvents({ ...restAnimated, fill: fill.paint() })}
+                          ref={measurePath}
+                          class={layerClass()}
+                          d={path()}
+                          style={animatedStyle(time())}
+                        />
+                      );
+                    }}
+                  />
+                );
+              }}
             </Show>
           </Show>
         </g>

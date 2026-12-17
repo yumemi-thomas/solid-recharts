@@ -1,39 +1,53 @@
-// Ported from recharts 3.8.1 test/polar/Radar.spec.tsx (commit 7a23854).
-//
-// Only the triage-approved impl-ready cases are ported here. The polygon
-// geometry tests inline the golden `d` (recharts' `expectRadarPolygons` value)
-// because the port has no `expectRadarPolygons` helper. `flush()` because Radar
-// registers via an effect and points compute from the store.
+// Ported from recharts 3.11.3 test/polar/Radar.spec.tsx.
 import { createEffect, createSignal, flush, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
-import { describe, expect, it, vi } from "vitest";
+import type { RadarComposedData, RadarShapeProps } from "../../src/polar/Radar";
+import type { TickItem } from "../../src/util/types";
+import { fireEvent, render, screen } from "@solidjs/testing-library";
+
+import { expect, it, vi } from "vitest";
 import {
+  DefaultZIndexes,
   PolarAngleAxis,
   PolarRadiusAxis,
   Radar,
   RadarChart,
+  RadarPoint,
+  RadarProps,
   RechartsThemeProvider,
 } from "../../src";
-import type { RadarProps } from "../../src";
-import type { RadarComposedData, RadarShapeProps } from "../../src/polar/Radar";
-import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { useAppSelector } from "../../src/state/hooks";
 import { selectPolarItemsSettings } from "../../src/state/selectors/polarSelectors";
 import { exampleRadarData } from "../_data";
-import type { RadarSettings } from "../../src/state/types/RadarSettings";
-import { createSelectorTestCase } from "../helper/createSelectorTestCase";
+import { expectRadarPolygons, getRadarDots } from "../helper/expectRadarPolygons";
+import { RadarSettings } from "../../src/state/types/RadarSettings";
+import { click, hover, unhover } from "../helper/userActions";
+import { assertNotNull } from "../helper/assertNotNull";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
+import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { selectRadiusAxis } from "../../src/state/selectors/polarAxisSelectors";
 import { selectPolarAngleAxisTicks } from "../../src/state/selectors/polarScaleSelectors";
 import { selectRadarPoints } from "../../src/state/selectors/radarSelectors";
 import { selectTooltipAxisTicks } from "../../src/state/selectors/tooltipSelectors";
-import { expectRadarPolygons, getRadarDots } from "../helper/expectRadarPolygons";
-import { assertNotNull } from "../helper/assertNotNull";
-import type { TickItem } from "../../src/util/types";
 import { defaultAxisId } from "../../src/state/cartesianAxisSlice";
 
-const GOLDEN_RADAR_PATH =
-  "M250,167.68L313.7527,186.2473L445.804,250L319.2965,319.2965L250,419.344L159.9146,340.0854L100.06,250L199.4136,199.4136L250,167.68Z";
+const CustomizedShape = (props: RadarShapeProps) => {
+  const d = () =>
+    props.points.reduce(
+      (result, entry, index) =>
+        result + (index ? `L${entry.x},${entry.y}` : `M${entry.x},${entry.y}`),
+      "",
+    );
+
+  return <path d={d()} data-testid="customized-shape" />;
+};
+
+const CustomizedLabel = () => {
+  return <text data-testid="customized-label">test</text>;
+};
+
+const CustomizedDot = (props: { cx?: number; cy?: number }) => (
+  <circle cx={props.cx} cy={props.cy} r={10} data-testid="customized-dot" />
+);
 
 describe("<Radar />", () => {
   describe("in simple chart with implicit axes", () => {
@@ -67,22 +81,18 @@ describe("<Radar />", () => {
     });
 
     it("should render a polygon", () => {
-      const { container } = render(() => (
-        <RadarChart width={500} height={500} data={exampleRadarData}>
-          <Radar dataKey="value" isAnimationActive={false} />
-        </RadarChart>
-      ));
-      flush();
+      const { container } = renderTestCase();
 
-      const polygon = container.querySelector(".recharts-radar-polygon path");
-      expect(polygon?.getAttribute("d")).toBe(GOLDEN_RADAR_PATH);
-      expect(polygon?.getAttribute("fill")).toBeNull();
-      expect(polygon?.getAttribute("fill-opacity")).toBeNull();
+      expectRadarPolygons(container, [
+        {
+          d: "M250,167.68L313.7527,186.2473L445.804,250L319.2965,319.2965L250,419.344L159.9146,340.0854L100.06,250L199.4136,199.4136L250,167.68Z",
+          fill: null,
+          fillOpacity: null,
+        },
+      ]);
     });
   });
 
-  // Element/object-form shape/label/dot need React.cloneElement and are
-  // PERMANENT-N/A; the FUNCTION form is portable and ported below.
   describe.each([
     {
       direction: "clockwise",
@@ -179,23 +189,46 @@ describe("<Radar />", () => {
     });
   });
 
-  it("Render customized shape when shape is set to be a function", () => {
-    const CustomizedShape = (props: RadarShapeProps): JSX.Element => {
-      const d = (): string =>
-        props.points.reduce(
-          (result, entry, index) =>
-            result + (index ? `L${entry.x},${entry.y}` : `M${entry.x},${entry.y}`),
-          "",
-        );
-      return <path d={d()} data-testid="customized-shape" />;
+  it("should render Radar in a custom component", () => {
+    const CustomRadar = (props: RadarProps) => {
+      return <Radar {...props} />;
     };
 
+    const { container } = render(() => (
+      <RadarChart width={500} height={500} data={exampleRadarData}>
+        <CustomRadar dataKey="value" isAnimationActive={false} />
+      </RadarChart>
+    ));
+
+    expectRadarPolygons(container, [
+      {
+        d: "M250,167.68L313.7527,186.2473L445.804,250L319.2965,319.2965L250,419.344L159.9146,340.0854L100.06,250L199.4136,199.4136L250,167.68Z",
+        fill: null,
+        fillOpacity: null,
+      },
+    ]);
+  });
+
+  it("Render customized shape when shape is set to be a function", () => {
     render(() => (
       <RadarChart width={500} height={500} data={exampleRadarData}>
         <Radar dataKey="value" isAnimationActive={false} shape={CustomizedShape} />
       </RadarChart>
     ));
-    flush();
+
+    expect(screen.getAllByTestId("customized-shape")).toHaveLength(1);
+  });
+
+  it("Render customized shape when shape is set to be a element", () => {
+    render(() => (
+      <RadarChart width={500} height={500} data={exampleRadarData}>
+        <Radar
+          dataKey="value"
+          isAnimationActive={false}
+          shape={(props) => <CustomizedShape {...props} />}
+        />
+      </RadarChart>
+    ));
 
     expect(screen.getAllByTestId("customized-shape")).toHaveLength(1);
   });
@@ -228,41 +261,26 @@ describe("<Radar />", () => {
   });
 
   it("Render customized label when label is set to be a function", () => {
-    const CustomizedLabel = (): JSX.Element => <text data-testid="customized-label">test</text>;
-
     render(() => (
       <RadarChart width={500} height={500} data={exampleRadarData}>
         <Radar dataKey="value" isAnimationActive={false} label={CustomizedLabel} />
       </RadarChart>
     ));
-    flush();
 
     expect(screen.getAllByTestId("customized-label")).toHaveLength(exampleRadarData.length);
   });
 
   it("Render customized dot when dot is set to be a function", () => {
-    const CustomizedDot = (props: { cx?: number; cy?: number }): JSX.Element => (
-      <circle cx={props.cx} cy={props.cy} r={10} data-testid="customized-dot" />
-    );
-
     render(() => (
       <RadarChart width={500} height={500} data={exampleRadarData}>
         <Radar dataKey="value" isAnimationActive={false} dot={CustomizedDot} />
       </RadarChart>
     ));
-    flush();
 
     expect(screen.getAllByTestId("customized-dot")).toHaveLength(exampleRadarData.length);
   });
 
-  // The reference titles this "react element" but the value is the FUNCTION form
-  // (`dot={props => <.../>}`), which is portable; the true react-element form
-  // (`dot={<Comp />}`) needs React.cloneElement and stays PERMANENT-N/A.
-  it("Render customized dot when dot is set via an inline render function", () => {
-    const CustomizedDot = (props: { cx?: number; cy?: number }): JSX.Element => (
-      <circle cx={props.cx} cy={props.cy} r={10} data-testid="customized-dot" />
-    );
-
+  it("Render customized dot when dot is set to be a react element", () => {
     render(() => (
       <RadarChart width={500} height={500} data={exampleRadarData}>
         <Radar
@@ -272,27 +290,8 @@ describe("<Radar />", () => {
         />
       </RadarChart>
     ));
-    flush();
 
     expect(screen.getAllByTestId("customized-dot")).toHaveLength(exampleRadarData.length);
-  });
-
-  it("should render Radar in a custom component", () => {
-    const CustomRadar = (props: RadarProps) => {
-      return <Radar {...props} />;
-    };
-
-    const { container } = render(() => (
-      <RadarChart width={500} height={500} data={exampleRadarData}>
-        <CustomRadar dataKey="value" isAnimationActive={false} />
-      </RadarChart>
-    ));
-    flush();
-
-    const polygon = container.querySelector(".recharts-radar-polygon path");
-    expect(polygon).not.toBeNull();
-    expect(polygon?.getAttribute("d")).toBe(GOLDEN_RADAR_PATH);
-    expect(polygon?.getAttribute("fill")).toBeNull();
   });
 
   it("Don't render polygon when data is empty", () => {
@@ -301,36 +300,236 @@ describe("<Radar />", () => {
         <Radar dataKey="value" isAnimationActive={false} />
       </RadarChart>
     ));
-    flush();
 
     expect(container.querySelectorAll(".recharts-radar-polygon")).toHaveLength(0);
   });
 
   describe("events", () => {
-    // PERMANENT-N/A: the onMouseEnter/onMouseLeave cases assert the full
-    // InternalRadarProps payload via recharts' 2-arg props-first handler signature
-    // (the port forwards single-arg event-only handlers onto the polygon path), and
-    // every reference case is render-count coupled. The single-arg event-only
-    // assertions below ARE portable.
-    it("should fire onClick event when clicking on the radar polygon", () => {
+    const points: RadarPoint[] = [
+      {
+        x: 250,
+        y: 167.68,
+        name: 0,
+        value: 420,
+        cx: 250,
+        cy: 250,
+        radius: 82.32,
+        angle: 90,
+        payload: {
+          name: "iPhone 3GS",
+          value: 420,
+          half: 210,
+        },
+      },
+      {
+        x: 313.75274739177917,
+        y: 186.2472526082209,
+        name: 1,
+        value: 460,
+        cx: 250,
+        cy: 250,
+        radius: 90.16000000000001,
+        angle: 45,
+        payload: {
+          name: "iPhone 4",
+          value: 460,
+          half: 230,
+        },
+      },
+      {
+        x: 445.804,
+        y: 250,
+        name: 2,
+        value: 999,
+        cx: 250,
+        cy: 250,
+        radius: 195.804,
+        angle: 0,
+        payload: {
+          name: "iPhone 4s",
+          value: 999,
+          half: 500,
+        },
+      },
+      {
+        x: 319.29646455628165,
+        y: 319.29646455628165,
+        name: 3,
+        value: 500,
+        cx: 250,
+        cy: 250,
+        radius: 98,
+        angle: -45,
+        payload: {
+          name: "iPhone 5",
+          value: 500,
+          half: 250,
+        },
+      },
+      {
+        x: 250,
+        y: 419.344,
+        name: 4,
+        value: 864,
+        cx: 250,
+        cy: 250,
+        radius: 169.344,
+        angle: -90,
+        payload: {
+          name: "iPhone 5s",
+          value: 864,
+          half: 432,
+        },
+      },
+      {
+        x: 159.91459607683385,
+        y: 340.08540392316615,
+        name: 5,
+        value: 650,
+        cx: 250,
+        cy: 250,
+        radius: 127.4,
+        angle: -135,
+        payload: {
+          name: "iPhone 6",
+          value: 650,
+          half: 325,
+        },
+      },
+      {
+        x: 100.06,
+        y: 250.00000000000003,
+        name: 6,
+        value: 765,
+        cx: 250,
+        cy: 250,
+        radius: 149.94,
+        angle: -180,
+        payload: {
+          name: "iPhone 6s",
+          value: 765,
+          half: 383,
+        },
+      },
+      {
+        x: 199.41358087391438,
+        y: 199.41358087391438,
+        name: 7,
+        value: 365,
+        cx: 250,
+        cy: 250,
+        radius: 71.53999999999999,
+        angle: -225,
+        payload: {
+          name: "iPhone 5se",
+          value: 365,
+          half: 183,
+        },
+      },
+    ];
+
+    it("should fire onClick event when clicking on the radar polygon", async () => {
       const handleClick = vi.fn();
       const { container } = render(() => (
         <RadarChart width={500} height={500} data={exampleRadarData}>
           <Radar dataKey="value" isAnimationActive={false} onClick={handleClick} />
         </RadarChart>
       ));
-      flush();
 
       const polygon = container.querySelector(".recharts-polygon");
-      expect(polygon).not.toBeNull();
-      fireEvent.click(polygon!);
-      expect(handleClick).toHaveBeenCalled();
+      assertNotNull(polygon);
+      click(polygon);
+      expect(handleClick).toHaveBeenCalledTimes(1);
+      // no special data here, just the original event
       expectLastCalledWith(handleClick, expect.objectContaining({ type: "click" }));
     });
 
-    it("should fire onTouchMove and onTouchEnd events when touching the radar polygon", () => {
+    it("should fire onMouseEnter and onMouseLeave events when mouse enters and leaves the radar polygon", async () => {
+      const handleMouseEnter = vi.fn();
+      const handleMouseLeave = vi.fn();
+
+      const { container } = render(() => (
+        <RadarChart width={500} height={500} data={exampleRadarData}>
+          <Radar
+            dataKey="value"
+            isAnimationActive={false}
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+          />
+        </RadarChart>
+      ));
+
+      const polygon = container.querySelector(".recharts-polygon");
+      assertNotNull(polygon);
+      hover(polygon);
+      expect(handleMouseEnter).toHaveBeenCalledTimes(1);
+
+      const expectedRadarProps = {
+        activeDot: true,
+        angleAxisId: 0,
+        animationBegin: 0,
+        animationDuration: 1500,
+        animationEasing: "ease",
+        animationMatchBy: "index",
+        animationInterpolateFn: expect.any(Function),
+        baseLinePoints: [],
+        dataKey: "value",
+        dot: false,
+        hide: false,
+        id: expect.stringMatching(/^recharts-radar-.*/),
+        isAnimationActive: false,
+        isRange: false,
+        label: false,
+        legendType: "rect",
+        onMouseEnter: handleMouseEnter,
+        onMouseLeave: handleMouseLeave,
+        points,
+        radiusAxisId: 0,
+        zIndex: DefaultZIndexes.area,
+      };
+      expectLastCalledWith(handleMouseEnter, expectedRadarProps, expect.any(Object));
+
+      unhover(polygon);
+      expect(handleMouseLeave).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(handleMouseLeave, expectedRadarProps, expect.any(Object));
+    });
+
+    it("should fire onMouseOver and onMouseMove events", async () => {
+      const handleMouseOver = vi.fn();
+      const handleMouseMove = vi.fn();
+      const handleMouseOut = vi.fn();
+
+      const { container } = render(() => (
+        <RadarChart width={500} height={500} data={exampleRadarData}>
+          <Radar
+            dataKey="value"
+            isAnimationActive={false}
+            onMouseOver={handleMouseOver}
+            onMouseMove={handleMouseMove}
+            onMouseOut={handleMouseOut}
+          />
+        </RadarChart>
+      ));
+
+      const polygon = container.querySelector(".recharts-polygon");
+      assertNotNull(polygon);
+      hover(polygon);
+      expect(handleMouseOver).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(handleMouseOver, expect.any(Object));
+      expect(handleMouseMove).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(handleMouseMove, expect.any(Object));
+
+      fireEvent.mouseMove(polygon, { clientX: 200, clientY: 200 });
+      expect(handleMouseMove).toHaveBeenCalledTimes(2);
+
+      unhover(polygon);
+      expect(handleMouseOut).toHaveBeenCalledTimes(1);
+    });
+
+    it("should fire onTouchMove and onTouchEnd events when touching the radar polygon", async () => {
       const handleTouchMove = vi.fn();
       const handleTouchEnd = vi.fn();
+
       const { container } = render(() => (
         <RadarChart width={500} height={500} data={exampleRadarData}>
           <Radar
@@ -341,16 +540,15 @@ describe("<Radar />", () => {
           />
         </RadarChart>
       ));
-      flush();
 
       const polygon = container.querySelector(".recharts-polygon");
-      expect(polygon).not.toBeNull();
-      fireEvent.touchMove(polygon!, { touches: [{ clientX: 200, clientY: 200 }] });
-      expect(handleTouchMove).toHaveBeenCalled();
+      assertNotNull(polygon);
+      fireEvent.touchMove(polygon, { touches: [{ clientX: 200, clientY: 200 }] });
+      expect(handleTouchMove).toHaveBeenCalledTimes(1);
       expectLastCalledWith(handleTouchMove, expect.objectContaining({ type: "touchmove" }));
 
-      fireEvent.touchEnd(polygon!);
-      expect(handleTouchEnd).toHaveBeenCalled();
+      fireEvent.touchEnd(polygon);
+      expect(handleTouchEnd).toHaveBeenCalledTimes(1);
       expectLastCalledWith(handleTouchEnd, expect.objectContaining({ type: "touchend" }));
     });
   });
@@ -431,9 +629,6 @@ describe("<Radar />", () => {
       flush();
 
       const expectedPolarItemsSettings: RadarSettings = {
-        // `id` is a documented Solid deviation: recharts matches reference
-        // elements by object identity, but the port mints a stable id for
-        // proxy-safe removal. recharts' expected `radar-` substring still matches.
         id: expect.stringMatching("radar-"),
         type: "radar",
         angleAxisId: 0,

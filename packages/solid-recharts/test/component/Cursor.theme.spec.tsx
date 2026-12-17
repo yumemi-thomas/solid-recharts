@@ -1,5 +1,5 @@
 // Ported from recharts 3.11.3 test/component/Cursor.theme.spec.tsx.
-// Not ported: the custom cursor element, which Solid cannot clone (see Cursor.tsx).
+// A custom cursor is a function here, because Solid cannot clone an element.
 import { createSignal, flush } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
@@ -113,6 +113,24 @@ describe("Cursor theme", () => {
     expect(cursor).toHaveAttribute("stroke-dasharray", "3 4");
     expect(cursor).toHaveAttribute("stroke-opacity", "0.7");
     expect(cursor).toHaveAttribute("stroke-width", "5");
+  });
+
+  it("does not apply the theme to a custom cursor function", () => {
+    const { container } = rechartsTestRender(() => (
+      <RechartsThemeProvider value={{ graphicalItems: [], cursor: { stroke: "purple" } }}>
+        <MyChart>
+          <Tooltip
+            cursor={(props) => (
+              <path class={props.class} d="M0 0" stroke={props.stroke ?? "orange"} />
+            )}
+            defaultIndex={0}
+            isAnimationActive={false}
+          />
+        </MyChart>
+      </RechartsThemeProvider>
+    ));
+
+    expect(getCursor(container)).toHaveAttribute("stroke", "orange");
   });
 
   it("restyles the cursor when the theme changes at runtime", () => {

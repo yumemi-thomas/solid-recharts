@@ -31,10 +31,7 @@ import { useElementSize } from "../util/useElementSize";
 import type { ExternalMouseEvents } from "./types";
 import type { Percent } from "../util/types";
 import type { ExternalEventActionPayload } from "../state/externalEventsMiddleware";
-import {
-  useBrushChartSynchronisation,
-  useSynchronisedEventsFromOtherCharts,
-} from "../synchronisation/useChartSynchronisation";
+import { useSynchronisedEventsFromOtherCharts } from "../synchronisation/useChartSynchronisation";
 
 export interface RechartsWrapperProps extends ExternalMouseEvents {
   children: JSX.Element;
@@ -99,8 +96,7 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
 
   // Subscribe this chart to cross-chart synchronisation (tooltip + brush). No-op
   // unless a syncId is set; creates the chart's event-emitter symbol.
-  useSynchronisedEventsFromOtherCharts();
-  useBrushChartSynchronisation();
+  useSynchronisedEventsFromOtherCharts(tooltipPortal);
 
   const width = (): number | Percent | undefined =>
     responsiveContainerCalculations != null && responsiveContainerCalculations.width > 0
@@ -324,10 +320,6 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
       clientY: event.clientY,
       currentTarget: event.currentTarget,
     });
-    // Solid 2.0 defers store propagation to a flush boundary; the external
-    // handler (dispatchExternalEvent) reads store.state synchronously, so flush
-    // the click-driven active-tooltip write first or the handler sees stale state.
-    flush();
     dispatchExternalMouseHandler(props.onClick, event);
   };
 
@@ -353,8 +345,6 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
     }
     if (props.dispatchTouchEvents !== false) {
       dispatchTouchMove(store, event);
-      // The external handler reads the store synchronously, see handleClick.
-      flush();
     }
     dispatchExternalTouchHandler(props.onTouchMove, event);
   };

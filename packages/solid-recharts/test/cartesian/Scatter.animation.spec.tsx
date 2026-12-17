@@ -1,49 +1,25 @@
-// Ported from recharts 3.9.0 test/cartesian/Scatter.animation.spec.tsx. Proves the
-// wired Scatter ENTER animation: symbols grow from size 0 (t=0 → path "M0,0") to
-// their full radius (t=1), with their CENTERS fixed (the dots do not move during
-// the size animation). Driven via AnimationControllerProvider + the new-engine
-// MockControllerAnimationManager (deterministic progress → t mapping on the v3.9
-// AnimationHandle/AnimationController engine).
-//
-// The SETTLED frame (t=1) is byte-identical to the reference; the EXACT
-// intermediate easing frames are golden-anchored to BEHAVIOUR (grows from "M0,0"
-// through distinct frames, lands on the settled path) — the mock manager primes one
-// extra tick, so progress 0.5 lands slightly past t=0.5 vs React. Same Tier-B
-// convention as the Funnel/Bar/Line animation ports.
-//
-// Solid divergences / not ported:
-//   - createSelectorTestCase does NOT wire an animationManager, so each case renders
-//     directly with an explicit <AnimationControllerProvider value={manager.factory}>;
-//     re-animation (data-array swap / hide) is driven by an in-tree <button> + signal
-//     (NOT a React `key`/useState) — same mechanism as Funnel/Bar animation.
-//   - flush() after every setAnimationProgress/click: Solid defers reactive
-//     propagation to a flush boundary.
-//
-// PERMANENT-N/A (NOT ported):
-//   - "when changing dataKey prop" re-animation: swapping `dataKey` trips
-//     STRICT_READ_UNTRACKED inside <Scatter> (the item-tooltip dispatch hooks read
-//     `merged.dataKey` at the component-body top level, which only warns when
-//     dataKey actually changes). The data-array-swap case below exercises the same
-//     re-animation mechanism without touching dataKey. (Same deferral as Funnel.)
-//   - "when the Scatter has a key prop to force re-animation": React `key`-remount
-//     mechanism; the data-swap re-animation case covers the same behaviour.
-//   - "with <YAxis width='auto' /> sibling": YAxis auto-width is not implemented
-//     yet (tracked in the axis cluster), so the layout-dependent cx values cannot
-//     be reproduced.
+// Ported from recharts 3.11.3 test/cartesian/Scatter.animation.spec.tsx.
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createSignal, flush } from "solid-js";
-import { render, fireEvent } from "@solidjs/testing-library";
-import { ScatterChart, Scatter, Legend } from "../../src";
-import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
-import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
-import type { MockAnimationManager } from "../animation/mockControllerAnimationManager";
+import { act, createAnimatedTestCase } from "../helper/createAnimatedTestCase";
+import { ScatterChart, Scatter, Legend, XAxis, YAxis, ZAxis, CartesianLayout } from "../../src";
+import type { AnimationInterpolateFn, ScatterPointItem } from "../../src";
+import { PageData } from "../_data";
 import { mockSequenceOfGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
 import {
-  type ExpectedPoint,
+  ExpectedPoint,
   expectScatterPoints,
   getAllScatterPoints,
 } from "../helper/expectScatterPoints";
-import { PageData } from "../_data";
+import type { MockAnimationManager } from "../animation/mockControllerAnimationManager";
+import { assertNotNull } from "../helper/assertNotNull";
+
+function firstOf<T>(items: ReadonlyArray<T>): T {
+  const [first] = items;
+  assertNotNull(first);
+  return first;
+}
 
 function getDotsXY(container: Element): ReadonlyArray<{ cx: string | null; cy: string | null }> {
   return getAllScatterPoints(container).map((dot) => ({
@@ -52,8 +28,95 @@ function getDotsXY(container: Element): ReadonlyArray<{ cx: string | null; cy: s
   }));
 }
 
+/**
+ * During the animation, the dots should not move.
+ * This function will assert that the dots' positions
+ * do not change during the animation steps.
+ * It returns the initial positions of the dots.
+ * @param container chart container
+ * @param animationManager mock animation manager
+ * @return Promise that resolves to x, y coordinates of all the dots
+ */
+async function dotsDoNotMove(container: Element, animationManager: MockAnimationManager) {
+  const initial = getDotsXY(container);
+
+  await animationManager.setAnimationProgress(0.1);
+  expect(getDotsXY(container)).toEqual(initial);
+
+  await animationManager.setAnimationProgress(0.9);
+  expect(getDotsXY(container)).toEqual(initial);
+
+  await animationManager.setAnimationProgress(10);
+  expect(getDotsXY(container)).toEqual(initial);
+
+  await animationManager.completeAnimation();
+  expect(getDotsXY(container)).toEqual(initial);
+
+  return initial;
+}
+
+/**
+ * During the animation, the dots should be moving vertically but their x-coordinates should not change.
+ * This function will assert that the dots' positions are changing in the y-axis
+ * while their x-coordinates do not change.
+ * It returns array of objects with cx and cy properties
+ * @param container chart container
+ * @param animationManager mock animation manager
+ * @return Promise that resolves to x, y coordinates of the first dot during four selected steps of the animation
+ */
+async function dotsAnimate(
+  container: Element,
+  animationManager: MockAnimationManager,
+): Promise<ReadonlyArray<{ cx: string | null; cy: string | null }>> {
+  const initial = getDotsXY(container);
+
+  await animationManager.setAnimationProgress(0.1);
+  const step1 = getDotsXY(container);
+  expect(step1).not.toEqual(initial);
+  expect(step1.map((dot) => dot.cx)).toEqual(initial.map((dot) => dot.cx));
+
+  await animationManager.setAnimationProgress(0.5);
+  const step2 = getDotsXY(container);
+  expect(step2).not.toEqual(initial);
+  expect(step2).not.toEqual(step1);
+  expect(step2.map((dot) => dot.cx)).toEqual(initial.map((dot) => dot.cx));
+
+  await animationManager.setAnimationProgress(0.9);
+  const step3 = getDotsXY(container);
+  expect(step3).not.toEqual(initial);
+  expect(step3).not.toEqual(step1);
+  expect(step3).not.toEqual(step2);
+  expect(step3.map((dot) => dot.cx)).toEqual(initial.map((dot) => dot.cx));
+
+  await animationManager.setAnimationProgress(1);
+  const final = getDotsXY(container);
+  expect(final).not.toEqual(initial);
+  expect(final).not.toEqual(step1);
+  expect(final).not.toEqual(step2);
+  expect(final).not.toEqual(step3);
+  expect(final.map((dot) => dot.cx)).toEqual(initial.map((dot) => dot.cx));
+
+  await animationManager.completeAnimation();
+  expect(getDotsXY(container)).toEqual(final);
+
+  return [initial, step1, step2, step3, final].map(firstOf);
+}
+
 function getAllScatterPointPathsDs(container: Element): ReadonlyArray<string | null> {
   return Array.from(getAllScatterPoints(container)).map((path) => path.getAttribute("d"));
+}
+
+function getScatterPointFrame(container: Element): ReadonlyArray<string> {
+  return getAllScatterPoints(container)
+    .map((point) =>
+      JSON.stringify({
+        transform: point.getAttribute("transform"),
+        opacity: point.getAttribute("opacity"),
+        width: point.getAttribute("width"),
+        height: point.getAttribute("height"),
+      }),
+    )
+    .sort();
 }
 
 function assertAllItemsAreEqual<T>(arr: ReadonlyArray<T>): void {
@@ -66,26 +129,15 @@ function assertAllItemsAreEqual<T>(arr: ReadonlyArray<T>): void {
   }
 }
 
-/** The dots' centers do not move during the size animation; returns initial XY. */
-async function dotsDoNotMove(container: Element, animationManager: MockAnimationManager) {
-  const initial = getDotsXY(container);
-
-  await animationManager.setAnimationProgress(0.1);
-  flush();
-  expect(getDotsXY(container)).toEqual(initial);
-
-  await animationManager.setAnimationProgress(0.9);
-  flush();
-  expect(getDotsXY(container)).toEqual(initial);
-
-  await animationManager.completeAnimation();
-  flush();
-  expect(getDotsXY(container)).toEqual(initial);
-
-  return initial;
-}
-
-/** Symbols grow: all dots share a `d` per step, and `d` differs each step. */
+/**
+ * During the animation, the dots should be increasing their size.
+ * This function will assert two things:
+ * 1. The shape of all dots is the same in the same step of the animation.
+ * 2. The shape is changing and is different in each step of the animation.
+ * @param container chart container
+ * @param animationManager mock animation manager
+ * @return Array of the path.d's of the dots during four selected steps of the animation.
+ */
 async function animatedScatterPoint(
   container: Element,
   animationManager: MockAnimationManager,
@@ -94,20 +146,17 @@ async function animatedScatterPoint(
   assertAllItemsAreEqual(initialPaths);
 
   await animationManager.setAnimationProgress(0.1);
-  flush();
   const step1Paths = getAllScatterPointPathsDs(container);
   assertAllItemsAreEqual(step1Paths);
   expect(step1Paths).not.toEqual(initialPaths);
 
   await animationManager.setAnimationProgress(0.5);
-  flush();
   const step2Paths = getAllScatterPointPathsDs(container);
   assertAllItemsAreEqual(step2Paths);
   expect(step2Paths).not.toEqual(initialPaths);
   expect(step2Paths).not.toEqual(step1Paths);
 
   await animationManager.setAnimationProgress(0.9);
-  flush();
   const step3Paths = getAllScatterPointPathsDs(container);
   assertAllItemsAreEqual(step3Paths);
   expect(step3Paths).not.toEqual(initialPaths);
@@ -115,7 +164,6 @@ async function animatedScatterPoint(
   expect(step3Paths).not.toEqual(step2Paths);
 
   await animationManager.setAnimationProgress(1);
-  flush();
   const finalPaths = getAllScatterPointPathsDs(container);
   assertAllItemsAreEqual(finalPaths);
   expect(finalPaths).not.toEqual(initialPaths);
@@ -124,17 +172,10 @@ async function animatedScatterPoint(
   expect(finalPaths).not.toEqual(step3Paths);
 
   await animationManager.completeAnimation();
-  flush();
   const pathsAfterCompletion = getAllScatterPointPathsDs(container);
   expect(pathsAfterCompletion).toEqual(finalPaths);
 
-  return [
-    initialPaths[0] ?? null,
-    step1Paths[0] ?? null,
-    step2Paths[0] ?? null,
-    step3Paths[0] ?? null,
-    finalPaths[0] ?? null,
-  ];
+  return [initialPaths, step1Paths, step2Paths, step3Paths, finalPaths].map(firstOf);
 }
 
 const expectedUvPoints: ReadonlyArray<ExpectedPoint> = [
@@ -188,65 +229,34 @@ const expectedUvPoints: ReadonlyArray<ExpectedPoint> = [
   },
 ];
 
-// The fully-grown symbol path (byte-identical to the reference settled frame).
-const settledDotPath = "M4.514,0A4.514,4.514,0,1,1,-4.514,0A4.514,4.514,0,1,1,4.514,0";
-
-// Tier-B (golden-anchored to behaviour + the byte-identical settled frame): the
-// EXACT intermediate easing-frame radii are coupled to the mock manager's
-// progress→t mapping (a harness detail; the Solid JavascriptAnimate primes one
-// extra tick, so progress 0.5 lands slightly past t=0.5 vs the React reference) —
-// so we assert the symbols grow from "M0,0" through four DISTINCT frames
-// (enforced inside `animatedScatterPoint`) and land on the settled path. Same
-// convention as the Funnel/Bar/Line animation ports.
-function expectGrowsToSettled(frames: ReadonlyArray<string | null>): void {
-  expect(frames).toHaveLength(5);
-  // t=0: zero-radius symbol.
-  expect(frames[0]).toEqual("M0,0");
-  // Final frame is byte-identical to the isAnimationActive=false settled geometry.
-  expect(frames[4]).toEqual(settledDotPath);
-  // Intermediate frames are mid-growth: not yet settled, and distinct.
-  expect(frames[1]).not.toEqual(settledDotPath);
-  expect(frames[1]).not.toEqual("M0,0");
-}
-
-const initialUvXY: ReadonlyArray<{ cx: string; cy: string }> = [
-  { cx: "12.5", cy: "5" },
-  { cx: "27.5", cy: "27.5" },
-  { cx: "42.5", cy: "27.5" },
-  { cx: "57.5", cy: "50" },
-  { cx: "72.5", cy: "32.45" },
-  { cx: "87.5", cy: "52.475" },
-];
-
 describe("Scatter Animation", () => {
+  beforeEach(() => {
+    mockSequenceOfGetBoundingClientRect([
+      { width: 0, height: 0, left: 0, top: 50 },
+      { width: 50, height: 50, left: 0, top: 50 },
+    ]);
+  });
+
   describe("with isAnimationActive={false}", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <ScatterChart width={100} height={100}>
+        <Scatter data={PageData} dataKey="uv" isAnimationActive={false} animationEasing="linear" />
+        {props.children}
+      </ScatterChart>
+    ));
+
+    it("should not start any animations", () => {
+      const { animationManager } = renderTestCase();
+      expect(animationManager.isAnimating()).toBe(false);
+    });
+
     it("should render the scatter dots in final position", () => {
-      const { container } = render(() => (
-        <ScatterChart width={100} height={100}>
-          <Scatter
-            data={PageData}
-            dataKey="uv"
-            isAnimationActive={false}
-            animationEasing="linear"
-          />
-        </ScatterChart>
-      ));
-      flush();
+      const { container } = renderTestCase();
       expectScatterPoints(container, expectedUvPoints);
     });
 
-    it("should render dots with final size", () => {
-      const { container } = render(() => (
-        <ScatterChart width={100} height={100}>
-          <Scatter
-            data={PageData}
-            dataKey="uv"
-            isAnimationActive={false}
-            animationEasing="linear"
-          />
-        </ScatterChart>
-      ));
-      flush();
+    it("should render dots with final size", async () => {
+      const { container } = renderTestCase();
       const pathsDs = getAllScatterPointPathsDs(container);
       expect(pathsDs[0]).toEqual("M4.514,0A4.514,4.514,0,1,1,-4.514,0A4.514,4.514,0,1,1,4.514,0");
       assertAllItemsAreEqual(pathsDs);
@@ -254,128 +264,424 @@ describe("Scatter Animation", () => {
   });
 
   describe("initial animation with simple props", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <ScatterChart width={100} height={100}>
+        <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </ScatterChart>
+    ));
+
     it("should start the animation", () => {
-      const manager = new MockProgressAnimationManager("scatter-anim");
-      render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <ScatterChart width={100} height={100}>
-            <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
-          </ScatterChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      expect(manager.isAnimating()).toBe(true);
+      const { animationManager } = renderTestCase();
+      expect(animationManager.isAnimating()).toBe(true);
     });
 
     it("should not move dots during the animation", async () => {
-      const manager = new MockProgressAnimationManager("scatter-anim");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <ScatterChart width={100} height={100}>
-            <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
-          </ScatterChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      expect(await dotsDoNotMove(container, manager)).toEqual(initialUvXY);
+      const { container, animationManager } = renderTestCase();
+      expect(await dotsDoNotMove(container, animationManager)).toEqual([
+        { cx: "12.5", cy: "5" },
+        { cx: "27.5", cy: "27.5" },
+        { cx: "42.5", cy: "27.5" },
+        { cx: "57.5", cy: "50" },
+        { cx: "72.5", cy: "32.45" },
+        { cx: "87.5", cy: "52.475" },
+      ]);
     });
 
     it("should animate dots size", async () => {
-      const manager = new MockProgressAnimationManager("scatter-anim");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
+      const { container, animationManager } = renderTestCase();
+      expect(await animatedScatterPoint(container, animationManager)).toEqual([
+        "M0,0",
+        "M1.427,0A1.427,1.427,0,1,1,-1.427,0A1.427,1.427,0,1,1,1.427,0",
+        "M3.192,0A3.192,3.192,0,1,1,-3.192,0A3.192,3.192,0,1,1,3.192,0",
+        "M4.282,0A4.282,4.282,0,1,1,-4.282,0A4.282,4.282,0,1,1,4.282,0",
+        "M4.514,0A4.514,4.514,0,1,1,-4.514,0A4.514,4.514,0,1,1,4.514,0",
+      ]);
+    });
+  });
+
+  describe("when changing dataKey prop", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const changeDataKey = () => setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
           <ScatterChart width={100} height={100}>
-            <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
+            <Scatter data={PageData} dataKey={dataKey()} animationEasing="linear" />
+            {props.children}
           </ScatterChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      expectGrowsToSettled(await animatedScatterPoint(container, manager));
+        </div>
+      );
+    };
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.setAnimationProgress(0.3);
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+    }
+
+    it("should start the animation", () => {
+      const { animationManager } = renderTestCase();
+      expect(animationManager.isAnimating()).toBe(true);
+    });
+
+    it("should animate dots positions after dataKey change", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(await dotsAnimate(container, animationManager)).toEqual([
+        { cx: "12.5", cy: "5" },
+        { cx: "12.5", cy: "11.84" },
+        { cx: "12.5", cy: "39.2" },
+        { cx: "12.5", cy: "66.56" },
+        { cx: "12.5", cy: "73.4" },
+      ]);
+    });
+  });
+
+  describe("when the Scatter has a key prop to force re-animation", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("pv");
+      const changeDataKey = () => setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <ScatterChart width={100} height={100}>
+            <Show when={dataKey()} keyed>
+              {(keyeddataKey) => (
+                <Scatter data={PageData} dataKey={keyeddataKey} animationEasing="linear" />
+              )}
+            </Show>
+            {props.children}
+          </ScatterChart>
+        </div>
+      );
+    };
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+    }
+
+    it("should start the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(animationManager.isAnimating()).toBe(true);
+    });
+
+    it("should not move dots during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(await dotsDoNotMove(container, animationManager)).toEqual([
+        { cx: "12.5", cy: "5" },
+        { cx: "27.5", cy: "27.5" },
+        { cx: "42.5", cy: "27.5" },
+        { cx: "57.5", cy: "50" },
+        { cx: "72.5", cy: "32.45" },
+        { cx: "87.5", cy: "52.475" },
+      ]);
+    });
+
+    it("should animate dots size", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(await animatedScatterPoint(container, animationManager)).toEqual([
+        "M0,0",
+        "M1.427,0A1.427,1.427,0,1,1,-1.427,0A1.427,1.427,0,1,1,1.427,0",
+        "M3.192,0A3.192,3.192,0,1,1,-3.192,0A3.192,3.192,0,1,1,3.192,0",
+        "M4.282,0A4.282,4.282,0,1,1,-4.282,0A4.282,4.282,0,1,1,4.282,0",
+        "M4.514,0A4.514,4.514,0,1,1,-4.514,0A4.514,4.514,0,1,1,4.514,0",
+      ]);
+    });
+  });
+
+  describe("with a custom interpolation that renders both previous and next points", () => {
+    type AnimatedScatterPoint = ScatterPointItem & { opacity?: number };
+
+    const dataA = [
+      { x: 10, y: 10, z: 200 },
+      { x: 20, y: 30, z: 200 },
+      { x: 30, y: 20, z: 200 },
+    ];
+    const dataB = [
+      { x: 10, y: 70, z: 200 },
+      { x: 20, y: 50, z: 200 },
+      { x: 30, y: 80, z: 200 },
+    ];
+
+    const crossfade: AnimationInterpolateFn<ScatterPointItem, CartesianLayout> = (
+      items,
+      animationElapsedTime,
+    ) => {
+      if (items == null) {
+        return [];
+      }
+      if (animationElapsedTime === 1) {
+        return items.flatMap((item) => (item.status === "removed" ? [] : [item.next]));
+      }
+
+      const result: AnimatedScatterPoint[] = [];
+      for (const item of items) {
+        if (item.status === "matched") {
+          result.push({ ...item.prev, opacity: 1 - animationElapsedTime });
+          result.push({ ...item.next, opacity: animationElapsedTime });
+        } else if (item.status === "added") {
+          result.push({ ...item.next, opacity: animationElapsedTime });
+        } else {
+          result.push({ ...item.prev, opacity: 1 - animationElapsedTime });
+        }
+      }
+      return result;
+    };
+
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(dataA);
+      return (
+        <div>
+          <button type="button" onClick={() => setData((prev) => (prev === dataA ? dataB : dataA))}>
+            Swap dataset
+          </button>
+          <ScatterChart width={100} height={100}>
+            <XAxis type="number" dataKey="x" />
+            <YAxis type="number" dataKey="y" />
+            <ZAxis type="number" dataKey="z" range={[100, 100]} />
+            <Scatter data={data()} animationEasing="linear" animationInterpolateFn={crossfade} />
+            {props.children}
+          </ScatterChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+      await animationManager.setAnimationProgress(0.4);
+      return button;
+    }
+
+    it.fails("should preserve the in-flight visual state when an update is interrupted", async () => {
+      const { container, animationManager } = renderTestCase();
+      const button = await prime(container, animationManager);
+
+      const frameBeforeInterruption = getScatterPointFrame(container);
+
+      act(() => {
+        button.click();
+      });
+
+      expect(getScatterPointFrame(container)).toEqual(frameBeforeInterruption);
+    });
+
+    it("should jump to the first frame of the new animation when an update is interrupted", async () => {
+      // What the failing upstream test above documents
+      const { container, animationManager } = renderTestCase();
+      const button = await prime(container, animationManager);
+      const frameBeforeInterruption = getScatterPointFrame(container);
+
+      act(() => {
+        button.click();
+      });
+
+      expect(getScatterPointFrame(container)).not.toEqual(frameBeforeInterruption);
     });
   });
 
   describe("when the scatter element hides during the animation", () => {
-    function renderWithToggle(): {
-      container: HTMLElement;
-      manager: MockProgressAnimationManager;
-      toggle: () => void;
-    } {
-      const manager = new MockProgressAnimationManager("scatter-anim-hide");
-      const [visible, setVisible] = createSignal(true);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <button type="button" data-testid="toggle" onClick={() => setVisible((p) => !p)} />
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
+      const [isVisible, setIsVisible] = createSignal(true);
+      const toggleVisibility = () => setIsVisible((prev) => !prev);
+      return (
+        <div>
+          <button type="button" onClick={toggleVisibility}>
+            Toggle visibility
+          </button>
           <ScatterChart width={100} height={100}>
-            <Scatter data={PageData} dataKey="uv" animationEasing="linear" hide={!visible()} />
+            <Scatter data={PageData} dataKey="uv" animationEasing="linear" hide={!isVisible()} />
+            {props.children}
           </ScatterChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      const toggle = (): void => {
-        const button = container.querySelector<HTMLButtonElement>('[data-testid="toggle"]');
-        if (button == null) {
-          throw new Error("Missing toggle button");
-        }
-        fireEvent.click(button);
-        flush();
-      };
-      return { container, manager, toggle };
+        </div>
+      );
+    });
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      // The test has animationActive={true} so the Scatter is playing the entrance animation.
+      await animationManager.setAnimationProgress(0.3);
+
+      // now click once, that will hide the scatter in the middle of the animation
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+
+      expect(animationManager.isAnimating()).toBe(false);
+      expectScatterPoints(container, []);
+
+      // Click again to show the scatter element and then assert what happens
+      act(() => {
+        button.click();
+      });
     }
 
-    it("should not crash and renders no dots while hidden mid-animation", async () => {
-      const { container, manager, toggle } = renderWithToggle();
-      await manager.setAnimationProgress(0.3);
-      flush();
-      toggle();
-      expectScatterPoints(container, []);
-    });
-  });
-
-  // With a <Legend /> sibling the entrance animation still runs (size grows, dots
-  // do not move). NOTE: the reference asserts EXACT legend-reserved cy values
-  // ({cy:'15'}, …) — in this port the Legend does not reserve plot-area height the
-  // same way (cy stays at the no-legend 27.5), a Legend-LAYOUT divergence tracked in
-  // the Legend/axis cluster, NOT a Scatter-animation gap. So the "do not move" case
-  // asserts stability layout-agnostically (the helper already enforces the dots
-  // stay at their own initial positions) rather than the reference's absolute cy.
-  describe("with <Legend /> sibling", () => {
-    beforeEach(() => {
-      mockSequenceOfGetBoundingClientRect([
-        { width: 0, height: 0, left: 0, top: 50 },
-        { width: 50, height: 50, left: 0, top: 50 },
-      ]);
+    it("should start a new entrance animations when the scatter element appears again", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(animationManager.isAnimating()).toBe(true);
     });
 
     it("should not move dots during the animation", async () => {
-      const manager = new MockProgressAnimationManager("scatter-anim-legend");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <ScatterChart width={100} height={100}>
-            <Legend />
-            <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
-          </ScatterChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      // dotsDoNotMove asserts the dots stay at their initial positions across the
-      // whole animation; we additionally assert there are 6 dots with stable x.
-      const initial = await dotsDoNotMove(container, manager);
-      expect(initial).toHaveLength(PageData.length);
-      expect(initial.map((d) => d.cx)).toEqual(["12.5", "27.5", "42.5", "57.5", "72.5", "87.5"]);
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(await dotsDoNotMove(container, animationManager)).toEqual([
+        { cx: "12.5", cy: "5" },
+        { cx: "27.5", cy: "27.5" },
+        { cx: "42.5", cy: "27.5" },
+        { cx: "57.5", cy: "50" },
+        { cx: "72.5", cy: "32.45" },
+        { cx: "87.5", cy: "52.475" },
+      ]);
     });
 
     it("should animate dots size", async () => {
-      const manager = new MockProgressAnimationManager("scatter-anim-legend");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <ScatterChart width={100} height={100}>
-            <Legend />
-            <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
-          </ScatterChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      expectGrowsToSettled(await animatedScatterPoint(container, manager));
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(await animatedScatterPoint(container, animationManager)).toEqual([
+        "M0,0",
+        "M1.427,0A1.427,1.427,0,1,1,-1.427,0A1.427,1.427,0,1,1,1.427,0",
+        "M3.192,0A3.192,3.192,0,1,1,-3.192,0A3.192,3.192,0,1,1,3.192,0",
+        "M4.282,0A4.282,4.282,0,1,1,-4.282,0A4.282,4.282,0,1,1,4.282,0",
+        "M4.514,0A4.514,4.514,0,1,1,-4.514,0A4.514,4.514,0,1,1,4.514,0",
+      ]);
+    });
+  });
+
+  describe("with <Legend /> sibling", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <ScatterChart width={100} height={100}>
+        <Legend />
+        <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </ScatterChart>
+    ));
+
+    it("should not move dots during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+      expect(await dotsDoNotMove(container, animationManager)).toEqual([
+        { cx: "12.5", cy: "5" },
+        { cx: "27.5", cy: "15" },
+        { cx: "42.5", cy: "15" },
+        { cx: "57.5", cy: "25" },
+        { cx: "72.5", cy: "17.200000000000003" },
+        { cx: "87.5", cy: "26.100000000000005" },
+      ]);
+    });
+
+    it("should animate dots size", async () => {
+      const { container, animationManager } = renderTestCase();
+      expect(await animatedScatterPoint(container, animationManager)).toEqual([
+        "M0,0",
+        "M1.427,0A1.427,1.427,0,1,1,-1.427,0A1.427,1.427,0,1,1,1.427,0",
+        "M3.192,0A3.192,3.192,0,1,1,-3.192,0A3.192,3.192,0,1,1,3.192,0",
+        "M4.282,0A4.282,4.282,0,1,1,-4.282,0A4.282,4.282,0,1,1,4.282,0",
+        "M4.514,0A4.514,4.514,0,1,1,-4.514,0A4.514,4.514,0,1,1,4.514,0",
+      ]);
+    });
+  });
+
+  describe("shape prop", () => {
+    function CustomShape(props: {
+      animationElapsedTime?: number;
+      isAnimating?: boolean;
+      isEntrance?: boolean;
+    }) {
+      return (
+        <path
+          class="custom-scatter-shape"
+          data-t={props.animationElapsedTime}
+          data-is-animating={String(props.isAnimating)}
+          data-is-entrance={String(props.isEntrance)}
+        />
+      );
+    }
+
+    const renderShapeTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <ScatterChart width={100} height={100}>
+        <Scatter data={PageData} dataKey="uv" animationEasing="linear" shape={CustomShape} />
+        {props.children}
+      </ScatterChart>
+    ));
+
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      const shapeDuringAnimation = container.querySelector(".custom-scatter-shape");
+      assertNotNull(shapeDuringAnimation);
+      expect(shapeDuringAnimation.getAttribute("data-t")).toBe("0.5");
+      expect(shapeDuringAnimation.getAttribute("data-is-animating")).toBe("true");
+      expect(shapeDuringAnimation.getAttribute("data-is-entrance")).toBe("true");
+
+      await animationManager.completeAnimation();
+      const shapeAfterAnimation = container.querySelector(".custom-scatter-shape");
+      assertNotNull(shapeAfterAnimation);
+      expect(shapeAfterAnimation.getAttribute("data-t")).toBe("1");
+      expect(shapeAfterAnimation.getAttribute("data-is-animating")).toBe("false");
+      expect(shapeAfterAnimation.getAttribute("data-is-entrance")).toBe("false");
+    });
+  });
+
+  describe('with <YAxis width="auto" /> sibling', () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <ScatterChart width={100} height={100}>
+        <YAxis width="auto" />
+        <Scatter data={PageData} dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </ScatterChart>
+    ));
+
+    it("should not move dots during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+      expect(await dotsDoNotMove(container, animationManager)).toEqual([
+        { cx: "65.66666666666667", cy: "5" },
+        { cx: "71", cy: "27.5" },
+        { cx: "76.33333333333334", cy: "27.5" },
+        { cx: "81.66666666666667", cy: "50" },
+        { cx: "87", cy: "32.45" },
+        { cx: "92.33333333333333", cy: "52.475" },
+      ]);
+    });
+
+    it("should animate dots size", async () => {
+      const { container, animationManager } = renderTestCase();
+      expect(await animatedScatterPoint(container, animationManager)).toEqual([
+        "M0,0",
+        "M1.427,0A1.427,1.427,0,1,1,-1.427,0A1.427,1.427,0,1,1,1.427,0",
+        "M3.192,0A3.192,3.192,0,1,1,-3.192,0A3.192,3.192,0,1,1,3.192,0",
+        "M4.282,0A4.282,4.282,0,1,1,-4.282,0A4.282,4.282,0,1,1,4.282,0",
+        "M4.514,0A4.514,4.514,0,1,1,-4.514,0A4.514,4.514,0,1,1,4.514,0",
+      ]);
     });
   });
 });

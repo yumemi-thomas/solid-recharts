@@ -3,8 +3,7 @@
 // Solid deviations:
 //  - Registration goes through `registerInStore` (matched by id) instead of effect-dispatch components.
 //  - Element-form shape / dot / activeDot are N/A: Solid has no cloneElement.
-//  - The mouse enter/leave handlers get the event only, not the props first.
-import { type Accessor, createMemo, merge, omit, Show } from "solid-js";
+import { type Accessor, createEffect, createMemo, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useIsPanorama } from "../context/PanoramaContext";
@@ -53,7 +52,7 @@ import { getTooltipNameProp, getValueByDataKey } from "../util/ChartUtils";
 import { RechartsScale } from "../util/scale/RechartsScale";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import type { AxisRange } from "../state/selectors/axisSelectors";
-import { SetLegendPayload } from "../state/SetLegendPayload";
+import { SetPolarLegendPayload } from "../state/SetLegendPayload";
 import { LegendPayload } from "../component/DefaultLegendContent";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import { registerInStore } from "../state/registerInStore";
@@ -293,6 +292,7 @@ export interface RadarProps<DataPointType = Record<string, unknown>, DataValueTy
   onClick?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
   onMouseEnter?: (props: InternalRadarProps, event: RadarMouseEvent) => void;
   onMouseLeave?: (props: InternalRadarProps, event: RadarMouseEvent) => void;
+  onDoubleClick?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
   onMouseMove?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
   onMouseOver?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
   onMouseOut?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
@@ -563,6 +563,15 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
     activeRadarPoints,
     previousBaseLinePointsRef,
   );
+  // Same as AnimatedItems does for the polygon: a Radar that appears again starts from the center.
+  createEffect(
+    () => activeRadarPoints() == null,
+    (isGone) => {
+      if (isGone) {
+        previousBaseLinePointsRef.current = null;
+      }
+    },
+  );
   const baseLineAnimationItems = createMemo(() =>
     matchAnimationItems(baseLineSnapshot.startValue() ?? null, baseLine(), merged.animationMatchBy),
   );
@@ -627,7 +636,7 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
   return (
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-      <SetLegendPayload id={id} legendPayload={legendPayload()} />
+      <SetPolarLegendPayload id={id} legendPayload={legendPayload()} />
       <DataLabelThemeContextProvider value={resolveLabelTheme}>
         <DataLabelColorsContextProvider value={labelColors}>
           <Show when={activeRadarPoints()}>

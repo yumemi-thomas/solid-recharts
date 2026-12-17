@@ -711,13 +711,105 @@ describe("<Treemap /> mouse events", () => {
 
     expect(onMouseLeave.mock.calls[0]).toHaveLength(2);
     const arg1 = onMouseLeave.mock.calls[0]![0];
-    expect(arg1).toMatchObject({
+    const expectedTreemapNode: TreemapNode = {
       id: expect.stringMatching(/^recharts-treemap-+/),
+      width: 363,
+      height: 250,
       name: "A",
+      size: 24593,
+      children: null,
+      value: 24593,
       depth: 1,
       index: 0,
       tooltipIndex: "children[0]",
-    });
+      area: 90719.61872159594,
+      x: 0,
+      y: 0,
+      root: {
+        children: [
+          {
+            name: "A",
+            size: 24593,
+            children: null,
+            value: 24593,
+            depth: 1,
+            index: 0,
+            tooltipIndex: "children[0]",
+            area: 90719.61872159594,
+            x: 0,
+            y: 0,
+            width: 363,
+            height: 250,
+          },
+          {
+            name: "B",
+            size: 1302,
+            children: null,
+            value: 1302,
+            depth: 1,
+            index: 1,
+            tooltipIndex: "children[1]",
+            area: 4802.868441244172,
+            x: 363,
+            y: 0,
+            height: 70,
+            width: 69,
+          },
+          {
+            name: "C",
+            size: 652,
+            children: null,
+            value: 652,
+            depth: 1,
+            index: 2,
+            tooltipIndex: "children[2]",
+            area: 2405.1230596706605,
+            x: 432,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "D",
+            size: 636,
+            children: null,
+            value: 636,
+            depth: 1,
+            index: 3,
+            tooltipIndex: "children[3]",
+            area: 2346.1016348934663,
+            x: 466,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "E",
+            size: 6703,
+            children: null,
+            value: 6703,
+            depth: 1,
+            index: 4,
+            tooltipIndex: "children[4]",
+            area: 24726.28814259576,
+            x: 363,
+            y: 70,
+            height: 180,
+            width: 137,
+          },
+        ],
+        x: 0,
+        y: 0,
+        width: 500,
+        height: 250,
+        name: "",
+        value: 33886,
+        depth: 0,
+        index: 0,
+        tooltipIndex: "",
+      },
+    };
+    expect(arg1).toEqual(expectedTreemapNode);
     const arg2 = onMouseLeave.mock.calls[0]![1];
     expect(arg2.type).toBe("mouseleave");
     expect(arg2.target).toBeInstanceOf(SVGElement);
@@ -747,16 +839,105 @@ describe("<Treemap /> mouse events", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onClick.mock.calls[0]).toHaveLength(1);
     const arg1 = onClick.mock.calls[0]![0];
-    expect(arg1).toMatchObject({
+    const expectedTreemapNode: TreemapNode = {
       id: expect.stringMatching(/^recharts-treemap-+/),
+      width: 363,
+      height: 250,
       name: "A",
+      size: 24593,
+      children: null,
+      value: 24593,
       depth: 1,
       index: 0,
       tooltipIndex: "children[0]",
-      value: 24593,
-      size: 24593,
-    });
-    expect(arg1.root).toMatchObject({ depth: 0, name: "", value: 33886, tooltipIndex: "" });
+      area: 90719.61872159594,
+      x: 0,
+      y: 0,
+      root: {
+        children: [
+          {
+            name: "A",
+            size: 24593,
+            children: null,
+            value: 24593,
+            depth: 1,
+            index: 0,
+            tooltipIndex: "children[0]",
+            area: 90719.61872159594,
+            x: 0,
+            y: 0,
+            width: 363,
+            height: 250,
+          },
+          {
+            name: "B",
+            size: 1302,
+            children: null,
+            value: 1302,
+            depth: 1,
+            index: 1,
+            tooltipIndex: "children[1]",
+            area: 4802.868441244172,
+            x: 363,
+            y: 0,
+            height: 70,
+            width: 69,
+          },
+          {
+            name: "C",
+            size: 652,
+            children: null,
+            value: 652,
+            depth: 1,
+            index: 2,
+            tooltipIndex: "children[2]",
+            area: 2405.1230596706605,
+            x: 432,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "D",
+            size: 636,
+            children: null,
+            value: 636,
+            depth: 1,
+            index: 3,
+            tooltipIndex: "children[3]",
+            area: 2346.1016348934663,
+            x: 466,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "E",
+            size: 6703,
+            children: null,
+            value: 6703,
+            depth: 1,
+            index: 4,
+            tooltipIndex: "children[4]",
+            area: 24726.28814259576,
+            x: 363,
+            y: 70,
+            height: 180,
+            width: 137,
+          },
+        ],
+        x: 0,
+        y: 0,
+        width: 500,
+        height: 250,
+        name: "",
+        value: 33886,
+        depth: 0,
+        index: 0,
+        tooltipIndex: "",
+      },
+    };
+    expect(arg1).toEqual(expectedTreemapNode);
   });
 
   it("should not call touch event handlers", () => {
@@ -807,12 +988,6 @@ describe("with Tooltip trigger=hover", () => {
     expect(tooltip).not.toBeVisible();
   });
 
-  // Deferred: with custom content the tooltip-activation handler lives only on the
-  // wrapping node <Layer> (faithful to recharts' ContentItem). recharts' helper fires
-  // a *bubbling* `mouseOver` on the inner element, which React synthesizes into the
-  // Layer's `onMouseEnter`; this port's helper fires a non-bubbling `mouseEnter` on the
-  // inner element, which never reaches the Layer. Default content works because the
-  // <Rectangle> itself carries the handler. Pure event-model divergence, not an impl gap.
   it("should display/hide Tooltip on mouse enter/leave when custom content is passed as a function", () => {
     const { container } = render(() => (
       <Treemap

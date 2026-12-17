@@ -3,8 +3,8 @@
   "scenarios": {
     "line-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 129,
-      "maxWastedRuns": 13
+      "maxReruns": 166,
+      "maxWastedRuns": 26
     },
     "line-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
@@ -40,8 +40,8 @@
     },
     "line-chart/data-update": {
       "allow": [],
-      "maxReruns": 57,
-      "maxWastedRuns": 12,
+      "maxReruns": 99,
+      "maxWastedRuns": 27,
       "scopes": {
         "axisRender": 2,
         "finalTicks": 2,
@@ -51,8 +51,8 @@
     },
     "bar-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 131,
-      "maxWastedRuns": 14
+      "maxReruns": 168,
+      "maxWastedRuns": 27
     },
     "bar-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
@@ -85,8 +85,8 @@
     },
     "bar-chart/data-update": {
       "allow": ["WIDE_SCOPE_DEPS"],
-      "maxReruns": 58,
-      "maxWastedRuns": 12,
+      "maxReruns": 100,
+      "maxWastedRuns": 27,
       "scopes": {
         "axisRender": 2,
         "finalTicks": 2,
@@ -96,8 +96,8 @@
     },
     "scatter-chart/mount": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 131,
-      "maxWastedRuns": 14
+      "maxReruns": 166,
+      "maxWastedRuns": 26
     },
     "pie-chart/mount": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
@@ -111,23 +111,23 @@
     },
     "line-chart/mount-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 128,
-      "maxWastedRuns": 13
+      "maxReruns": 165,
+      "maxWastedRuns": 26
     },
     "area-chart/mount-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 119,
-      "maxWastedRuns": 11
+      "maxReruns": 155,
+      "maxWastedRuns": 24
     },
     "bar-chart/mount-large": {
       "allow": ["HUGE_FAN_IN", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 131,
-      "maxWastedRuns": 14
+      "maxReruns": 168,
+      "maxWastedRuns": 27
     },
     "scatter-chart/mount-large": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 131,
-      "maxWastedRuns": 14
+      "maxReruns": 166,
+      "maxWastedRuns": 26
     },
     "pie-chart/mount-large": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],

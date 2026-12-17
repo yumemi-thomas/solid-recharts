@@ -8,18 +8,15 @@
 // Solid deviations (documented):
 //  - React render → Solid `render(() => ...)` thunk + `flush()`.
 //  - @testing-library/react userEvent → fireEvent (the port's convention).
-//  - The function-form `shape`/`label` render props are invoked with the Solid
-//    prop record (kebab SVG keys, no React `props.x`/`props.y` top-level), so the
-//    "shape function arguments" assertion is golden-anchored to that record and
-//    the function-label renders a static <text> (it cannot read top-level x/y).
 //  - The settings report carries a generated `id` (proxy-safe removal) and is
 //    asserted via a createEffect spy + a Show toggle (no React `rerender`); the
 //    render-cycle call-count assertions are React-specific and dropped.
-//  - Element-form shape/label cases are NOT in this file (deferred: Solid
-//    elements aren't introspectable).
+//  - Element-form shape/label cases are N/A (React cloneElement); their function
+//    forms are ported.
 import { describe, expect, it, test, vi } from "vitest";
 import { createEffect, createSignal, flush, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { Props as LabelProps } from "../../src/component/Label";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import {
   Bar,
@@ -289,11 +286,10 @@ describe("<ReferenceArea />", () => {
     });
 
     test("Render 1 line and 1 label when label is a function", () => {
-      // Solid render-prop form: recharts reads top-level props.x/props.y, which
-      // the Solid Label content fn surfaces under `viewBox` instead. The original
-      // assertions never check x/y, so the label renders a static <text>.
-      const renderLabel = (): JSX.Element => (
-        <text class="customized-reference-area-label">My custom label text</text>
+      const renderLabel = (props: LabelProps): JSX.Element => (
+        <text class="customized-reference-area-label" x={props.x} y={props.y}>
+          My custom label text
+        </text>
       );
       const { container } = render(() => (
         <BarChart

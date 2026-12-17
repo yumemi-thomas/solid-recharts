@@ -91,6 +91,49 @@ export interface PolarLabelListEntry extends LabelListEntry {
   clockWise?: boolean;
 }
 
+type LabelledPoint = { x: number | null; y: number | null; value?: unknown; payload?: unknown };
+
+const pointEntries = new WeakMap<
+  ReadonlyArray<LabelledPoint>,
+  ReadonlyArray<CartesianLabelListEntry>
+>();
+
+/**
+ * One entry with a zero-size viewBox per point of a Line or an Area. No parentViewBox: these labels can escape.
+ * The entries of an array of points keep their identity when all LabelLists unmount and mount again.
+ */
+export function getPointLabelListEntries(
+  points: ReadonlyArray<LabelledPoint> | null | undefined,
+): ReadonlyArray<CartesianLabelListEntry> {
+  if (points == null) {
+    return [];
+  }
+  const known = pointEntries.get(points);
+  if (known != null) {
+    return known;
+  }
+  const entries = points.map((point): CartesianLabelListEntry => {
+    const viewBox: TrapezoidViewBox = {
+      x: point.x ?? 0,
+      y: point.y ?? 0,
+      width: 0,
+      lowerWidth: 0,
+      upperWidth: 0,
+      height: 0,
+    };
+    return {
+      ...viewBox,
+      value: point.value,
+      payload: point.payload,
+      viewBox,
+      parentViewBox: undefined,
+      fill: undefined,
+    };
+  });
+  pointEntries.set(points, entries);
+  return entries;
+}
+
 interface LabelListProps extends ZIndexable {
   id?: string;
   /** Class applied to each rendered label (recharts `className`); spread onto Label. */

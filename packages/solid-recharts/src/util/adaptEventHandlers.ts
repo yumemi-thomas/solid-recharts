@@ -11,7 +11,7 @@
 // branch is deferred — mirroring `svgPropertiesAndEventsFromUnknown`, this accepts
 // `unknown` and guards internally. Non-object inputs (function/boolean/null/array)
 // return `null`, exactly as recharts.
-import { isEventKey } from "./excludeEventProps";
+import { isEventKey, toDomEventKey } from "./excludeEventProps";
 
 type EventHandler = (e: Event) => void;
 type RechartsEventHandler = (props: Record<string, unknown>, e: Event) => void;
@@ -41,7 +41,7 @@ export function adaptEventHandlers(
   Object.keys(inputProps).forEach((key) => {
     const value = inputProps[key];
     if (isEventKey(key) && isRechartsEventHandler(value)) {
-      out[key] = newHandler ?? ((e: Event) => value(inputProps, e));
+      out[toDomEventKey(key)] = newHandler ?? ((e: Event) => value(inputProps, e));
     }
   });
 

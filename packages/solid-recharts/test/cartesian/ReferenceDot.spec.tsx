@@ -1,12 +1,8 @@
-// Port of recharts 3.11.3 test/cartesian/ReferenceDot.spec.tsx — the
-// behavioral subset the Solid ReferenceDot implements: dot+label rendering at a data
-// coordinate, in/out-of-domain visibility, ifOverflow (hidden clip-path / extendDomain),
-// function-form label, and the Redux settings report. Deferred (impl/event-model gaps):
-// element-form `shape`/`label` (Solid elements aren't introspectable), the React-style
-// `DotProps` event-arg snapshot (port emits kebab SVG props on a non-bubbling Layer), and
-// the React-component `shape` prop-equality case.
+// Port of recharts 3.11.3 test/cartesian/ReferenceDot.spec.tsx. The cases that give `label` or
+// `shape` as a React element use the function form, because a Solid element cannot be cloned.
 import { describe, expect, it, test, vi } from "vitest";
-import { createEffect, createSignal, flush } from "solid-js";
+import { createEffect, createSignal, flush, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { fireEvent, render } from "@solidjs/testing-library";
 import {
   Bar,
@@ -16,12 +12,13 @@ import {
   ReferenceDot,
   XAxis,
   YAxis,
+  type DotProps,
   type IfOverflow,
 } from "../../src";
 import { useAppSelector } from "../../src/state/hooks";
 import { selectReferenceDotsByAxis } from "../../src/state/selectors/axisSelectors";
+import { svgPropertiesAndEvents } from "../../src/util/svgPropertiesAndEvents";
 import { assertNotNull } from "../helper/assertNotNull";
-import { Show } from "solid-js";
 
 describe("<ReferenceDot />", () => {
   const data = [
@@ -277,12 +274,121 @@ describe("<ReferenceDot />", () => {
     expect(container.querySelectorAll(".recharts-reference-dot-dot")).toHaveLength(0);
   });
 
+  describe("shape as a function", () => {
+    it("should render whatever the shape returns, and pass in extra sneaky props", () => {
+      const { container } = render(() => (
+        <BarChart
+          width={1100}
+          height={250}
+          barGap={2}
+          barSize={6}
+          data={data}
+          margin={{ top: 20, right: 60, bottom: 0, left: 20 }}
+        >
+          <XAxis dataKey="name" />
+          <YAxis tickCount={7} />
+          <Bar dataKey="uv" />
+          <ReferenceDot
+            x="201106"
+            y={20}
+            stroke="#666"
+            fill="#999"
+            r={6}
+            fillOpacity="0.3"
+            shape={(dotProps: DotProps) => (
+              <circle {...svgPropertiesAndEvents({ ...dotProps })} class="custom-dot" />
+            )}
+            ifOverflow="extendDomain"
+          />
+        </BarChart>
+      ));
+      flush();
+      const myCustomDot = container.querySelector(".custom-dot");
+      assertNotNull(myCustomDot);
+      expect(myCustomDot).toBeInTheDocument();
+      expect
+        .soft(myCustomDot.getAttributeNames().sort())
+        .toEqual([
+          "class",
+          "cx",
+          "cy",
+          "fill",
+          "fill-opacity",
+          "r",
+          "stroke",
+          "stroke-width",
+          "x",
+          "y",
+        ]);
+      expect.soft(myCustomDot.getAttribute("fill")).toEqual("#999");
+      expect.soft(myCustomDot.getAttribute("r")).toEqual("6");
+      expect.soft(myCustomDot.getAttribute("cx")).toEqual("472.72727272727275");
+      expect.soft(myCustomDot.getAttribute("cy")).toEqual("20");
+      expect.soft(myCustomDot.getAttribute("stroke")).toEqual("#666");
+      expect.soft(myCustomDot.getAttribute("stroke-width")).toEqual("1");
+      expect.soft(myCustomDot.getAttribute("fill-opacity")).toEqual("0.3");
+      expect.soft(myCustomDot.getAttribute("class")).toEqual("custom-dot");
+      expect.soft(myCustomDot.getAttribute("x")).toEqual("201106");
+      expect.soft(myCustomDot.getAttribute("y")).toEqual("20");
+    });
+  });
+
+  describe("shape as a component", () => {
+    it("should render whatever the component returns, and pass in props", () => {
+      const shapeSpy = vi.fn();
+      const Shape = (props: DotProps): JSX.Element => {
+        shapeSpy(untrack(() => ({ ...props })));
+        return <circle class="custom-dot" />;
+      };
+      const { container } = render(() => (
+        <BarChart
+          width={1100}
+          height={250}
+          barGap={2}
+          barSize={6}
+          data={data}
+          margin={{ top: 20, right: 60, bottom: 0, left: 20 }}
+        >
+          <XAxis dataKey="name" />
+          <YAxis tickCount={7} />
+          <Bar dataKey="uv" />
+          <ReferenceDot
+            x="201106"
+            y={20}
+            stroke="#666"
+            fill="#999"
+            r={6}
+            fillOpacity="0.3"
+            shape={Shape}
+            ifOverflow="extendDomain"
+          />
+        </BarChart>
+      ));
+      flush();
+      const myCustomDot = container.querySelector(".custom-dot");
+      assertNotNull(myCustomDot);
+      expect(myCustomDot).toBeInTheDocument();
+      expect(shapeSpy).toHaveBeenCalled();
+      for (const [shapeProps] of shapeSpy.mock.calls) {
+        expect(shapeProps).toEqual({
+          clipPath: undefined,
+          cx: 472.72727272727275,
+          cy: 20,
+          fill: "#999",
+          fillOpacity: "0.3",
+          r: 6,
+          stroke: "#666",
+          strokeWidth: 1,
+          x: "201106",
+          y: 20,
+        });
+      }
+      expect.soft(myCustomDot.getAttributeNames().sort()).toEqual(["class"]);
+      expect.soft(myCustomDot.getAttribute("class")).toEqual("custom-dot");
+    });
+  });
+
   describe("events", () => {
-    // Handlers are called props-first — `(dotProps, event)` — exactly like recharts
-    // (the reference's Dot wraps them via adaptEventHandlers; the port wraps in
-    // ReferenceDot's renderDot). The first-arg snapshot asserts the geometry/style
-    // fields of the dot props (the full React props-bag snapshot is N/A: the port
-    // carries `class`, not `className`, and Solid handler values differ).
     it("should fire event handlers when provided", () => {
       const onClick = vi.fn();
       const onMouseEnter = vi.fn();
@@ -319,17 +425,28 @@ describe("<ReferenceDot />", () => {
       const dot = container.querySelector(".recharts-reference-dot .recharts-dot");
       assertNotNull(dot);
 
-      // The reference golden for this chart: cx=80, cy=5 (LineChart 100×100, one point).
-      const expectedDotProps = expect.objectContaining({
+      const expectedDotProps = {
         class: "recharts-reference-dot-dot",
+        clipPath: undefined,
         cx: 80,
         cy: 5,
         fill: "#fff",
         fillOpacity: 1,
+        onClick,
+        onMouseEnter,
+        onMouseLeave,
+        onMouseMove,
+        onMouseOut,
+        onMouseOver,
+        onTouchEnd,
+        onTouchMove,
+        onTouchStart,
         r: 3,
         stroke: "#ccc",
         strokeWidth: 1,
-      });
+        x: 1,
+        y: 1,
+      };
 
       fireEvent.click(dot);
       expect(onClick).toHaveBeenCalledTimes(1);

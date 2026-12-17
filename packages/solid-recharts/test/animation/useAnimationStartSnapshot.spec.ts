@@ -123,15 +123,9 @@ describe("useAnimationStartSnapshot", () => {
     dispose();
   });
 
-  /*
-   * DEVIATION from upstream "should update the frozen snapshot to the completed frame
-   * after t=1 in the same cycle": React refreshes its ref-based snapshot on the render
-   * AFTER t=1 within the SAME cycle; the Solid memo (keyed on animationInput) does not
-   * recompute for an unchanged input. Parity for the observable behavior (settled frame
-   * reports isEntrance=false) is handled centrally in AnimatedItems. Here we pin the
-   * Solid contract: the in-cycle snapshot stays frozen, while the live ref carries the
-   * completed frame forward for the next cycle (previous test).
-   */
+  // Upstream "should update the frozen snapshot to the completed frame after t=1 in the same cycle" needs a
+  // re-render with the same input, which Solid does not have. What a user can see of it is `isEntrance`, which
+  // AnimatedItems handles.
   it("keeps the in-cycle snapshot frozen after t=1 while the ref holds the completed frame", () => {
     const previousValueRef = createMutableRef("frame-10");
 
