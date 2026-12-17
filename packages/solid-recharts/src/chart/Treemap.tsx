@@ -898,8 +898,24 @@ type TreemapContext = {
   graphicalItems: Accessor<GraphicalItems>;
   pageBackground: Accessor<string | undefined>;
   typography: Accessor<TextStyles | undefined>;
-  defaultLabels: Accessor<ReadonlyMap<TooltipIndex, TreemapLabelListEntry>>;
   onNestClick: (node: TreemapNode) => void;
+};
+
+/**
+ * A tile and what it draws, as recharts' `renderNode` computes it (Treemap.tsx:1435-1474). The whole tree is
+ * built in one memo, so each tile reads only its own.
+ */
+type TreemapNodeViewData = {
+  node: TreemapNode;
+  /** The parent of the node; the root is its own. */
+  root: TreemapNode;
+  /** The SVG props of the chart, then the node. */
+  nodeProps: TreemapNode;
+  /** The default label of the tile, if it has one. */
+  label: TreemapLabelListEntry | undefined;
+  branchIndex: number | undefined;
+  /** The children that render: the nest mode draws one level only. */
+  children: ReadonlyArray<TreemapNodeViewData>;
 };
 
 type TileEvents = {
@@ -989,33 +1005,25 @@ function TreemapNestArrow(props: { x: number; y: number; height: number }): JSX.
  */
 function TreemapNodeView(props: {
   context: TreemapContext;
-  node: TreemapNode;
-  root: TreemapNode;
-  branchIndex: number | undefined;
+  view: TreemapNodeViewData;
 }): JSX.Element {
   const store = useAppStore();
   const chartProps = (): ResolvedTreemapProps => props.context.getProps();
-  const nodeProps = createMemo<TreemapNode>(() => ({
-    ...props.context.chartAttributes(),
-    ...props.node,
-    root: props.root,
-  }));
+  const node = (): TreemapNode => props.view.node;
+  const nodeProps = (): TreemapNode => props.view.nodeProps;
   const contentProps = createMemo<TreemapNode>(() => ({
     ...nodeProps(),
     isAnimationActive: chartProps().isAnimationActive,
     isUpdateAnimationActive: !chartProps().isUpdateAnimationActive,
   }));
-  const nodeHasOwnColors = (): boolean => hasOwnColors(props.node) || props.context.hasOwnColors();
-  const visibleChildren = createMemo(() =>
-    chartProps().type === "nest" && props.node.depth > 0 ? [] : (props.node.children ?? []),
-  );
+  const nodeHasOwnColors = (): boolean => hasOwnColors(node()) || props.context.hasOwnColors();
   const firesUserEvents = (): boolean =>
-    chartProps().type === "nest" || !props.node.children || props.node.children.length === 0;
+    chartProps().type === "nest" || !node().children || node().children?.length === 0;
 
   const getActivePayload = () => ({
-    activeIndex: props.node.tooltipIndex,
+    activeIndex: node().tooltipIndex,
     activeDataKey: chartProps().dataKey,
-    activeCoordinate: getNodeCenter(props.node),
+    activeCoordinate: getNodeCenter(node()),
     activeGraphicalItemId: props.context.getId(),
   });
   // Nothing on mouse leave: the tooltip hides when the pointer leaves the whole chart.
@@ -1051,10 +1059,10 @@ function TreemapNodeView(props: {
   };
 
   return (
-    <Layer class={`recharts-treemap-depth-${props.node.depth}`}>
+    <Layer class={`recharts-treemap-depth-${node().depth}`}>
       <CSSTransitionAnimate
-        animationId={`treemap-${props.node.tooltipIndex}`}
-        from={`translate(${-props.node.x - props.node.width}px, 0px)`}
+        animationId={`treemap-${node().tooltipIndex}`}
+        from={`translate(${-node().x - node().width}px, 0px)`}
         to="translate(0, 0)"
         attributeName="transform"
         begin={chartProps().animationBegin}
@@ -1068,7 +1076,7 @@ function TreemapNodeView(props: {
             onMouseEnter={onMouseEnter}
             onMouseLeave={onMouseLeave}
             onClick={onClick}
-            style={{ ...style(), "transform-origin": `${props.node.x}px ${props.node.y}px` }}
+            style={{ ...style(), "transform-origin": `${node().x}px ${node().y}px` }}
           >
             <Show
               when={chartProps().content}
@@ -1077,7 +1085,7 @@ function TreemapNodeView(props: {
                   context={props.context}
                   nodeProps={contentProps()}
                   nodeHasOwnColors={nodeHasOwnColors()}
-                  branchIndex={props.branchIndex}
+                  branchIndex={props.view.branchIndex}
                   events={tileEvents}
                 />
               }
@@ -1089,7 +1097,7 @@ function TreemapNodeView(props: {
                 </Layer>
               )}
             </Show>
-            <Show when={props.context.defaultLabels().get(props.node.tooltipIndex)}>
+            <Show when={props.view.label}>
               {(entry) => (
                 <TreemapDefaultLabel
                   entry={entry()}
@@ -1101,15 +1109,9 @@ function TreemapNodeView(props: {
           </Layer>
         )}
       />
-      <For each={visibleChildren()} keyed={getNodeKey}>
-        {(child) => (
-          <TreemapNodeView
-            context={props.context}
-            node={child()}
-            root={props.node}
-            branchIndex={props.branchIndex ?? child().index}
-          />
-        )}
+      {/* Keyed as recharts keys the tiles: `recharts-treemap-node-${x}-${y}-${name}`. */}
+      <For each={props.view.children} keyed={(child) => getNodeKey(child.node)}>
+        {(child) => <TreemapNodeView context={props.context} view={child()} />}
       </For>
     </Layer>
   );
@@ -1128,7 +1130,7 @@ const getNodeCenter = (node: TreemapNode): Coordinate => ({
  */
 function getLabelListEntries(
   formatRoot: TreemapNode | undefined,
-  context: Omit<TreemapContext, "defaultLabels" | "onNestClick">,
+  context: Omit<TreemapContext, "onNestClick">,
 ): ReadonlyArray<TreemapLabelListEntry> {
   const entries: TreemapLabelListEntry[] = [];
   const { colorPanel, type } = context.getProps();
@@ -1265,9 +1267,34 @@ const TreemapImpl = (props: { chartProps: ResolvedTreemapProps; id: string }): J
     );
   });
 
+  const nodeViews = createMemo<TreemapNodeViewData | undefined>(() => {
+    const formatted = formatRoot();
+    if (formatted == null) {
+      return undefined;
+    }
+    const attributes = chartAttributes();
+    const labels = defaultLabels();
+    const isNest = props.chartProps.type === "nest";
+    const build = (
+      node: TreemapNode,
+      root: TreemapNode,
+      branchIndex: number | undefined,
+    ): TreemapNodeViewData => ({
+      node,
+      root,
+      nodeProps: { ...attributes, ...node, root },
+      label: labels.get(node.tooltipIndex),
+      branchIndex,
+      children:
+        isNest && node.depth > 0
+          ? []
+          : (node.children ?? []).map((child) => build(child, node, branchIndex ?? child.index)),
+    });
+    return build(formatted, formatted, undefined);
+  });
+
   const context: TreemapContext = {
     ...sharedContext,
-    defaultLabels,
     onNestClick: (node) => {
       if (node.children) {
         setNestIndex((previous) => [...previous, node]);
@@ -1365,15 +1392,8 @@ const TreemapImpl = (props: { chartProps: ResolvedTreemapProps; id: string }): J
             onTouchMove={handleTouchMove}
           >
             <AllZIndexPortals isPanorama={false}>
-              <Show when={formatRoot()}>
-                {(root) => (
-                  <TreemapNodeView
-                    context={context}
-                    node={root()}
-                    root={root()}
-                    branchIndex={undefined}
-                  />
-                )}
+              <Show when={nodeViews()}>
+                {(view) => <TreemapNodeView context={context} view={view()} />}
               </Show>
               <TreemapLabelListProvider entries={labelEntries()} graphicalItems={graphicalItems()}>
                 <LabelListFromLabelProp label={labelFromProp()} pointerEvents="none" />
