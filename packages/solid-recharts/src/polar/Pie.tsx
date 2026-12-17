@@ -686,18 +686,19 @@ function PieLabelItem(props: {
   }));
 
   return (
-    <ZIndexLayer zIndex={DefaultZIndexes.label}>
-      <Layer>
-        {props.labelLine ? renderLabelLineItem(props.labelLine, lineProps()) : null}
-        {renderLabelItem(
-          props.label,
-          labelProps(),
-          getValueByDataKey(props.entry.payload, props.dataKey, props.entry.value),
-        )}
-      </Layer>
-    </ZIndexLayer>
+    <Layer>
+      {props.labelLine ? renderLabelLineItem(props.labelLine, lineProps()) : null}
+      {renderLabelItem(
+        props.label,
+        labelProps(),
+        getValueByDataKey(props.entry.payload, props.dataKey, props.entry.value),
+      )}
+    </Layer>
   );
 }
+
+/** A sector label, keyed as recharts keys it: by the angles of the sector and its index. */
+type PieLabelRow = { key: string; entry: PieSectorDataItem; index: number };
 
 function PieLabels(props: {
   sectors: ReadonlyArray<PieSectorDataItem>;
@@ -706,20 +707,34 @@ function PieLabels(props: {
   labelLine: PieLabelLine;
   dataKey: DataKey<unknown> | undefined;
 }): JSX.Element {
+  const rows = createMemo<ReadonlyArray<PieLabelRow>>(() =>
+    props.sectors.map((entry, index) => ({
+      key: `label-${entry.startAngle}-${entry.endAngle}-${entry.midAngle}-${index}`,
+      entry,
+      index,
+    })),
+  );
+  /*
+   * recharts renders each label in its own ZIndexLayer, in the label layer (Pie.tsx:912-926). The labels
+   * of the Pie share one ZIndexLayer here, which puts them in the label layer in the same order, and each
+   * label is its `<g>`. A label whose sector changes angles mounts anew, as its key changes in recharts.
+   */
   return (
     <Layer class="recharts-pie-labels">
-      <For each={props.sectors} keyed={false}>
-        {(entry, index) => (
-          <PieLabelItem
-            entry={entry()}
-            index={index}
-            presentationProps={props.presentationProps}
-            label={props.label}
-            labelLine={props.labelLine}
-            dataKey={props.dataKey}
-          />
-        )}
-      </For>
+      <ZIndexLayer zIndex={DefaultZIndexes.label}>
+        <For each={rows()} keyed={(row) => row.key}>
+          {(row) => (
+            <PieLabelItem
+              entry={row().entry}
+              index={row().index}
+              presentationProps={props.presentationProps}
+              label={props.label}
+              labelLine={props.labelLine}
+              dataKey={props.dataKey}
+            />
+          )}
+        </For>
+      </ZIndexLayer>
     </Layer>
   );
 }
