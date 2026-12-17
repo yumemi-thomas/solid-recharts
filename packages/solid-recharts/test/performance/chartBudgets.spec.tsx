@@ -323,6 +323,38 @@ describe(`${LARGE}-point charts`, () => {
     assertBudgetFile(artifact, budgets);
   });
 
+  // A data update re-creates every bar, as recharts remounts them (`key={animationId}`,
+  // src/animation/AnimatedItems.tsx:168-176): the re-runs stay few, and the cost is in creating the
+  // rows, which these counts do not see (it is measured in the commit that slimmed the bar rows).
+  it.each(["one-value-update-large", "append-large"] as const)(
+    "bar-chart/%s stays within its budget",
+    async (update) => {
+      mockGetBoundingClientRect({ width: 400, height: 400 });
+      const [barData, setBarData] = createSignal(data);
+      render(() => (
+        <BarChart width={400} height={400} data={barData()}>
+          <XAxis dataKey="name" />
+          <YAxis domain={[0, 1000]} />
+          <Tooltip />
+          <Bar dataKey="uv" isAnimationActive={false} />
+        </BarChart>
+      ));
+      flush();
+      const { artifact } = await captureArtifact(
+        () => {
+          setBarData((previous) =>
+            update === "append-large"
+              ? [...previous, { name: "Page new", uv: 150, pv: 1 }]
+              : previous.map((entry, i) => (i === 3 ? { ...entry, uv: entry.uv + 1 } : entry)),
+          );
+          flush();
+        },
+        { scenario: `bar-chart/${update}` },
+      );
+      assertBudgetFile(artifact, budgets);
+    },
+  );
+
   // One <Cell> per sector, each fill a reactive getter: the cells are collected before the sectors are
   // drawn (so they are drawn once), and their props are copied in chunks, so no computation subscribes
   // to every cell (no `HUGE_FAN_IN`).

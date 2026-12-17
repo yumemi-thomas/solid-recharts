@@ -4,12 +4,10 @@
 // (render prop), a partial-props object (merged into the default shape), or a
 // boolean/undefined (default shape). Deviations: the React-element option
 // (cloneElement) is dropped — Solid has no cloneElement, and ActiveShape no longer
-// includes the element constituent; the default shape is rendered via `<Dynamic>`.
+// includes the element constituent. The `<Layer>` is a plain `<g>` with the same class.
 // `className`→`class`.
-import { Layer } from "../container/Layer";
 import type { JSX } from "@solidjs/web";
-import { Dynamic } from "@solidjs/web";
-import { createMemo, Show } from "solid-js";
+import { createMemo, Show, untrack } from "solid-js";
 import type { ActiveShape, WithFillObject } from "./types";
 
 type ShapeRenderer<PropsType> = (props: PropsType) => JSX.Element;
@@ -48,12 +46,14 @@ function isActiveShape(shape: object): boolean {
 export function Shape<PropsType extends object, ElementType extends SVGElement = SVGElement>(
   props: ShapeProps<PropsType, ElementType>,
 ): JSX.Element {
+  // Each caller passes one constant default shape, so it is read once, and rendered directly.
+  const DefaultShape = untrack(() => props.DefaultShape);
   // A function option renders the shape on its own. Every other option renders the default shape,
   // so React keeps that element when the option changes between them (from the shape to an object
   // `activeShape` on hover): here the one default shape stays mounted and only its props change.
   const renderOption = createMemo(() => {
     const option = props.option;
-    return typeof option === "function" && option !== props.DefaultShape ? option : undefined;
+    return typeof option === "function" && option !== DefaultShape ? option : undefined;
   });
   // Memoized: the spread below reads it once for each key, and `shapeProps` is usually built anew
   // on each read.
@@ -64,20 +64,19 @@ export function Shape<PropsType extends object, ElementType extends SVGElement =
       : props.shapeProps;
   });
 
+  // The `<Layer className>` of recharts (ActiveShapeUtils.tsx:126-130): a plain group with that class.
   return (
-    <Layer
-      class={
+    <g
+      class={[
+        "recharts-layer",
         isActiveShape(props.shapeProps)
           ? (props.activeClass ?? "recharts-active-shape")
-          : (props.inactiveClass ?? "recharts-shape")
-      }
+          : (props.inactiveClass ?? "recharts-shape"),
+      ]}
     >
-      <Show
-        when={renderOption()}
-        fallback={<Dynamic component={props.DefaultShape} {...defaultShapeProps()} />}
-      >
+      <Show when={renderOption()} fallback={<DefaultShape {...defaultShapeProps()} />}>
         {(render) => <>{render()(props.shapeProps, getShapeIndex(props.shapeProps))}</>}
       </Show>
-    </Layer>
+    </g>
   );
 }

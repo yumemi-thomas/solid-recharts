@@ -164,6 +164,16 @@
       "maxReruns": 37,
       "maxWastedRuns": 2
     },
+    "bar-chart/one-value-update-large": {
+      "allow": [],
+      "maxReruns": 21,
+      "maxWastedRuns": 4
+    },
+    "bar-chart/append-large": {
+      "allow": [],
+      "maxReruns": 54,
+      "maxWastedRuns": 17
+    },
     "pie-chart/mount-large-cells": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
       "maxReruns": 57,

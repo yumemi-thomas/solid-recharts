@@ -117,10 +117,12 @@ import type { StackSeries } from "../util/stacks/stackTypes";
 import { interpolate, isNan, isNotNil, mathSign } from "../util/DataUtils";
 import {
   BarRectangle,
+  BarShape,
   defaultBarShape,
   MinPointSize,
   minPointSizeCallback,
   type BarRectangleProps,
+  type BarRectangleShapeProps,
 } from "../util/BarUtils";
 import { ActiveShape, ChartOffsetInternal } from "../util/types";
 import type { RectangleProps, RectRadius } from "../shape/Rectangle";
@@ -578,7 +580,12 @@ function getBarShapeProps(
 }
 
 function BarRectangleNeverActive(props: BarRectangleCommonProps): JSX.Element {
-  return <BarRectangle {...getBarShapeProps(props)} option={props.shape} isActive={false} />;
+  // The shape props in one memo: recharts builds the same object on each render (Bar.tsx BarRectangles).
+  const shapeProps = createMemo((): BarRectangleShapeProps => ({
+    ...getBarShapeProps(props),
+    isActive: false,
+  }));
+  return <BarShape option={props.shape} shapeProps={shapeProps()} />;
 }
 
 type ActiveBarPredicate = (
@@ -661,13 +668,13 @@ function BarRectangleWithActiveState(
     );
   };
 
+  const shapeProps = createMemo((): BarRectangleShapeProps => ({
+    ...getBarShapeProps(props, activeStyleOverrides()),
+    isActive: isVisuallyActive(),
+    onTransitionEnd: handleTransitionEnd,
+  }));
   const renderRectangle = (): JSX.Element => (
-    <BarRectangle
-      {...getBarShapeProps(props, activeStyleOverrides())}
-      option={option()}
-      isActive={isVisuallyActive()}
-      onTransitionEnd={handleTransitionEnd}
-    />
+    <BarShape option={option()} shapeProps={shapeProps()} />
   );
 
   return (
