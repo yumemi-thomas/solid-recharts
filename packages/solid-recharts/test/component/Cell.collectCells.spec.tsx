@@ -1,12 +1,12 @@
 // Not a recharts port: pins how a parent item (Pie/Bar/…) collects its <Cell> children.
 //
-// recharts extracts cells by walking the element tree; here `collectCells` evaluates
-// the children with a registrar active. Solid 2.0 creates a <For>'s rows lazily (on
+// recharts finds cells among the children by type (`findAllByType`); here a <Cell>
+// renders an empty fragment that carries its props, found in the resolved children. Solid 2.0 creates a <For>'s rows lazily (on
 // the first call of the accessor it returns), so the collector has to resolve its
 // children, not just read them — otherwise <For>-rendered cells (the form the docs
 // recommend) never register and every slice keeps the default fill.
 import { describe, expect, it } from "vitest";
-import { createSignal, flush, For } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/testing-library";
 import { Cell, Pie, PieChart } from "../../src";
@@ -69,5 +69,29 @@ describe("collectCells", () => {
     flush();
 
     expect(sectorFills(container)).toEqual(colors.slice(0, 4));
+  });
+
+  it("collects a <Cell> that a <Show> turns on later, and drops it when it turns off", () => {
+    const data = rows(3);
+    const [withCell, setWithCell] = createSignal(false);
+    const { container } = render(() => (
+      <PieChart width={400} height={400}>
+        <Pie data={data} dataKey="value" isAnimationActive={false} fill="#808080">
+          <Show when={withCell()}>
+            <Cell fill={colors[0]} />
+          </Show>
+        </Pie>
+      </PieChart>
+    ));
+    flush();
+    expect(sectorFills(container)).toEqual(["#808080", "#808080", "#808080"]);
+
+    setWithCell(true);
+    flush();
+    expect(sectorFills(container)).toEqual([colors[0], "#808080", "#808080"]);
+
+    setWithCell(false);
+    flush();
+    expect(sectorFills(container)).toEqual(["#808080", "#808080", "#808080"]);
   });
 });
