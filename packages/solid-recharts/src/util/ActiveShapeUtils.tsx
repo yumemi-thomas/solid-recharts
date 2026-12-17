@@ -55,12 +55,14 @@ export function Shape<PropsType extends object, ElementType extends SVGElement =
     const option = props.option;
     return typeof option === "function" && option !== props.DefaultShape ? option : undefined;
   });
-  const defaultShapeProps = (): PropsType => {
+  // Memoized: the spread below reads it once for each key, and `shapeProps` is usually built anew
+  // on each read.
+  const defaultShapeProps = createMemo((): PropsType => {
     const option = props.option;
     return option != null && typeof option === "object"
       ? mergeShapeProps(option, props.shapeProps)
       : props.shapeProps;
-  };
+  });
 
   return (
     <Layer

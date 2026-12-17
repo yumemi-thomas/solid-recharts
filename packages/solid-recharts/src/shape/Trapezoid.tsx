@@ -19,7 +19,10 @@ import type { RechartsFill } from "../fill/RechartsFill";
 import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
 import type { AnimationDuration } from "../util/types";
 import type { EasingInput } from "../animation/easing";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsOfProps,
+} from "../util/svgPropertiesAndEvents";
 import { roundTemplateLiteral } from "../util/round";
 import { interpolate } from "../util/DataUtils";
 import { useAnimationId } from "../util/useAnimationId";
@@ -167,8 +170,11 @@ export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
       : dashes;
   };
 
-  const restStatic = omit(props, "class");
-  const restAnimated = omit(props, "class", "style");
+  // Only the SVG, data and event keys of the props are read, once per change (F3).
+  const restStatic = createMemo(() => svgPropertiesAndEventsOfProps(omit(props, "class")));
+  const restAnimated = createMemo(() =>
+    svgPropertiesAndEventsOfProps(omit(props, "class", "style")),
+  );
 
   const fill = useShapeFill(
     () => props.fill,
@@ -178,7 +184,7 @@ export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
 
   const staticPath = (): JSX.Element => (
     <path
-      {...svgPropertiesAndEvents({ ...restStatic, fill: fill.paint() })}
+      {...{ ...restStatic(), ...svgPropertiesAndEvents({ fill: fill.paint() }) }}
       class={layerClass()}
       d={getTrapezoidPath(x(), y(), upperWidth(), lowerWidth(), height())}
     />
@@ -227,7 +233,10 @@ export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
                       });
                       return (
                         <path
-                          {...svgPropertiesAndEvents({ ...restAnimated, fill: fill.paint() })}
+                          {...{
+                            ...restAnimated(),
+                            ...svgPropertiesAndEvents({ fill: fill.paint() }),
+                          }}
                           ref={measurePath}
                           class={layerClass()}
                           d={path()}

@@ -7,14 +7,17 @@
  * `class`); `clsx` → `class={[...]}`; `return null` → `<Show>`.
  */
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { Show, omit } from "solid-js";
+import { createMemo, Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { useShapeFill } from "../fill/fillDefinitions";
 import { GeometrySector, GeometrySectorWithCornerRadius } from "../util/types";
 import { polarToCartesian, RADIAN } from "../util/PolarUtils";
 import { getPercentValue, mathSign } from "../util/DataUtils";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsOfProps,
+} from "../util/svgPropertiesAndEvents";
 import { roundTemplateLiteral } from "../util/round";
 
 const getDeltaAngle = (startAngle: number, endAngle: number): number => {
@@ -329,8 +332,9 @@ export const Sector = (props: SectorProps): JSX.Element => {
 
   const fill = useShapeFill(() => props.fill);
   const rest = omit(props, "class");
-  const passthrough = (): Record<string, unknown> => ({
-    ...rest,
+  // Only the SVG, data and event keys of the props are read, once per change (F3).
+  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest));
+  const computedAttributes = (): Record<string, unknown> => ({
     fill: fill.paint(),
     cx: cx(),
     cy: cy(),
@@ -348,7 +352,7 @@ export const Sector = (props: SectorProps): JSX.Element => {
       {fill.renderDefinition()}
       <Show when={valid()}>
         <path
-          {...svgPropertiesAndEvents(passthrough())}
+          {...{ ...restAttributes(), ...svgPropertiesAndEvents(computedAttributes()) }}
           class={["recharts-sector", props.class]}
           d={path()}
         />

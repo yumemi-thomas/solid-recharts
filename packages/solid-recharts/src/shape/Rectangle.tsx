@@ -17,7 +17,10 @@ import type { RechartsFill } from "../fill/RechartsFill";
 import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
 import type { AnimationDuration } from "../util/types";
 import type { EasingInput } from "../animation/easing";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsOfProps,
+} from "../util/svgPropertiesAndEvents";
 import { round, roundTemplateLiteral } from "../util/round";
 import { interpolate } from "../util/DataUtils";
 import { useAnimationId } from "../util/useAnimationId";
@@ -180,10 +183,15 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
     () => getShapeBounds(Math.abs(width()), Math.abs(height())),
   );
   const rest = omit(props, "class");
-  const basePathProps = (): Record<string, unknown> => ({
-    ...rest,
-    fill: fill.paint(),
-    radius: typeof radius() === "number" ? radius() : undefined,
+  // The attributes of the props, read once per change: only their SVG, data and event keys, so a
+  // bar's payload and tooltip payload are not copied through the props proxies (F3).
+  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest));
+  const baseAttributes = (): Record<string, unknown> => ({
+    ...restAttributes(),
+    ...svgPropertiesAndEvents({
+      fill: fill.paint(),
+      radius: typeof radius() === "number" ? radius() : undefined,
+    }),
   });
 
   // Animation (update path) state: a ref to read the path length + prev-value
@@ -270,13 +278,15 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
 
   const staticPath = (): JSX.Element => (
     <path
-      {...svgPropertiesAndEvents({
-        ...basePathProps(),
-        x: round(x()),
-        y: round(y()),
-        width: round(width()),
-        height: round(height()),
-      })}
+      {...{
+        ...baseAttributes(),
+        ...svgPropertiesAndEvents({
+          x: round(x()),
+          y: round(y()),
+          width: round(width()),
+          height: round(height()),
+        }),
+      }}
       class={layerClass()}
       d={getRectanglePath(x(), y(), width(), height(), radius())}
     />
@@ -328,7 +338,7 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
                         });
                         return (
                           <path
-                            {...svgPropertiesAndEvents(basePathProps())}
+                            {...baseAttributes()}
                             ref={measurePath}
                             class={layerClass()}
                             d={path()}
