@@ -5,7 +5,7 @@
 // (the cleanup is returned from the apply phase); selector hooks return
 // Accessors (since `useAppSelector` does). `SetComputedData` and the BrushStartEndIndex
 // type are kept local; the latter re-homes to brushUpdateContext when ported.
-import { createEffect, type Accessor } from "solid-js";
+import { createEffect, createMemo, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ChartData } from "../state/chartDataSlice";
 import { trackData } from "../state/opaque";
@@ -24,19 +24,20 @@ export const ChartDataContextProvider = (props: {
   const store = useAppStore();
   const isPanorama = useIsPanorama();
 
-  createEffect(
-    // Panorama mode reuses the main chart's data, so it neither tracks nor writes it.
-    () => (isPanorama ? undefined : trackData(props.chartData)),
-    (chartData) => {
-      if (isPanorama) {
-        return undefined;
-      }
-      store?.actions.chartData.setChartData(chartData);
-      return () => {
-        store?.actions.chartData.setChartData(undefined);
-      };
-    },
-  );
+  // Panorama mode reuses the main chart's data, so it neither tracks nor writes it.
+  // A memo, so that the store is written only when the array changes, as recharts' effect
+  // (deps [chartData, dispatch, isPanorama]): an effect re-applies, and its cleanup resets the
+  // Brush indexes, whenever its compute re-runs, also for the same array.
+  const chartData = createMemo(() => (isPanorama ? undefined : trackData(props.chartData)));
+  createEffect(chartData, (chartData) => {
+    if (isPanorama) {
+      return undefined;
+    }
+    store?.actions.chartData.setChartData(chartData);
+    return () => {
+      store?.actions.chartData.setChartData(undefined);
+    };
+  });
 
   return null;
 };
@@ -44,15 +45,14 @@ export const ChartDataContextProvider = (props: {
 export const SetComputedData = (props: { computedData: unknown }): JSX.Element => {
   const store = useAppStore();
 
-  createEffect(
-    () => props.computedData,
-    (computedData) => {
-      store?.actions.chartData.setComputedData(computedData);
-      return () => {
-        store?.actions.chartData.setChartData(undefined);
-      };
-    },
-  );
+  // A memo for the same reason as above: its cleanup resets the Brush indexes.
+  const computedData = createMemo(() => props.computedData);
+  createEffect(computedData, (computedData) => {
+    store?.actions.chartData.setComputedData(computedData);
+    return () => {
+      store?.actions.chartData.setChartData(undefined);
+    };
+  });
 
   return null;
 };
