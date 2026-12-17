@@ -45,8 +45,9 @@ One consequence of the `style` rename is a known deviation. `style` is Solid's `
 (kebab-case keys, string values with units), so a chart's `style.width` / `style.height` are string
 lengths, never numbers: give a fixed size in pixels with the `width` / `height` props. A string
 length (`"600px"`, `"50%"`), like a percentage `width` / `height` prop, is **measured from the DOM**
-when the chart mounts, so until the wrapper has been laid out — and when rendering on the server —
-the chart has no size and draws no SVG (recharts reads a numeric `style` dimension directly). Where
+when the chart mounts, so until the wrapper has been laid out the chart has no size and draws no SVG
+(recharts reads a numeric `style` dimension directly). On the server, no chart draws SVG, whatever its
+size, as in recharts, which reports the size from an effect. Where
 a dimension is set in both places, `style.width` / `style.height` win in the wrapper's CSS, as in
 recharts, and the chart is drawn at the size of the props.
 
