@@ -3709,3 +3709,38 @@ describe("<Legend />", () => {
     });
   });
 });
+
+// Parity: recharts sizes the legend wrapper with `||` (vendor/recharts-reference/src/component/Legend.tsx:384-385:
+// `width: widthOrHeight?.width || widthFromProps || 'auto'`, same for height), so a computed or explicit 0
+// falls back to `auto`. Expected values captured from recharts 3.11.3 in Chromium.
+const zeroSizeData = [
+  { name: "a", uv: 10 },
+  { name: "b", uv: 30 },
+];
+
+const legendWrapperStyle = (container: Element): CSSStyleDeclaration | undefined =>
+  container.querySelector<HTMLElement>(".recharts-legend-wrapper")?.style;
+
+describe("Legend wrapper size of 0", () => {
+  it("is auto when the margins leave no width for a horizontal legend", () => {
+    const { container } = render(() => (
+      <LineChart width={400} height={200} data={zeroSizeData} margin={{ left: 200, right: 200 }}>
+        <Line dataKey="uv" isAnimationActive={false} />
+        <Legend />
+      </LineChart>
+    ));
+    flush();
+    expect(legendWrapperStyle(container)?.width).toBe("auto");
+  });
+
+  it("is auto for a vertical legend with height={0}", () => {
+    const { container } = render(() => (
+      <LineChart width={400} height={200} data={zeroSizeData}>
+        <Line dataKey="uv" isAnimationActive={false} />
+        <Legend layout="vertical" height={0} />
+      </LineChart>
+    ));
+    flush();
+    expect(legendWrapperStyle(container)?.height).toBe("auto");
+  });
+});

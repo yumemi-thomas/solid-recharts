@@ -343,8 +343,9 @@ export const Legend = (props: LegendProps): JSX.Element => {
       position: "absolute",
       // Matches recharts: a horizontal legend without an explicit width fills the
       // available chart width (maxWidth) via getWidthOrHeight; otherwise "auto".
-      width: toCssLength(widthOrHeight?.width ?? merged.width),
-      height: toCssLength(widthOrHeight?.height ?? merged.height),
+      // recharts: `widthOrHeight?.width || widthFromProps || 'auto'` (Legend.tsx:384-385), so 0 is auto.
+      width: toCssLength(widthOrHeight?.width || merged.width || undefined),
+      height: toCssLength(widthOrHeight?.height || merged.height || undefined),
       ...positionStyle,
       ...wrapperStyle(),
     };
