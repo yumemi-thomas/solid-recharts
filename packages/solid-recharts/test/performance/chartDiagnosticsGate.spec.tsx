@@ -9,15 +9,13 @@
 // replace, resize, unmount), at 10 points and at 1,000 to 20,000, plus a run of 100
 // resizes, and captures every step on its own with attribution on.
 //
-// Every step must report no diagnostic. The one exception is EFFECT_RELAY_TEAR on the
-// steps listed in budgets.json as `gate/<case>/<step>` (an `allow`, and nothing else):
-// the relay of a value derived from props into the store from an effect, one flush
-// late, the code left for phase B (ADR-0002, "Diagnostics"). A step without an entry
-// allows nothing.
-import { describe, it, vi } from "vitest";
+// Every step must report no diagnostic, with no exception: the settings the components
+// register are derived in the same flush as their props (src/state/registry.ts), so no
+// value reaches the store one flush late (EFFECT_RELAY_TEAR, ADR-0002 "Diagnostics").
+import { describe, expect, it, vi } from "vitest";
 import { createSignal, flush, For } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { assertBudget, captureArtifact, parseBudgetFile } from "@solidjs/diagnostics";
+import { captureArtifact } from "@solidjs/diagnostics";
 import { fireEvent, render } from "@solidjs/testing-library";
 import {
   Area,
@@ -56,11 +54,7 @@ import {
   YAxis,
 } from "../../src";
 import type { SankeyData, SunburstData } from "../../src";
-import budgetsJson from "./budgets.json";
-import { acceptInRunningTest } from "../utils/diagnostics-allowlist";
 import { getMockDomRect } from "../helper/mockGetBoundingClientRect";
-
-const budgets = parseBudgetFile(JSON.stringify(budgetsJson));
 
 interface Controls {
   updateOne?: () => void;
@@ -84,12 +78,10 @@ interface GateCase {
   steps: Step[];
 }
 
-/** Captures one step with attribution on and checks it against its gate entry. */
+/** Captures one step with attribution on: it must report no diagnostic. */
 async function gateStep(scenario: string, run: () => void): Promise<void> {
   const { artifact } = await captureArtifact(run, { scenario, attribution: true });
-  const budget = budgets.scenarios[scenario] ?? { allow: [] };
-  assertBudget(artifact, budget);
-  acceptInRunningTest(budget.allow ?? []);
+  expect(artifact).toHaveNoDiagnostics();
 }
 
 // A Legend gets a legend-sized box (a chart-sized one would take the whole plot area);

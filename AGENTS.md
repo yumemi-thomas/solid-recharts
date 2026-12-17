@@ -28,9 +28,8 @@ stores/projections mirroring the same selector graph). That mismatch is the #1 c
 - Before writing or debugging any test, read `.claude/skills/testing/SKILL.md` (diagnostics
   discipline + update budgets + `@solidjs/testing-library` harness).
 - **Diagnostics are a hard gate.** `test/setup.ts` wraps every test in `@solidjs/diagnostics`'
-  `captureArtifact` and fails it on any Solid diagnostic that isn't allowlisted in
-  `test/utils/diagnostics-allowlist.ts` (no accepted code; a budget scenario's `allow` in
-  `test/performance/budgets.json` is the only exception, and needs a justification).
+  `captureArtifact` and fails it on any Solid diagnostic, with no exception: there is no allowlist,
+  and no budget in `test/performance/budgets.json` has an `allow`.
   Hot paths have checked-in re-run/waste budgets (`test/performance/budgets.json`); the Playwright
   gate asserts no diagnostics in a real browser too.
 

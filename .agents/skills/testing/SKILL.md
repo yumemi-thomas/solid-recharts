@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use this skill whenever you write, run, or debug tests in the solid-recharts repo — porting a recharts spec, adding a `.spec.ts(x)` file, choosing render/query helpers, adding a re-run budget, or interpreting a test failure. Covers the three pillars of this repo's test setup — (1) the Solid 2.0 **diagnostics discipline** built on `@solidjs/diagnostics` (the global zero-tolerance guard in `test/setup.ts`, `captureArtifact`, `toHaveNoDiagnostics`, the per-scenario budget `allow`), (2) **update-granularity budgets** (`expectRerunBudget`/`expectNoWaste`/`assertBudgetFile`, `test/performance/budgets.json`) plus the browser bridge used by the Playwright gate, and (3) **@solidjs/testing-library** (`render`, `renderHook`, `renderRef`, `testEffect`, `screen`, `fireEvent`, `waitFor`). Trigger on `captureArtifact`, `expectNoDiagnostics`, `toHaveNoDiagnostics`, `expectRerunBudget`, `OBSERVE.diagnostics`, `STRICT_READ_UNTRACKED`, `FLUSH_IN_EFFECT_CALLBACK`, `HUGE_FAN_IN`, `vp test`, `renderHook`, `testEffect`, "why is my test failing with a diagnostic", or "how do I test a Solid component/hook here".
+description: Use this skill whenever you write, run, or debug tests in the solid-recharts repo — porting a recharts spec, adding a `.spec.ts(x)` file, choosing render/query helpers, adding a re-run budget, or interpreting a test failure. Covers the three pillars of this repo's test setup — (1) the Solid 2.0 **diagnostics discipline** built on `@solidjs/diagnostics` (the global zero-tolerance guard in `test/setup.ts`, `captureArtifact`, `toHaveNoDiagnostics`, no accepted code anywhere), (2) **update-granularity budgets** (`expectRerunBudget`/`expectNoWaste`/`assertBudgetFile`, `test/performance/budgets.json`) plus the browser bridge used by the Playwright gate, and (3) **@solidjs/testing-library** (`render`, `renderHook`, `renderRef`, `testEffect`, `screen`, `fireEvent`, `waitFor`). Trigger on `captureArtifact`, `expectNoDiagnostics`, `toHaveNoDiagnostics`, `expectRerunBudget`, `OBSERVE.diagnostics`, `STRICT_READ_UNTRACKED`, `FLUSH_IN_EFFECT_CALLBACK`, `HUGE_FAN_IN`, `vp test`, `renderHook`, `testEffect`, "why is my test failing with a diagnostic", or "how do I test a Solid component/hook here".
 ---
 
 # Testing in solid-recharts
@@ -58,7 +58,7 @@ state changes. Failing on the diagnostic catches it at authoring time.
 
 `aroundEach` wraps every test (and its `afterEach` hooks, so the unmount is included) in
 `captureArtifact(…, { attribution: false })` and then asserts
-`expect(artifact).toHaveNoDiagnostics({ allow })`. A failing test prints the offending events —
+`expect(artifact).toHaveNoDiagnostics()`. A failing test prints the offending events —
 code, message, `ownerPath` (root-first component chain) and `loc` (`file:line:col`).
 
 - Error-severity codes (`REACTIVE_WRITE_IN_OWNED_SCOPE`, `CLEANUP_IN_FORBIDDEN_SCOPE`, …) throw
@@ -72,15 +72,14 @@ code, message, `ownerPath` (root-first component chain) and `loc` (`file:line:co
   `@solidjs/signals` instance — an externalized copy would load Node's SSR build ("Client-only API
   called on the server side") and a second signals graph the diagnostics never hear from.
 
-### The allowlist (`test/utils/diagnostics-allowlist.ts`)
+### No accepted code
 
-There is **no accepted code**, global or per spec: `GLOBALLY_ACCEPTED_DIAGNOSTICS` is empty — keep it
-that way. The one exception is a budget scenario: `test/performance/budgets.json` lists the codes each
-scenario may emit (`allow`), the budget spec asserts the capture against that entry and then calls
-`acceptInRunningTest(allow)`, so the guard accepts exactly those codes for that one test. Today only
-`EFFECT_RELAY_TEAR` is allowed: in `sankey/mount` and `bar-chart/mouse-move-large-active-bar`, and in
-the `gate/…` steps of the diagnostics gate where it fires (ADR-0002, "Diagnostics"). **Adding a code requires a justification in the commit/PR** that references
-the diagnostics catalog or the recharts behavior being matched. Prefer fixing the code under test.
+There is **no allowlist**: the guard accepts no code, in any test, and `test/performance/budgets.json`
+has no `allow` (`chartBudgets.spec.tsx` checks it). A diagnostic is fixed in the code under test, with
+the idiomatic primitive (a memo, a projection, a derived store), never accepted. Effects are for side
+effects (DOM measurement, external events, frames), not to copy a derived value into the store: that
+is what `EFFECT_RELAY_TEAR` reports, and the registrations of the chart's components are derived
+instead (`src/state/registry.ts`).
 
 ### Testing that a misuse produces a diagnostic
 
@@ -92,8 +91,8 @@ const { artifact } = await captureArtifact(() => render(() => <Bad />), { attrib
 expect(artifact).toHaveDiagnostic("STRICT_READ_UNTRACKED");
 ```
 
-The global guard will also see that event, so such a test calls `acceptInRunningTest([code])` after
-asserting it.
+The global guard sees that event too and fails the test, so this suite has no such test: write one
+outside it (a scratch spec) when you need to see what a misuse reports.
 
 ---
 
@@ -109,7 +108,6 @@ and 50 data points) with attribution **on** and asserts each against its entry i
 | `maxReruns`     | total re-runs the scenario may cause                            |
 | `maxWastedRuns` | re-runs that recomputed to an unchanged value (`expectNoWaste`) |
 | `scopes`        | per-scope caps by name (`tooltipActive`, `finalPayload`, …)     |
-| `allow`         | diagnostic codes tolerated for that scenario                    |
 
 The numbers are **measured**, not aspirational: reactive-graph counts are deterministic and (as the
 two data sizes show) independent of the number of points. A change that adds re-runs to a hot path
@@ -128,10 +126,8 @@ The global guard runs with attribution off, so it never sees the engine findings
 chart type (Line, Area, Bar, Composed, Scatter, Pie, Radar, RadialBar, Funnel, Treemap, Sankey,
 Sunburst, and a synced pair) through mount, hover, item hover/click, keyboard, Legend hover and toggle,
 Brush drag, data update / append / replace, resize and unmount, at 10 points and at 1,000 to 20,000,
-plus 100 resizes in a row, and captures each step with attribution on. A step fails on any diagnostic
-unless budgets.json has a `gate/<case>@<size>/<step>` entry whose `allow` lists it; a step without an
-entry allows nothing. To list what a new step emits, run it once without asserting and read
-`artifact.diagnostics`.
+plus 100 resizes in a row, and captures each step with attribution on. A step fails on any diagnostic.
+To list what a new step emits, run it once without asserting and read `artifact.diagnostics`.
 
 ### Real browser (Playwright)
 

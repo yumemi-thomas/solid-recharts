@@ -15,13 +15,9 @@
 // re-runs no scope. (It used to re-run ~30: the freshly built interaction node and its
 // `coordinate` replaced the current ones every time.)
 //
-// Diagnostics: no scenario reports any, except one `EFFECT_RELAY_TEAR` in two (the
-// only code budgets.json allows; its other entries are the `gate/…` steps of
-// chartDiagnosticsGate.spec.tsx): a Sankey mount, whose computed
-// data is derived from its props and reaches the store from an effect one flush later,
-// and a move between the items of a 1000-point Bar with an active shape (ADR-0002,
-// "Diagnostics"). The scenario asserts its capture, then the global guard accepts what
-// its entry allows (`assertScenarioBudget`).
+// Diagnostics: no scenario reports any. budgets.json allows no code (no entry has an
+// `allow`, which the first test below checks), so a capture with a diagnostic fails its
+// budget, and the global guard (test/setup.ts) fails the test as well.
 //
 // Two more groups pin other properties:
 //  - 1000-point charts mount in the same number of re-runs as 5-point ones and report
@@ -65,21 +61,20 @@ import {
 } from "../../src";
 import { exampleSankeyData } from "../_data";
 import budgetsJson from "./budgets.json";
-import { acceptInRunningTest } from "../utils/diagnostics-allowlist";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
 
 // Round-tripped through `parseBudgetFile`, which validates the file's shape.
 const budgets = parseBudgetFile(JSON.stringify(budgetsJson));
 
-/**
- * Asserts the capture against the entry of its scenario in budgets.json, then lets the global
- * guard (test/setup.ts) accept the codes that entry allows, in this test only.
- */
+/** Asserts the capture against the entry of its scenario in budgets.json. */
 function assertScenarioBudget(artifact: DiagnosticsArtifact): void {
   assertBudgetFile(artifact, budgets);
-  const scenario = artifact.scenario;
-  acceptInRunningTest((scenario == null ? undefined : budgets.scenarios[scenario]?.allow) ?? []);
 }
+
+it("budgets.json allows no diagnostic", () => {
+  const allowing = Object.entries(budgets.scenarios).filter(([, budget]) => budget.allow != null);
+  expect(allowing.map(([scenario]) => scenario)).toEqual([]);
+});
 
 type ChartKind = "line-chart" | "bar-chart";
 type Datum = { name: string; uv: number; pv: number };
