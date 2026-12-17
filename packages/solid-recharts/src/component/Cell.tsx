@@ -56,17 +56,44 @@ export const Cell = (props: CellProps): JSX.Element => {
 const isChildAccessor = (value: unknown): value is () => unknown =>
   typeof value === "function" && value.length === 0;
 
+/** Nothing rendered: an empty list, or a `<Show>` that is off. */
+const isEmptyChild = (value: unknown): boolean =>
+  value == null || typeof value === "boolean" || (Array.isArray(value) && value.length === 0);
+
+/** Whether `value`, resolved, has a <Cell> in it. Calls the accessors it meets, untracked. */
+function hasCell(value: unknown): boolean {
+  let current = value;
+  while (isChildAccessor(current)) {
+    current = untrack(current);
+  }
+  if (isCellElement(current)) {
+    return true;
+  }
+  if (Array.isArray(current)) {
+    const items: ReadonlyArray<unknown> = current;
+    return items.some(hasCell);
+  }
+  return false;
+}
+
 /**
  * The props of the <Cell>s in `value`, in document order, as `findAllByType` lists them. The
  * accessors are called and the arrays flattened, as Solid's insertion does, which also creates the
- * rows of a `<For>` (it builds them when its accessor is first read). Elements are not searched:
- * recharts only lists the children, not what they render. Run in a computation, this subscribes
- * it to the accessors it reads.
+ * rows of a `<For>` (it builds them when its accessor is first read). Run in a computation, this
+ * subscribes it to the accessors that hold cells, or nothing yet (a `<For>` of cells, a `<Show>` that
+ * is off), so that a cell added later is found. Elements are not searched: recharts only lists the
+ * children, not what they render, so the computation does not subscribe to an accessor that renders
+ * elements (a sibling component's output, such as a LabelList, whose labels follow the cells).
  */
 function findCells(value: unknown, out: CellProps[]): void {
   let current = value;
   while (isChildAccessor(current)) {
-    current = current();
+    const accessor = current;
+    const resolved = untrack(accessor);
+    if (!isEmptyChild(resolved) && !hasCell(resolved)) {
+      return;
+    }
+    current = accessor();
   }
   if (isCellElement(current)) {
     out.push(current[cellProps]);
