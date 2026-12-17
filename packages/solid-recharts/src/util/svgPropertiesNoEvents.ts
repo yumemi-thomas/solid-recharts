@@ -238,81 +238,88 @@ export function isDataAttribute(key: string): key is DataAttributeKeyType {
 // This map renames just those keys on the way out. Genuinely-camelCase SVG
 // attributes (viewBox, gradientTransform, attributeName, clipPathUnits, …) are
 // intentionally ABSENT here and pass through unchanged.
-export const SVG_ATTRIBUTE_RENAMES = {
+//
+// Most of these props have their kebab-case spelling as attribute (`strokeWidth` → `stroke-width`): the map is
+// built from their names, which is smaller than writing every attribute out.
+const KEBAB_CASE_SVG_PROPS = [
+  "accentHeight",
+  "alignmentBaseline",
+  "arabicForm",
+  "baselineShift",
+  "capHeight",
+  "clipPath",
+  "clipRule",
+  "colorInterpolation",
+  "colorInterpolationFilters",
+  "colorProfile",
+  "colorRendering",
+  "dominantBaseline",
+  "enableBackground",
+  "fillOpacity",
+  "fillRule",
+  "floodColor",
+  "floodOpacity",
+  "fontFamily",
+  "fontSize",
+  "fontSizeAdjust",
+  "fontStretch",
+  "fontStyle",
+  "fontVariant",
+  "fontWeight",
+  "glyphName",
+  "glyphOrientationHorizontal",
+  "glyphOrientationVertical",
+  "horizAdvX",
+  "horizOriginX",
+  "imageRendering",
+  "letterSpacing",
+  "lightingColor",
+  "markerEnd",
+  "markerMid",
+  "markerStart",
+  "overlinePosition",
+  "overlineThickness",
+  "paintOrder",
+  "pointerEvents",
+  "renderingIntent",
+  "shapeRendering",
+  "stopColor",
+  "stopOpacity",
+  "strikethroughPosition",
+  "strikethroughThickness",
+  "strokeDasharray",
+  "strokeDashoffset",
+  "strokeLinecap",
+  "strokeLinejoin",
+  "strokeMiterlimit",
+  "strokeOpacity",
+  "strokeWidth",
+  "textAnchor",
+  "textDecoration",
+  "textRendering",
+  "underlinePosition",
+  "underlineThickness",
+  "unicodeBidi",
+  "unicodeRange",
+  "unitsPerEm",
+  "vAlphabetic",
+  "vHanging",
+  "vIdeographic",
+  "vMathematical",
+  "vectorEffect",
+  "vertAdvY",
+  "vertOriginX",
+  "vertOriginY",
+  "wordSpacing",
+  "writingMode",
+  "xHeight",
+] as const;
+
+/** The other renames. */
+const OTHER_SVG_RENAMES = {
   className: "class",
   tabIndex: "tabindex",
-  accentHeight: "accent-height",
-  alignmentBaseline: "alignment-baseline",
-  arabicForm: "arabic-form",
-  baselineShift: "baseline-shift",
-  capHeight: "cap-height",
-  clipPath: "clip-path",
-  clipRule: "clip-rule",
-  colorInterpolation: "color-interpolation",
-  colorInterpolationFilters: "color-interpolation-filters",
-  colorProfile: "color-profile",
-  colorRendering: "color-rendering",
-  dominantBaseline: "dominant-baseline",
-  enableBackground: "enable-background",
-  fillOpacity: "fill-opacity",
-  fillRule: "fill-rule",
-  floodColor: "flood-color",
-  floodOpacity: "flood-opacity",
-  fontFamily: "font-family",
-  fontSize: "font-size",
-  fontSizeAdjust: "font-size-adjust",
-  fontStretch: "font-stretch",
-  fontStyle: "font-style",
-  fontVariant: "font-variant",
-  fontWeight: "font-weight",
-  glyphName: "glyph-name",
-  glyphOrientationHorizontal: "glyph-orientation-horizontal",
-  glyphOrientationVertical: "glyph-orientation-vertical",
-  horizAdvX: "horiz-adv-x",
-  horizOriginX: "horiz-origin-x",
-  imageRendering: "image-rendering",
-  letterSpacing: "letter-spacing",
-  lightingColor: "lighting-color",
-  markerEnd: "marker-end",
-  markerMid: "marker-mid",
-  markerStart: "marker-start",
-  overlinePosition: "overline-position",
-  overlineThickness: "overline-thickness",
-  paintOrder: "paint-order",
   panose1: "panose-1",
-  pointerEvents: "pointer-events",
-  renderingIntent: "rendering-intent",
-  shapeRendering: "shape-rendering",
-  stopColor: "stop-color",
-  stopOpacity: "stop-opacity",
-  strikethroughPosition: "strikethrough-position",
-  strikethroughThickness: "strikethrough-thickness",
-  strokeDasharray: "stroke-dasharray",
-  strokeDashoffset: "stroke-dashoffset",
-  strokeLinecap: "stroke-linecap",
-  strokeLinejoin: "stroke-linejoin",
-  strokeMiterlimit: "stroke-miterlimit",
-  strokeOpacity: "stroke-opacity",
-  strokeWidth: "stroke-width",
-  textAnchor: "text-anchor",
-  textDecoration: "text-decoration",
-  textRendering: "text-rendering",
-  underlinePosition: "underline-position",
-  underlineThickness: "underline-thickness",
-  unicodeBidi: "unicode-bidi",
-  unicodeRange: "unicode-range",
-  unitsPerEm: "units-per-em",
-  vAlphabetic: "v-alphabetic",
-  vHanging: "v-hanging",
-  vIdeographic: "v-ideographic",
-  vMathematical: "v-mathematical",
-  vectorEffect: "vector-effect",
-  vertAdvY: "vert-adv-y",
-  vertOriginX: "vert-origin-x",
-  vertOriginY: "vert-origin-y",
-  wordSpacing: "word-spacing",
-  writingMode: "writing-mode",
-  xHeight: "x-height",
   xlinkActuate: "xlink:actuate",
   xlinkArcrole: "xlink:arcrole",
   xlinkHref: "xlink:href",
@@ -324,13 +331,26 @@ export const SVG_ATTRIBUTE_RENAMES = {
   xmlLang: "xml:lang",
 } as const satisfies Readonly<Record<string, string>>;
 
-// Widened view for string-keyed lookup (the literal type above has no index signature).
-const SVG_ATTRIBUTE_RENAMES_LOOKUP: Readonly<Record<string, string>> = SVG_ATTRIBUTE_RENAMES;
+/** `strokeWidth` → `stroke-width`. */
+type KebabCase<S extends string> = S extends `${infer Head}${infer Tail}`
+  ? `${Head extends Lowercase<Head> ? Head : `-${Lowercase<Head>}`}${KebabCase<Tail>}`
+  : S;
 
+const kebabCase = (key: string): string =>
+  key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
+const SVG_ATTRIBUTE_RENAMES: ReadonlyMap<string, string> = new Map<string, string>([
+  ...KEBAB_CASE_SVG_PROPS.map((key): [string, string] => [key, kebabCase(key)]),
+  ...Object.entries(OTHER_SVG_RENAMES),
+]);
+
+type KebabCaseSvgProp = (typeof KEBAB_CASE_SVG_PROPS)[number];
 /** The camelCase prop names that rename to a different DOM attribute name. */
-type SvgCamelRenameKey = keyof typeof SVG_ATTRIBUTE_RENAMES;
+type SvgCamelRenameKey = KebabCaseSvgProp | keyof typeof OTHER_SVG_RENAMES;
 /** The kebab/namespaced DOM attribute names produced by the rename map. */
-export type SvgKebabRenameTarget = (typeof SVG_ATTRIBUTE_RENAMES)[SvgCamelRenameKey];
+export type SvgKebabRenameTarget =
+  | KebabCase<KebabCaseSvgProp>
+  | (typeof OTHER_SVG_RENAMES)[keyof typeof OTHER_SVG_RENAMES];
 
 /**
  * SINGLE-CONVENTION PUBLIC SURFACE: every SVG passthrough prop has exactly ONE
@@ -363,7 +383,7 @@ export type CamelSvgProps<Base> = WithoutDataAttributeIndex<
 
 /** The DOM attribute name for a (possibly camelCase) SVG prop key. */
 export function toSvgAttributeName(key: string): string {
-  return SVG_ATTRIBUTE_RENAMES_LOOKUP[key] ?? key;
+  return SVG_ATTRIBUTE_RENAMES.get(key) ?? key;
 }
 
 // Recognize ONLY the camelCase allowlist keys (single convention — recharts
@@ -372,7 +392,7 @@ export function toSvgAttributeName(key: string): string {
 // allowlist are canonically kebab in recharts and Solid alike and stay as-is.
 const SVG_KEY_SET: ReadonlySet<string> = new Set([
   ...unchangedSvgKeys,
-  ...Object.keys(SVG_ATTRIBUTE_RENAMES),
+  ...SVG_ATTRIBUTE_RENAMES.keys(),
 ]);
 
 export function isSvgElementPropKey(key: string): boolean {
