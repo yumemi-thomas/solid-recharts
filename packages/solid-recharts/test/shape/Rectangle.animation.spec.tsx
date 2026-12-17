@@ -508,3 +508,42 @@ describe("Rectangle animation", () => {
     });
   });
 });
+
+// Not in the recharts spec: recharts measures the path length once, in a mount-only effect
+// (src/shape/Rectangle.tsx:208-220), so a rectangle that changes its size keeps the first length.
+describe("Rectangle path length", () => {
+  let original: (() => number) | undefined;
+  beforeAll(() => {
+    const proto = SVGElement.prototype as WithTotalLength & {
+      getAttribute(name: string): string | null;
+    };
+    original = proto.getTotalLength;
+    // A length that follows the path: 1000 for the first width, 2000 for the second.
+    (proto as WithTotalLength).getTotalLength = function (this: Element): number {
+      return this.getAttribute("d")?.includes("L 126,50") === true ? 1000 : 2000;
+    };
+  });
+  afterAll(() => {
+    const proto = SVGElement.prototype as WithTotalLength;
+    proto.getTotalLength = original;
+  });
+
+  it("keeps the length measured on mount when the size changes", async () => {
+    const { container, animationManager, prime } = rectangleTestCase({
+      isAnimationActive: false,
+      isUpdateAnimationActive: true,
+    })();
+    expect(getStyle(container)).toEqual("stroke-dasharray: 1000px 1000px;");
+    await prime();
+    await animationManager.completeAnimation();
+    flush();
+    expect(getRectPath(container)).toBe(expectedPathAfterWidthChange);
+    expect(getStyle(container)).toEqual("stroke-dasharray: 1000px 1000px;");
+    // Changing the size again, from the second width.
+    await prime();
+    await animationManager.completeAnimation();
+    flush();
+    expect(getRectPath(container)).toBe(expectedPathBeforeWidthChange);
+    expect(getStyle(container)).toEqual("stroke-dasharray: 1000px 1000px;");
+  });
+});

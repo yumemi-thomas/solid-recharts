@@ -84,7 +84,8 @@ import { interpolate, isNullish, noop } from "../util/DataUtils";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
-import { ZIndexLayer } from "../zIndex/ZIndexLayer";
+import { PortalRangeContext, ZIndexLayer } from "../zIndex/ZIndexLayer";
+import type { PortalRangeHolder } from "../zIndex/portalOrder";
 import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 
@@ -512,6 +513,7 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
   // Legend payload entry for this line.
   // Without the children: reading them would render them.
   const legendProps = omit(merged, "children");
+  const layerRange: PortalRangeHolder = { range: undefined };
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
@@ -640,7 +642,7 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
                 > = { current: null };
                 const animatedLineLength = useAnimatedLineLength();
                 return (
-                  <ZIndexLayer zIndex={merged.zIndex}>
+                  <ZIndexLayer zIndex={merged.zIndex} rangeHolder={layerRange}>
                     <Layer
                       class={
                         merged.class == null ? "recharts-line" : `recharts-line ${merged.class}`
@@ -784,7 +786,8 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
                     clipPath={curveClipPath()}
                   >
                     <CartesianLabelListContextProvider value={labelContextEntries}>
-                      {props.children}
+                      {/* recharts renders the children inside the layer of the line */}
+                      <PortalRangeContext value={layerRange}>{props.children}</PortalRangeContext>
                     </CartesianLabelListContextProvider>
                   </SetErrorBarContext>
                 )}

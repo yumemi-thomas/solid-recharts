@@ -1,12 +1,17 @@
 // Not a recharts port: behaviors that upstream's own specs do not cover, with expectations
 // captured from recharts 3.11.3 running in Chromium.
 import { describe, expect, it, vi } from "vitest";
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render } from "@solidjs/testing-library";
 import {
+  Bar,
+  BarChart,
+  Brush,
   Funnel,
   FunnelChart,
   Legend,
+  Line,
+  LineChart,
   Pie,
   PieChart,
   PolarAngleAxis,
@@ -27,6 +32,50 @@ const tree = [
 ];
 
 describe("parity with recharts 3.11.3", () => {
+  it("moves the travellers of a Brush with controlled indexes to the whole range when the data changes", () => {
+    const make = (length: number, shift: number): Array<{ name: string; uv: number }> =>
+      Array.from({ length }, (_unused, i) => ({ name: `P${i}`, uv: (i * 7 + shift) % 10 }));
+    const [data, setData] = createSignal(make(10, 0));
+    const { container } = render(() => (
+      <LineChart width={400} height={200} data={data()}>
+        <Line dataKey="uv" isAnimationActive={false} />
+        <Brush dataKey="name" startIndex={2} endIndex={5} />
+      </LineChart>
+    ));
+    flush();
+    const travellers = (): Array<string | null> =>
+      [...container.querySelectorAll(".recharts-brush-traveller rect")].map((rect) =>
+        rect.getAttribute("x"),
+      );
+    const linePoints = (): number | undefined =>
+      container.querySelector(".recharts-line-curve")?.getAttribute("d")?.split("L").length;
+    expect(travellers()).toEqual(["90.55555555555556", "218.88888888888889"]);
+    expect(linePoints()).toBe(4);
+
+    setData(make(10, 1));
+    flush();
+    expect(travellers()).toEqual(["5", "390"]);
+    expect(container.querySelector(".recharts-brush-slide")?.getAttribute("width")).toBe("380");
+    expect(linePoints()).toBe(4);
+
+    setData(make(8, 2));
+    flush();
+    expect(travellers()).toEqual(["5", "390"]);
+    expect(linePoints()).toBe(4);
+  });
+
+  it("keeps the empty layer of a hidden Bar that has a custom zIndex", () => {
+    const { container } = render(() => (
+      <BarChart width={300} height={200} data={[{ uv: 1 }, { uv: 2 }]}>
+        <Bar dataKey="uv" zIndex={250} hide isAnimationActive={false} />
+      </BarChart>
+    ));
+    flush();
+    const layer = container.querySelector(".recharts-zIndex-layer_250");
+    expect(layer).not.toBeNull();
+    expect(layer?.children).toHaveLength(0);
+  });
+
   it("Treemap calls onClick twice for one click in the nest mode", () => {
     const names: unknown[] = [];
     const { container } = render(() => (

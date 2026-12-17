@@ -3,12 +3,12 @@
   "scenarios": {
     "line-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 166,
+      "maxReruns": 172,
       "maxWastedRuns": 26
     },
     "line-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 25,
+      "maxReruns": 28,
       "maxWastedRuns": 1,
       "scopes": {
         "activePoint": 1,
@@ -31,7 +31,7 @@
     },
     "line-chart/mouse-leave": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 22,
+      "maxReruns": 23,
       "maxWastedRuns": 2,
       "scopes": {
         "activePoint": 1,
@@ -40,7 +40,7 @@
     },
     "line-chart/data-update": {
       "allow": [],
-      "maxReruns": 99,
+      "maxReruns": 100,
       "maxWastedRuns": 27,
       "scopes": {
         "axisRender": 2,
@@ -51,12 +51,12 @@
     },
     "bar-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 168,
+      "maxReruns": 174,
       "maxWastedRuns": 27
     },
     "bar-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 19,
+      "maxReruns": 20,
       "maxWastedRuns": 1,
       "scopes": {
         "finalPayload": 1
@@ -96,7 +96,7 @@
     },
     "scatter-chart/mount": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 166,
+      "maxReruns": 171,
       "maxWastedRuns": 26
     },
     "pie-chart/mount": {
@@ -111,22 +111,22 @@
     },
     "line-chart/mount-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 165,
+      "maxReruns": 170,
       "maxWastedRuns": 26
     },
     "area-chart/mount-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 155,
+      "maxReruns": 160,
       "maxWastedRuns": 24
     },
     "bar-chart/mount-large": {
       "allow": ["HUGE_FAN_IN", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 168,
+      "maxReruns": 174,
       "maxWastedRuns": 27
     },
     "scatter-chart/mount-large": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 166,
+      "maxReruns": 171,
       "maxWastedRuns": 26
     },
     "pie-chart/mount-large": {

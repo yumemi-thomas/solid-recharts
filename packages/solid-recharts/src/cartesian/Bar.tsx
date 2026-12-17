@@ -1092,7 +1092,9 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
         <DataLabelColorsContextProvider value={labelColors}>
           <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
             <CartesianLabelListContextProvider value={labelContextEntries}>
-              <Show when={renderableRects()}>
+              {/* recharts keeps the layer of a Bar that draws nothing (BarImpl returns null inside it), so a
+                  custom zIndex still has its (empty) layer. */}
+              <Show when={renderableRects()} fallback={<ZIndexLayer zIndex={merged.zIndex} />}>
                 {(rects) => {
                   const hasEntryFills = createMemo(() =>
                     hasEntryFillObjects(rects().map((rect) => rect.payload)),

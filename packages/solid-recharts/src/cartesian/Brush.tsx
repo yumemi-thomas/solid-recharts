@@ -413,8 +413,15 @@ export const Brush = (props: BrushProps): JSX.Element => {
         prevTravellerWidth = next.travellerWidth;
         prevStartIndexControlled = next.startIndexControlled;
         prevEndIndexControlled = next.endIndexControlled;
-        setOverrideStartX(null);
-        setOverrideEndX(null);
+        // As recharts' createScale: the travellers go where the stored indexes are at this moment. New data has
+        // reset them to the whole range, and controlled indexes, applied again afterwards, do not move the
+        // travellers back (recharts 3.11.3 in Chromium: travellers at both ends, labels at the controlled range).
+        const pinned = untrack(() => {
+          const sc = scale();
+          return sc ? { start: sc(startIndex()) ?? 0, end: sc(endIndex()) ?? 0 } : null;
+        });
+        setOverrideStartX(pinned?.start ?? null);
+        setOverrideEndX(pinned?.end ?? null);
         return;
       }
       if (

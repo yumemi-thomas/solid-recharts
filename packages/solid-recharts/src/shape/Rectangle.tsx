@@ -190,28 +190,32 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
   // closures the animation interpolates from.
   //
   // The ref only captures the element — refs fire before the dynamic `d`
-  // attribute is applied, where getTotalLength() is 0/throws. The measuring
-  // effect below runs after attributes land and re-measures when the geometry
-  // changes.
+  // attribute is applied, where getTotalLength() is 0/throws. The measurement
+  // below runs once the attributes are in place.
   let pathEl: SVGPathElement | undefined;
   const [totalLength, setTotalLength] = createSignal(-1);
   const measurePath = (el: SVGPathElement): void => {
     pathEl = el;
   };
-  createEffect(geometry, () => {
-    if (pathEl?.getTotalLength == null) {
-      return;
-    }
-    let len = 0;
-    try {
-      len = pathEl.getTotalLength();
-    } catch {
-      return; // getTotalLength can throw on detached/empty paths — keep the last value.
-    }
-    if (len) {
-      setTotalLength(len);
-    }
-  });
+  // Measured once, after mount, as recharts does (a mount-only effect): a later change of the geometry
+  // keeps the first length, and a path that was not drawn at mount is never measured.
+  createEffect(
+    () => undefined,
+    () => {
+      if (pathEl?.getTotalLength == null) {
+        return;
+      }
+      let len = 0;
+      try {
+        len = pathEl.getTotalLength();
+      } catch {
+        return; // getTotalLength can throw on detached/empty paths.
+      }
+      if (len) {
+        setTotalLength(len);
+      }
+    },
+  );
 
   const animationId = useAnimationId(geometry, "rectangle-");
 

@@ -80,9 +80,9 @@ Since recharts 3.11, two things changed for stylesheets that color chart text:
 
 ## Not ported
 
-- `Customized` component (use a plain child component instead)
-- React-specific escape hatches (`React.cloneElement` patterns)
-- Treemap animation (deferred)
+- React-specific escape hatches: a React element passed as `content`, `label`, `shape`, `dot`, `tick` and
+  similar props is cloned with extra props in recharts (`React.cloneElement`). Pass a function instead; it
+  receives the same props.
 
 ## See also
 
