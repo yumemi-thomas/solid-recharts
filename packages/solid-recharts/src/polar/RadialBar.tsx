@@ -100,6 +100,7 @@ import {
 import { TooltipTriggerInfo } from "../context/tooltipContext";
 import { parseCornerRadius, RadialBarSector, RadialBarSectorProps } from "../util/RadialBarUtils";
 import { ZIndexLayer, type ZIndexable } from "../zIndex/ZIndexLayer";
+import { reuseEqualItems, shallowEqual } from "../util/ShallowEqual";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { getZIndexFromUnknown } from "../zIndex/getZIndexFromUnknown";
 import {
@@ -276,6 +277,20 @@ const defaultLegacyBarBackgroundProps: Pick<Styles2D, "fill"> = {
   fill: "#eee",
 };
 
+/** A background sector: the props recharts gives its `RadialBarSector`. */
+interface BackgroundSectorRow {
+  props: RadialBarSectorProps;
+  /** The handlers, called with the entry and its index: new functions on each computation. */
+  events: Record<string, (event: Event) => void>;
+  option: Parameters<typeof RadialBarSector>[0]["option"];
+}
+
+/** The handlers read the handler and the entry when the event fires: the same keys call the same handlers. */
+const sameBackgroundSector = (a: BackgroundSectorRow, b: BackgroundSectorRow): boolean =>
+  a.option === b.option &&
+  shallowEqual(a.props, b.props) &&
+  shallowEqual(Object.keys(a.events), Object.keys(b.events));
+
 function RadialBarBackground(props: {
   sectors: ReadonlyArray<RadialBarDataItem>;
   background: NonNullable<RadialBarProps["background"]>;
@@ -303,48 +318,59 @@ function RadialBarBackground(props: {
       : `recharts-radial-bar-background-sector ${userClass}`;
   };
 
+  // recharts maps the sectors in one render and skips those without a background (RadialBar.tsx:707-743); so does
+  // this memo, and each row is one sector.
+  const rows = createMemo<ReadonlyArray<BackgroundSectorRow>>((previous) => {
+    const cornerRadius = parseCornerRadius(props.cornerRadius);
+    const themed = themedBackgroundProps();
+    const explicit = backgroundProps();
+    const sectorClass = backgroundClass();
+    const customBackground = typeof props.background === "function" ? props.background : undefined;
+    const next = props.sectors.flatMap((entry, index): BackgroundSectorRow[] => {
+      const { value: _value, background, ...rest } = entry;
+      if (background == null) {
+        return [];
+      }
+      const { cx, cy, innerRadius, outerRadius, startAngle, endAngle } = rest;
+      return [
+        {
+          props: {
+            cx,
+            cy,
+            innerRadius,
+            outerRadius,
+            startAngle,
+            endAngle,
+            cornerRadius,
+            ...omitEntrySvgProps(rest),
+            ...themed,
+            ...background,
+            ...explicit,
+            index,
+            class: sectorClass,
+            isActive: false,
+          },
+          events: adaptEventsOfChild(
+            props.radialBarProps,
+            () => entry,
+            () => index,
+            [],
+          ),
+          // A custom function draws the background; `true` and objects draw the default sector
+          option: customBackground ?? background,
+        },
+      ];
+    });
+    return reuseEqualItems(previous, next, sameBackgroundSector);
+  });
+
   return (
     <ZIndexLayer zIndex={getZIndexFromUnknown(props.background, DefaultZIndexes.barBackground)}>
-      <For each={props.sectors} keyed={false}>
-        {(entry, index) => {
-          const sectorProps = createMemo<RadialBarSectorProps | undefined>(() => {
-            const { value: _value, background, ...rest } = entry();
-            if (background == null) {
-              return undefined;
-            }
-            const { cx, cy, innerRadius, outerRadius, startAngle, endAngle } = rest;
-            return {
-              cx,
-              cy,
-              innerRadius,
-              outerRadius,
-              startAngle,
-              endAngle,
-              cornerRadius: parseCornerRadius(props.cornerRadius),
-              ...omitEntrySvgProps(rest),
-              ...themedBackgroundProps(),
-              ...background,
-              ...backgroundProps(),
-              ...adaptEventsOfChild(props.radialBarProps, entry, () => index, []),
-              index,
-              class: backgroundClass(),
-              isActive: false,
-            };
-          });
-          return (
-            <Show when={sectorProps()}>
-              {(current) => (
-                <RadialBarSector
-                  {...current()}
-                  // A custom function draws the background; `true` and objects draw the default sector
-                  option={
-                    typeof props.background === "function" ? props.background : entry().background
-                  }
-                />
-              )}
-            </Show>
-          );
-        }}
+      {/* By position, as the port drew them before. recharts keys them by their geometry
+          (`background-${cx}-${cy}-…-${i}`, RadialBar.tsx:738-739), which makes React draw every sector
+          again on a resize; the port updates them. */}
+      <For each={rows()} keyed={false}>
+        {(row) => <RadialBarSector {...row().props} {...row().events} option={row().option} />}
       </For>
     </ZIndexLayer>
   );
