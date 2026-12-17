@@ -51,7 +51,7 @@
   "devDependencies": {
     "@solidjs/diagnostics": "^2.0.5",
     "@solidjs/testing-library": "^1.0.0-rc.2",
-    "axe-core": "^4.14.0",
+    "axe-core": "^4.14.1",
     "vitest-axe": "^0.1.0"
   },
   "peerDependencies": {

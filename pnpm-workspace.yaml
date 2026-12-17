@@ -28,10 +28,15 @@ nodeLinker: hoisted
 # Oxlint the plugin runs on Oxlint's parser and only uses those packages' type
 # definitions and utilities, never the TypeScript compiler API, so accept TS 7 for
 # them. Revisit when typescript-eslint declares TS 7 support.
+#
+# `@solidjs/vite-plugin` 3.0.1 lists jest-dom up to 7 as an optional peer. It only looks up
+# `@testing-library/jest-dom/vitest` to add it as a setup file, which jest-dom 8 (the release
+# that supports Vitest 5) still provides. Revisit when the plugin widens its range.
 peerDependencyRules:
   allowedVersions:
     vite: "*"
     typescript: "7"
+    "@testing-library/jest-dom": "8"
 
 # Remap `vite` to the Vite+ engine (@voidzero-dev/vite-plus-core) for every specifier,
 # including plugin peer ranges, and pin `vitest` to the stock release vite-plus bundles
