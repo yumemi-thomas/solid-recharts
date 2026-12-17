@@ -3,7 +3,7 @@
 // Solid deviations: the RegisterGraphicalItemId and Set* dispatch components become effects that
 // add, replace, and remove (the same idiom as <Line>); element-form shapes are dropped; children mount
 // next to the bars instead of inside them, so that they survive every change of the rectangles.
-import { createEffect, createMemo, createSignal, For, merge, omit, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -601,8 +601,15 @@ function BarRectangleWithActiveState(
   const [stayInLayer, setStayInLayer] = createSignal(false);
   const [hasMountedActive, setHasMountedActive] = createSignal(false);
 
+  // recharts runs this effect when `isActive` or `isAnotherBarActive` changes (Bar.tsx:790-811). Another
+  // active bar only matters to a bar that stayed in the layer (`setStayInLayer(false)` is a no-op
+  // otherwise), so only such a bar reads it: every other bar would be marked dirty by each move of the
+  // active index. `stayInLayer` is read untracked: this effect writes it.
   createEffect(
-    () => ({ active: isActive(), anotherBarActive: isAnotherBarActive() }),
+    () => ({
+      active: isActive(),
+      anotherBarActive: untrack(stayInLayer) && isAnotherBarActive(),
+    }),
     ({ active, anotherBarActive }) => {
       let rafId: number | undefined;
       if (active) {
