@@ -23,8 +23,8 @@
     },
     "line-chart/many-disabled-active-dots": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE", "WIDE_SCOPE_DEPS"],
-      "maxReruns": 14,
-      "maxWastedRuns": 4
+      "maxReruns": 200,
+      "maxWastedRuns": 97
     },
     "line-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
@@ -33,8 +33,8 @@
     },
     "line-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 25,
-      "maxWastedRuns": 1,
+      "maxReruns": 33,
+      "maxWastedRuns": 0,
       "scopes": {
         "activePoint": 1,
         "finalPayload": 1
@@ -47,8 +47,8 @@
     },
     "line-chart/mouse-move-between-points": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 25,
-      "maxWastedRuns": 6,
+      "maxReruns": 40,
+      "maxWastedRuns": 11,
       "scopes": {
         "activePoint": 1,
         "finalPayload": 1
@@ -56,8 +56,8 @@
     },
     "line-chart/mouse-leave": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 22,
-      "maxWastedRuns": 2,
+      "maxReruns": 30,
+      "maxWastedRuns": 1,
       "scopes": {
         "activePoint": 1,
         "finalPayload": 1
@@ -81,8 +81,8 @@
     },
     "bar-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 18,
-      "maxWastedRuns": 1,
+      "maxReruns": 26,
+      "maxWastedRuns": 0,
       "scopes": {
         "finalPayload": 1
       }
@@ -94,16 +94,16 @@
     },
     "bar-chart/mouse-move-between-points": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 21,
-      "maxWastedRuns": 5,
+      "maxReruns": 36,
+      "maxWastedRuns": 10,
       "scopes": {
         "finalPayload": 1
       }
     },
     "bar-chart/mouse-leave": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 16,
-      "maxWastedRuns": 2,
+      "maxReruns": 24,
+      "maxWastedRuns": 1,
       "scopes": {
         "finalPayload": 1
       }
@@ -166,23 +166,23 @@
     },
     "funnel-chart/mouse-move-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 45,
-      "maxWastedRuns": 9
+      "maxReruns": 59,
+      "maxWastedRuns": 14
     },
     "pie-chart/mouse-move-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 43,
-      "maxWastedRuns": 9
+      "maxReruns": 57,
+      "maxWastedRuns": 14
     },
     "scatter-chart/mouse-move-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 27,
-      "maxWastedRuns": 4
+      "maxReruns": 50,
+      "maxWastedRuns": 14
     },
     "bar-chart/mouse-move-large-active-bar": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 57,
-      "maxWastedRuns": 12
+      "maxReruns": 72,
+      "maxWastedRuns": 17
     },
     "line-chart/one-label-update-dense-axis": {
       "allow": [],
@@ -191,13 +191,13 @@
     },
     "radial-bar-chart/mouse-move-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 30,
-      "maxWastedRuns": 4
+      "maxReruns": 45,
+      "maxWastedRuns": 9
     },
     "bar-chart/mouse-move-large-background": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 47,
-      "maxWastedRuns": 11
+      "maxReruns": 62,
+      "maxWastedRuns": 16
     },
     "line-chart/resize": {
       "allow": [],

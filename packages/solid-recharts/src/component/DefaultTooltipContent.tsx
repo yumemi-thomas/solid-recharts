@@ -283,8 +283,10 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
       </p>
       <Show when={sortedPayload().length > 0}>
         <ul class="recharts-tooltip-item-list" style={{ padding: 0, margin: 0 }}>
-          <For each={sortedPayload()}>
-            {(entry, i) => <TooltipItem entry={entry} index={i()} />}
+          {/* Keyed by index, as recharts keys the items `tooltip-item-${i}`: each move builds new
+              entries, and the items keep their nodes. */}
+          <For each={sortedPayload()} keyed={false}>
+            {(entry, i) => <TooltipItem entry={entry()} index={i} />}
           </For>
         </ul>
       </Show>

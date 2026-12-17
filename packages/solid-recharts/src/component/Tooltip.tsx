@@ -119,9 +119,17 @@ export const defaultTooltipProps = {
   wrapperStyle: {},
 } as const satisfies Partial<TooltipProps>;
 
-function renderContent(content: ContentType | undefined, props: TooltipContentProps): JSX.Element {
+/**
+ * A function `content` is called again whenever its props change, as React re-renders it. The
+ * default content is created once and reads its props as they change, so its nodes stay, as React
+ * keeps them (DefaultTooltipContent.tsx keys its items by index).
+ */
+function renderContent(
+  content: ContentType | undefined,
+  contentProps: () => TooltipContentProps,
+): JSX.Element {
   if (typeof content === "function") {
-    return content(props);
+    return content(contentProps());
   }
   if (content != null) {
     // Deviation: React clones the element and injects props; Solid has no
@@ -131,18 +139,18 @@ function renderContent(content: ContentType | undefined, props: TooltipContentPr
   }
   return (
     <DefaultTooltipContent
-      separator={props.separator}
-      contentStyle={props.contentStyle}
-      itemStyle={props.itemStyle}
-      labelStyle={props.labelStyle}
-      wrapperClass={props.wrapperClass}
-      labelClass={props.labelClass}
-      formatter={props.formatter}
-      labelFormatter={props.labelFormatter}
-      label={props.label}
-      payload={props.payload}
-      itemSorter={props.itemSorter}
-      accessibilityLayer={props.accessibilityLayer}
+      separator={contentProps().separator}
+      contentStyle={contentProps().contentStyle}
+      itemStyle={contentProps().itemStyle}
+      labelStyle={contentProps().labelStyle}
+      wrapperClass={contentProps().wrapperClass}
+      labelClass={contentProps().labelClass}
+      formatter={contentProps().formatter}
+      labelFormatter={contentProps().labelFormatter}
+      label={contentProps().label}
+      payload={contentProps().payload}
+      itemSorter={contentProps().itemSorter}
+      accessibilityLayer={contentProps().accessibilityLayer}
     />
   );
 }
@@ -260,7 +268,7 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
         {(mount) => {
           // Copy enumerable string keys only. Solid's merged props carry an internal
           // symbol, and reading an inline content element again would recreate it.
-          const contentProps = (): TooltipContentProps => ({
+          const contentProps = createMemo((): TooltipContentProps => ({
             ...Object.fromEntries(
               Object.keys(merged).map((key): [string, unknown] => [
                 key,
@@ -273,7 +281,7 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
             activeIndex: activeState()?.activeIndex,
             coordinate: coordinate(),
             accessibilityLayer: accessibilityLayer(),
-          });
+          }));
           return (
             <Portal mount={mount()}>
               <TooltipBoundingBox
@@ -294,7 +302,7 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
                 innerRef={updateBoundingBox}
                 hasPortalFromProps={Boolean(props.portal)}
               >
-                {renderContent(content(), contentProps())}
+                {renderContent(content(), contentProps)}
               </TooltipBoundingBox>
             </Portal>
           );
