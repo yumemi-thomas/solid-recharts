@@ -306,49 +306,47 @@ function RadialBarBackground(props: {
 
   return (
     <ZIndexLayer zIndex={getZIndexFromUnknown(props.background, DefaultZIndexes.barBackground)}>
-      <Layer>
-        <For each={props.sectors} keyed={false}>
-          {(entry, index) => {
-            const sectorProps = createMemo<RadialBarSectorProps | undefined>(() => {
-              const { value: _value, background, ...rest } = entry();
-              if (background == null) {
-                return undefined;
-              }
-              const { cx, cy, innerRadius, outerRadius, startAngle, endAngle } = rest;
-              return {
-                cx,
-                cy,
-                innerRadius,
-                outerRadius,
-                startAngle,
-                endAngle,
-                cornerRadius: parseCornerRadius(props.cornerRadius),
-                ...omitEntrySvgProps(rest),
-                ...themedBackgroundProps(),
-                ...background,
-                ...backgroundProps(),
-                ...adaptEventsOfChild(props.radialBarProps, entry, () => index, []),
-                index,
-                class: backgroundClass(),
-                isActive: false,
-              };
-            });
-            return (
-              <Show when={sectorProps()}>
-                {(current) => (
-                  <RadialBarSector
-                    {...current()}
-                    // A custom function draws the background; `true` and objects draw the default sector
-                    option={
-                      typeof props.background === "function" ? props.background : entry().background
-                    }
-                  />
-                )}
-              </Show>
-            );
-          }}
-        </For>
-      </Layer>
+      <For each={props.sectors} keyed={false}>
+        {(entry, index) => {
+          const sectorProps = createMemo<RadialBarSectorProps | undefined>(() => {
+            const { value: _value, background, ...rest } = entry();
+            if (background == null) {
+              return undefined;
+            }
+            const { cx, cy, innerRadius, outerRadius, startAngle, endAngle } = rest;
+            return {
+              cx,
+              cy,
+              innerRadius,
+              outerRadius,
+              startAngle,
+              endAngle,
+              cornerRadius: parseCornerRadius(props.cornerRadius),
+              ...omitEntrySvgProps(rest),
+              ...themedBackgroundProps(),
+              ...background,
+              ...backgroundProps(),
+              ...adaptEventsOfChild(props.radialBarProps, entry, () => index, []),
+              index,
+              class: backgroundClass(),
+              isActive: false,
+            };
+          });
+          return (
+            <Show when={sectorProps()}>
+              {(current) => (
+                <RadialBarSector
+                  {...current()}
+                  // A custom function draws the background; `true` and objects draw the default sector
+                  option={
+                    typeof props.background === "function" ? props.background : entry().background
+                  }
+                />
+              )}
+            </Show>
+          );
+        }}
+      </For>
     </ZIndexLayer>
   );
 }
