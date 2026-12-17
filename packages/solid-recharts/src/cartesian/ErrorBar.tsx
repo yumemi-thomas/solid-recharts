@@ -121,7 +121,10 @@ function useErrorBarDirection(
 
 /** Per-data-point whisker lines + the CSS transform-origin for the scale animation. */
 interface ErrorBarLineGroup {
-  lines: ReadonlyArray<RectangleCoordinate>;
+  /** recharts' key of the group: `bar-${x}-${y}-${value}-${dataIndex}`. */
+  key: string;
+  /** Each line with recharts' key: `errorbar-${dataIndex}-${x1}-${y1}-${x2}-${y2}-${lineIndex}`. */
+  lines: ReadonlyArray<RectangleCoordinate & { key: string }>;
   transformOrigin: string;
 }
 
@@ -166,10 +169,11 @@ function ErrorBarImpl(props: {
       return null;
     }
 
-    return data.map((entry): ErrorBarLineGroup => {
+    // Only the data points that draw whiskers, found in one pass as recharts maps them (ErrorBar.tsx:157-255).
+    return data.flatMap((entry, dataIndex): ErrorBarLineGroup | [] => {
       const { x, y, value, errorVal } = dataPointFormatter(entry, props.dataKey, props.direction);
       if (!errorVal || !isWellBehavedNumber(x) || !isWellBehavedNumber(y)) {
-        return { lines: [], transformOrigin: "" };
+        return [];
       }
       let lowBound: number | undefined;
       let highBound: number | undefined;
@@ -181,12 +185,12 @@ function ErrorBarImpl(props: {
         lowBound = highBound = makeNumber(errorVal);
         if (lowBound === 0) {
           // a string '0' draws nothing, like a numeric 0
-          return { lines: [], transformOrigin: "" };
+          return [];
         }
       }
       const numericValue = makeNumber(value);
       if (lowBound == null || highBound == null || numericValue == null) {
-        return { lines: [], transformOrigin: "" };
+        return [];
       }
 
       const lines: RectangleCoordinate[] = [];
@@ -215,8 +219,18 @@ function ErrorBarImpl(props: {
           lines.push({ x1: xMin, y1: yMin, x2: xMax, y2: yMin });
         }
       }
+      if (lines.length === 0) {
+        return [];
+      }
       const transformOrigin = `${x + offset}px ${y + offset}px`;
-      return { lines, transformOrigin };
+      return {
+        key: `bar-${x}-${y}-${String(value)}-${dataIndex}`,
+        lines: lines.map((c, lineIndex) => ({
+          ...c,
+          key: `errorbar-${dataIndex}-${c.x1}-${c.y1}-${c.x2}-${c.y2}-${lineIndex}`,
+        })),
+        transformOrigin,
+      };
     });
   });
 
@@ -226,51 +240,50 @@ function ErrorBarImpl(props: {
       <Show when={lineGroups()}>
         {(groups) => (
           <Layer class="recharts-errorBars" clipPath={ctx().clipPath}>
-            <For each={groups()}>
+            {/* Keyed as recharts keys the groups and their lines. */}
+            <For each={groups()} keyed={(group) => group.key}>
               {(group) => (
-                <Show when={group.lines.length > 0}>
-                  {/* Raw <g> (mirrors Layer's `recharts-layer` class) so the Record
-                    spread can carry the non-typed `offset` attribute. */}
-                  <g class={["recharts-layer", "recharts-errorBar"]} {...groupAttrs()}>
-                    <For each={group.lines}>
-                      {(c) => {
-                        const lineStyle = (): JSX.CSSProperties | undefined =>
-                          props.isAnimationActive
-                            ? { "transform-origin": group.transformOrigin }
-                            : undefined;
-                        return (
-                          <CSSTransitionAnimate
-                            animationId={`error-bar-${props.direction}_${c.x1}-${c.x2}-${c.y1}-${c.y2}`}
-                            from={`${scaleDirection()}(0)`}
-                            to={`${scaleDirection()}(1)`}
-                            attributeName="transform"
-                            begin={props.animationBegin}
-                            easing={
-                              typeof props.animationEasing === "string"
-                                ? props.animationEasing
-                                : undefined
-                            }
-                            isActive={props.isAnimationActive}
-                            duration={props.animationDuration}
-                            renderStable={(style) => (
-                              <line
-                                x1={c.x1}
-                                y1={c.y1}
-                                x2={c.x2}
-                                y2={c.y2}
-                                style={{
-                                  ...lineStyle(),
-                                  transform: style().transform,
-                                  transition: style().transition,
-                                }}
-                              />
-                            )}
-                          />
-                        );
-                      }}
-                    </For>
-                  </g>
-                </Show>
+                // Raw <g> (mirrors Layer's `recharts-layer` class) so the Record spread can carry the
+                // non-typed `offset` attribute.
+                <g class={["recharts-layer", "recharts-errorBar"]} {...groupAttrs()}>
+                  <For each={group().lines} keyed={(line) => line.key}>
+                    {(c) => {
+                      const lineStyle = (): JSX.CSSProperties | undefined =>
+                        props.isAnimationActive
+                          ? { "transform-origin": group().transformOrigin }
+                          : undefined;
+                      return (
+                        <CSSTransitionAnimate
+                          animationId={`error-bar-${props.direction}_${c().x1}-${c().x2}-${c().y1}-${c().y2}`}
+                          from={`${scaleDirection()}(0)`}
+                          to={`${scaleDirection()}(1)`}
+                          attributeName="transform"
+                          begin={props.animationBegin}
+                          easing={
+                            typeof props.animationEasing === "string"
+                              ? props.animationEasing
+                              : undefined
+                          }
+                          isActive={props.isAnimationActive}
+                          duration={props.animationDuration}
+                          renderStable={(style) => (
+                            <line
+                              x1={c().x1}
+                              y1={c().y1}
+                              x2={c().x2}
+                              y2={c().y2}
+                              style={{
+                                ...lineStyle(),
+                                transform: style().transform,
+                                transition: style().transition,
+                              }}
+                            />
+                          )}
+                        />
+                      );
+                    }}
+                  </For>
+                </g>
               )}
             </For>
           </Layer>

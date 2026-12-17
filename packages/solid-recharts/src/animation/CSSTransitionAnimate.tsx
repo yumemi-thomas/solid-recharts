@@ -14,6 +14,7 @@
 import { type Accessor, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
+import { shallowEqual } from "../util/ShallowEqual";
 import { getTransitionVal } from "./util";
 import { Global } from "../util/Global";
 import { usePrefersReducedMotion } from "../util/usePrefersReducedMotion";
@@ -87,7 +88,10 @@ export function CSSTransitionAnimate(props: CSSTransitionAnimateProps): JSX.Elem
   // Start (and clean up) the animation when its inputs change. `onStart` closes over
   // the already-read `deps.from` (reading props.from when the controller invokes it
   // later would be an untracked read).
-  createEffect(
+  // recharts restarts the transition when one of its effect dependencies changes
+  // (CSSTransitionAnimate.tsx:82-116), not when the component renders again with the same values: an
+  // effect here runs its callback on every run of its compute, so the dependencies are compared first.
+  const dependencies = createMemo(
     () => ({
       active: isActive(),
       canBegin: canBegin(),
@@ -102,29 +106,31 @@ export function CSSTransitionAnimate(props: CSSTransitionAnimateProps): JSX.Elem
       onEnd: onAnimationEnd(),
       controller: animationController,
     }),
-    (deps) => {
-      if (!deps.active || !deps.canBegin) {
-        return undefined;
-      }
-      initialized = true;
-      const onStart = (): void => {
-        setStyle(deps.from);
-        deps.onStart();
-      };
-      const timeoutController = new RequestAnimationFrameTimeoutController();
-      const animation = new CSSTransitionAnimation({
-        animationId: deps.animationId + deps.attributeName,
-        easing: deps.easing,
-        animationDuration: deps.duration,
-        animationBegin: deps.begin,
-        onAnimationStart: onStart,
-        onAnimationEnd: deps.onEnd,
-        from: deps.from,
-        to: deps.to,
-      });
-      return deps.controller(timeoutController, animation, (next) => setStyle(String(next)));
-    },
+    { equals: shallowEqual },
   );
+
+  createEffect(dependencies, (deps) => {
+    if (!deps.active || !deps.canBegin) {
+      return undefined;
+    }
+    initialized = true;
+    const onStart = (): void => {
+      setStyle(deps.from);
+      deps.onStart();
+    };
+    const timeoutController = new RequestAnimationFrameTimeoutController();
+    const animation = new CSSTransitionAnimation({
+      animationId: deps.animationId + deps.attributeName,
+      easing: deps.easing,
+      animationDuration: deps.duration,
+      animationBegin: deps.begin,
+      onAnimationStart: onStart,
+      onAnimationEnd: deps.onEnd,
+      from: deps.from,
+      to: deps.to,
+    });
+    return deps.controller(timeoutController, animation, (next) => setStyle(String(next)));
+  });
 
   // All reactive reads live in this memo (a tracking scope); the JSX insert below
   // re-invokes the render-prop child whenever the resolved style changes.
