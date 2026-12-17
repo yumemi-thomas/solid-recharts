@@ -278,10 +278,10 @@ const getMaxDepthOf = (node: SunburstData): number =>
     ? 1
     : 1 + Math.max(...node.children.map(getMaxDepthOf));
 
-// A node without a numeric value gets an empty sector.
-function toFiniteNumber(value: unknown): number {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : 0;
+// d3's scaleLinear coerces with `+value`, as recharts passes the raw `dataKey` value to it: a node
+// without a value scales to NaN (recharts SunburstChart.tsx:592, 651).
+function toScaleInput(value: unknown): number {
+  return Number(value);
 }
 
 /**
@@ -559,7 +559,7 @@ function computeSunburstLayout(
   const cx = props.cx ?? width / 2;
   const cy = props.cy ?? height / 2;
 
-  const rScale = scaleLinear([0, toFiniteNumber(data[dataKey])], [0, endAngle - startAngle]);
+  const rScale = scaleLinear([0, toScaleInput(data[dataKey])], [0, endAngle - startAngle]);
   const thickness = (outerRadius - innerRadius) / getMaxDepthOf(data);
   const graphicalItems = themeStyles?.graphicalItems ?? [];
 
@@ -586,7 +586,7 @@ function computeSunburstLayout(
       const tooltipIndex =
         depth === 1 ? `[${i}]` : addToSunburstNodeIndex(i, nestedActiveTooltipIndex);
       const start = currentAngle;
-      const end = start + rScale(toFiniteNumber(d[dataKey]));
+      const end = start + rScale(toScaleInput(d[dataKey]));
       currentAngle = end;
       const branchStyle = options.branchStyle ?? graphicalItems[i % graphicalItems.length];
       const geometry = {

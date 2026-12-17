@@ -414,3 +414,45 @@ describe("Sunburst sector labels", () => {
     expect(labels(container)).toHaveLength(0);
   });
 });
+
+// recharts scales by the raw `dataKey` value (SunburstChart.tsx:592, 651): d3 coerces a missing
+// value to NaN, so a root without a value draws no labels, and a child without one has no label
+// (nor do the siblings after it, whose angles follow from it).
+describe("SunburstChart without a value", () => {
+  it("draws no labels when the root has no value", () => {
+    const { container } = render(() => (
+      <SunburstChart
+        width={300}
+        height={300}
+        data={{
+          name: "root",
+          children: [
+            { name: "A", value: 60 },
+            { name: "B", value: 30 },
+          ],
+        }}
+      />
+    ));
+    flush();
+    expect(container.querySelectorAll(".recharts-label-list text")).toHaveLength(0);
+  });
+
+  it("draws no label for a child without a value, nor for the siblings after it", () => {
+    const { container } = render(() => (
+      <SunburstChart
+        width={300}
+        height={300}
+        data={{
+          name: "root",
+          value: 100,
+          children: [{ name: "A", value: 60 }, { name: "B" }, { name: "C", value: 20 }],
+        }}
+      />
+    ));
+    flush();
+    const texts = [...container.querySelectorAll(".recharts-label-list text")].map(
+      (text) => text.textContent,
+    );
+    expect(texts).toEqual(["60"]);
+  });
+});
