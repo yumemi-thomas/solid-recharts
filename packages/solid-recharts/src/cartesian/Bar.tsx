@@ -917,6 +917,9 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
     const { name, class: barClass } = merged;
     const result = pickSvgProps(merged);
     return {
+      // recharts gives the shapes `{ ...props, fill: fillColor }` (Bar.tsx:1459-1461, 914-917): the key is there
+      // also when the Bar has no fill.
+      fill: merged.fill,
       ...result,
       ...(name == null ? {} : { name: String(name) }),
       ...(barClass == null ? {} : { class: barClass }),
