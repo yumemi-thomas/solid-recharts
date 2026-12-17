@@ -31,6 +31,7 @@ const defaultMargin: Margin = { top: 5, right: 5, bottom: 5, left: 5 };
  */
 export interface PolarChartOptions {
   chartName: string;
+  cursorShapes?: ChartOptions["cursorShapes"];
   defaultTooltipEventType: TooltipEventType;
   validateTooltipEventTypes: ReadonlyArray<TooltipEventType>;
   tooltipPayloadSearcher: TooltipPayloadSearcher;
@@ -43,6 +44,7 @@ export const PolarChart = (props: PolarChartOptions): JSX.Element => {
 
   const options = (): ChartOptions => ({
     chartName: props.chartName,
+    cursorShapes: props.cursorShapes,
     defaultTooltipEventType: props.defaultTooltipEventType,
     validateTooltipEventTypes: props.validateTooltipEventTypes,
     tooltipPayloadSearcher: props.tooltipPayloadSearcher,

@@ -179,7 +179,16 @@ export interface TooltipSlice {
 
 const isReadonlyArray = (value: unknown): value is ReadonlyArray<unknown> => Array.isArray(value);
 
-export function createTooltipSlice(initialState: TooltipState = initialTooltipState): TooltipSlice {
+export function createTooltipSlice(
+  initialState: TooltipState = initialTooltipState,
+  isSynchronised: () => boolean = () => false,
+): TooltipSlice {
+  // Recharts sends each new pointer coordinate to custom sync methods, even when
+  // it snaps to the previous position. Keep the no-op shortcut for local charts.
+  function updateInteraction<T extends object>(current: T, patch: Partial<T>): T {
+    return isSynchronised() ? { ...current, ...patch } : patched(current, patch);
+  }
+
   const [state, setState] = createStore<TooltipState>({
     itemInteraction: {
       click: { ...initialState.itemInteraction.click },
@@ -243,7 +252,7 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.itemInteraction = patched(s.itemInteraction, {
+        s.itemInteraction = updateInteraction(s.itemInteraction, {
           hover: {
             active: true,
             index: payload.activeIndex,
@@ -278,7 +287,7 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.itemInteraction = patched(s.itemInteraction, {
+        s.itemInteraction = updateInteraction(s.itemInteraction, {
           click: {
             active: true,
             index: payload.activeIndex,
@@ -296,8 +305,8 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.axisInteraction = patched(s.axisInteraction, {
-          hover: patched(s.axisInteraction.hover, {
+        s.axisInteraction = updateInteraction(s.axisInteraction, {
+          hover: updateInteraction(s.axisInteraction.hover, {
             active: true,
             index: payload.activeIndex,
             dataKey: payload.activeDataKey,
@@ -313,8 +322,8 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.axisInteraction = patched(s.axisInteraction, {
-          click: patched(s.axisInteraction.click, {
+        s.axisInteraction = updateInteraction(s.axisInteraction, {
+          click: updateInteraction(s.axisInteraction.click, {
             active: true,
             index: payload.activeIndex,
             dataKey: payload.activeDataKey,
@@ -330,7 +339,7 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
     },
     setKeyboardInteraction(payload) {
       setState((s) => {
-        s.keyboardInteraction = patched(s.keyboardInteraction, {
+        s.keyboardInteraction = updateInteraction(s.keyboardInteraction, {
           active: payload.active,
           index: payload.activeIndex,
           coordinate: payload.activeCoordinate,

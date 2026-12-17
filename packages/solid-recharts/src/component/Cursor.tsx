@@ -9,7 +9,7 @@
 // `CursorInternal`, which (like recharts) takes fully-resolved props so it can be
 // rendered standalone in tests; all reactive reads live in a tracking memo that
 // returns plain shape DATA, so the <Show> children read only plain properties.
-import { createMemo, Show } from "solid-js";
+import { createMemo, Show, untrack } from "solid-js";
 import { Dynamic, type JSX } from "@solidjs/web";
 import {
   ChartOffsetInternal,
@@ -30,7 +30,7 @@ import { getCursorRectangle } from "../util/cursor/getCursorRectangle";
 import { getRadialCursorPoints } from "../util/cursor/getRadialCursorPoints";
 import { useChartLayout, useOffsetInternal } from "../context/chartLayoutContext";
 import { useTooltipAxisBandSize } from "../context/useTooltipAxis";
-import { useAppSelector } from "../state/hooks";
+import { useAppSelector, useAppStore } from "../state/hooks";
 import { selectChartName } from "../state/selectors/rootPropsSelectors";
 import { selectIsZoomed } from "../state/selectors/zoomSelectors";
 import { useClipPathId } from "../container/ClipPathProvider";
@@ -92,6 +92,13 @@ export type CursorConnectedProps = CursorProps & {
   chartName: string;
 };
 
+// Keep each chart's default cursor shapes reachable from that chart alone.
+// Line and area charts also accept radial layouts. The public standalone
+// cursor supports all shapes, including charts supplied by a custom store.
+const allShapes = { Rectangle, Cross, Curve };
+export type CursorShapes = Partial<typeof allShapes>;
+export const axisCursorShapes = { Curve };
+
 const legacyCursorStyle: ColorStyles2D = {
   stroke: "#ccc",
   fill: "#ccc",
@@ -128,6 +135,10 @@ function cursorClass(cursor: CursorDefinition): string {
  * standalone inside an <svg>.
  */
 export function CursorInternal(props: CursorConnectedProps): JSX.Element {
+  return renderCursor(props, allShapes);
+}
+
+function renderCursor(props: CursorConnectedProps, shapes: CursorShapes): JSX.Element {
   // All reactive reads happen in this memo (a tracking scope); it returns plain
   // shape DATA so the <Show> children below only read plain object properties.
   const cursorShape = createMemo<CursorShape>(() => {
@@ -275,14 +286,33 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
       {(k) => {
         switch (k) {
           case "rect":
-            return <Rectangle {...baseProps()} {...rect()} {...ownProps()} class={cls()} />;
+            return (
+              shapes.Rectangle && (
+                <shapes.Rectangle {...baseProps()} {...rect()} {...ownProps()} class={cls()} />
+              )
+            );
           case "curve":
             return (
-              <Curve {...baseProps()} points={curvePoints() ?? []} {...ownProps()} class={cls()} />
+              shapes.Curve && (
+                <shapes.Curve
+                  {...baseProps()}
+                  points={curvePoints() ?? []}
+                  {...ownProps()}
+                  class={cls()}
+                />
+              )
             );
           case "cross":
             return (
-              <Cross {...baseProps()} x={cross()?.x} y={cross()?.y} {...ownProps()} class={cls()} />
+              shapes.Cross && (
+                <shapes.Cross
+                  {...baseProps()}
+                  x={cross()?.x}
+                  y={cross()?.y}
+                  {...ownProps()}
+                  class={cls()}
+                />
+              )
             );
           case "sector":
             return (
@@ -313,7 +343,17 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
   );
 }
 
-export const Cursor = (props: CursorProps): JSX.Element => {
+export const Cursor = (props: CursorProps): JSX.Element => connectCursor(props, allShapes);
+
+export function TooltipCursor(props: CursorProps): JSX.Element {
+  const store = useAppStore();
+  // Chart options are fixed for the lifetime of the chart.
+  const shapes = untrack(() => ({ ...store?.state.options.cursorShapes }));
+  return connectCursor(props, shapes);
+}
+
+function connectCursor(props: CursorProps, shapes: CursorShapes): JSX.Element {
+  const Connected = (resolved: CursorConnectedProps) => renderCursor(resolved, shapes);
   const tooltipAxisBandSize = useTooltipAxisBandSize();
   const offset = useOffsetInternal();
   const layout = useChartLayout();
@@ -335,7 +375,7 @@ export const Cursor = (props: CursorProps): JSX.Element => {
   return (
     <Show when={resolved()}>
       {(r) => (
-        <CursorInternal
+        <Connected
           cursor={props.cursor}
           tooltipEventType={props.tooltipEventType}
           coordinate={props.coordinate}
@@ -350,4 +390,4 @@ export const Cursor = (props: CursorProps): JSX.Element => {
       )}
     </Show>
   );
-};
+}

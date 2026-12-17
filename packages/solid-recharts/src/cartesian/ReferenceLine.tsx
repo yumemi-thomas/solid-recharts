@@ -6,6 +6,7 @@
 // Deviations: the registered settings carry a generated `id` (proxy-safe removal, see
 // referenceElementsSlice), and there is no element form of `shape` (a Solid element can't be cloned):
 // use the render function.
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -311,46 +312,49 @@ function ReferenceLineImpl(props: Props): JSX.Element {
     selectAxisScale(s, "yAxis", resolvedProps().yAxisId, isPanorama),
   );
 
-  const coords = createMemo<{ x1: number; y1: number; x2: number; y2: number } | null>(() => {
-    const vb = viewBox();
-    const xs = xAxisScale();
-    const ys = yAxisScale();
-    const xAxisSettings = xAxis();
-    const yAxisSettings = yAxis();
-    if (
-      clipPathId == null ||
-      vb == null ||
-      xs == null ||
-      ys == null ||
-      xAxisSettings == null ||
-      yAxisSettings == null
-    ) {
-      return null;
-    }
-    const endPoints = getEndPoints(
-      xs,
-      ys,
-      vb,
-      resolvedProps().position,
-      xAxisSettings.orientation,
-      yAxisSettings.orientation,
-      {
-        x: resolvedProps().x,
-        y: resolvedProps().y,
-        segment: resolvedProps().segment,
-        ifOverflow: resolvedProps().ifOverflow,
-      },
-    );
-    if (!endPoints) {
-      return null;
-    }
-    const point1 = endPoints[0];
-    const point2 = endPoints[1];
-    if (point1 == null || point2 == null) {
-      return null;
-    }
-    return { x1: point1.x, y1: point1.y, x2: point2.x, y2: point2.y };
-  });
+  const coords = createMemo<{ x1: number; y1: number; x2: number; y2: number } | null>(
+    () => {
+      const vb = viewBox();
+      const xs = xAxisScale();
+      const ys = yAxisScale();
+      const xAxisSettings = xAxis();
+      const yAxisSettings = yAxis();
+      if (
+        clipPathId == null ||
+        vb == null ||
+        xs == null ||
+        ys == null ||
+        xAxisSettings == null ||
+        yAxisSettings == null
+      ) {
+        return null;
+      }
+      const endPoints = getEndPoints(
+        xs,
+        ys,
+        vb,
+        resolvedProps().position,
+        xAxisSettings.orientation,
+        yAxisSettings.orientation,
+        {
+          x: resolvedProps().x,
+          y: resolvedProps().y,
+          segment: resolvedProps().segment,
+          ifOverflow: resolvedProps().ifOverflow,
+        },
+      );
+      if (!endPoints) {
+        return null;
+      }
+      const point1 = endPoints[0];
+      const point2 = endPoints[1];
+      if (point1 == null || point2 == null) {
+        return null;
+      }
+      return { x1: point1.x, y1: point1.y, x2: point2.x, y2: point2.y };
+    },
+    { equals: shallowEqual },
+  );
 
   // Reads all the reactive props in one tracking scope, so the Show callback has no untracked reads.
   const rendered = createMemo<{ line: LineShapeProps; rect: RectanglePosition } | null>(() => {

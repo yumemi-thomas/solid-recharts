@@ -1,5 +1,6 @@
 // Ported from recharts 3.8.1 src/chart/BarChart.tsx (commit 7a23854).
 // `forwardRef` → `ref` prop; thin user-facing wrapper over CartesianChart.
+import { Rectangle } from "../shape/Rectangle";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
 import { CartesianChart } from "./CartesianChart";
@@ -16,6 +17,7 @@ export function BarChart<DataPointType = unknown>(
 ): JSX.Element {
   return (
     <CartesianChart
+      cursorShapes={{ Rectangle }}
       chartName="BarChart"
       defaultTooltipEventType="axis"
       validateTooltipEventTypes={allowedTooltipTypes}

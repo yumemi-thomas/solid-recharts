@@ -18,7 +18,7 @@ import {
   ValueType,
 } from "./DefaultTooltipContent";
 import { TooltipBoundingBox } from "./TooltipBoundingBox";
-import { Cursor, CursorDefinition } from "./Cursor";
+import { TooltipCursor, CursorDefinition } from "./Cursor";
 import { getUniqPayload, UniqueOption } from "../util/payload/getUniqPayload";
 import { AllowInDimension, AnimationDuration, Coordinate, EasingInput } from "../util/types";
 import { useViewBox } from "../context/chartLayoutContext";
@@ -247,7 +247,7 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
           shown alongside the box while the tooltip is active. */}
       <Show when={finalIsActive() ? tooltipEventType() : undefined}>
         {(eventType) => (
-          <Cursor
+          <TooltipCursor
             cursor={merged.cursor}
             tooltipEventType={eventType()}
             coordinate={coordinate()}

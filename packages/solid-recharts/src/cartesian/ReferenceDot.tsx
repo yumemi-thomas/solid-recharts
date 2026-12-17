@@ -6,6 +6,7 @@
 // Deviations:
 //  - The registered settings carry a generated `id` (proxy-safe removal).
 //  - There is no element form of `shape` (a Solid element can't be cloned): use the render function.
+import { shallowEqual } from "../util/ShallowEqual";
 import { createMemo, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Layer } from "../container/Layer";
@@ -230,26 +231,29 @@ function ReferenceDotImpl(props: Props): JSX.Element {
     selectAxisScale(s, "yAxis", resolvedProps().yAxisId, isPanorama),
   );
 
-  const coordinate = createMemo<Coordinate | null>(() => {
-    const { x, y, ifOverflow } = resolvedProps();
-    const xs = xAxisScale();
-    const ys = yAxisScale();
-    if (!isNumOrStr(x) || !isNumOrStr(y) || xs == null || ys == null) {
-      return null;
-    }
-    const cx = xs.map(x, { position: "middle" });
-    const cy = ys.map(y, { position: "middle" });
-    // don't render the dot if the scale can't compute a result that makes sense
-    if (!isWellBehavedNumber(cx) || !isWellBehavedNumber(cy)) {
-      return null;
-    }
-    const result: Coordinate = { x: cx, y: cy };
-    const scales = new CartesianScaleHelperImpl({ x: xs, y: ys });
-    if (ifOverflow === "discard" && !scales.isInRange(result)) {
-      return null;
-    }
-    return result;
-  });
+  const coordinate = createMemo<Coordinate | null>(
+    () => {
+      const { x, y, ifOverflow } = resolvedProps();
+      const xs = xAxisScale();
+      const ys = yAxisScale();
+      if (!isNumOrStr(x) || !isNumOrStr(y) || xs == null || ys == null) {
+        return null;
+      }
+      const cx = xs.map(x, { position: "middle" });
+      const cy = ys.map(y, { position: "middle" });
+      // don't render the dot if the scale can't compute a result that makes sense
+      if (!isWellBehavedNumber(cx) || !isWellBehavedNumber(cy)) {
+        return null;
+      }
+      const result: Coordinate = { x: cx, y: cy };
+      const scales = new CartesianScaleHelperImpl({ x: xs, y: ys });
+      if (ifOverflow === "discard" && !scales.isInRange(result)) {
+        return null;
+      }
+      return result;
+    },
+    { equals: shallowEqual },
+  );
 
   // Reads all the reactive props in one tracking scope, so the Show callback has no untracked reads.
   const rendered = createMemo<{ dot: DotProps; center: Coordinate } | null>(() => {

@@ -1,6 +1,7 @@
 // Ported from recharts 3.11.3 src/chart/AreaChart.tsx.
 // `forwardRef` → `ref` prop; thin user-facing wrapper over CartesianChart
 // (mirrors LineChart — differs only in chartName / allowed tooltip event types).
+import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
 import { CartesianChart } from "./CartesianChart";
@@ -19,6 +20,7 @@ export function AreaChart<DataPointType = unknown>(
 ): JSX.Element {
   return (
     <CartesianChart
+      cursorShapes={axisCursorShapes}
       chartName="AreaChart"
       defaultTooltipEventType="axis"
       validateTooltipEventTypes={allowedTooltipTypes}

@@ -578,3 +578,32 @@ it("line-chart/many-disabled-active-dots skips inactive series subscriptions", a
   expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(keys.length);
   assertBudgetFile(artifact, budgets);
 });
+
+it("bar-chart/animation-frame updates the paths in place", async () => {
+  const data = makeData(100, 0);
+  const { container } = render(() => (
+    <BarChart width={400} height={400} data={data}>
+      <XAxis dataKey="name" />
+      <YAxis />
+      <Tooltip />
+      <Bar dataKey="uv" stackId="a" isAnimationActive />
+    </BarChart>
+  ));
+  flush();
+  for (let frame = 0; frame < 12; frame++) {
+    vi.advanceTimersByTime(16);
+    flush();
+  }
+  const path = container.querySelector(".recharts-bar-rectangle path");
+  const before = path?.getAttribute("d");
+  const { artifact } = await captureArtifact(
+    () => {
+      vi.advanceTimersByTime(16);
+      flush();
+    },
+    { scenario: "bar-chart/animation-frame", attribution: { historyLimit: 2000 } },
+  );
+  expect(path).toBeInTheDocument();
+  expect(path?.getAttribute("d")).not.toBe(before);
+  assertBudgetFile(artifact, budgets);
+});

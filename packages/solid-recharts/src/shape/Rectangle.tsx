@@ -217,8 +217,6 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
     },
   );
 
-  const animationId = useAnimationId(geometry, "rectangle-");
-
   // The geometry of the last drawn frame. A new animation starts from it.
   let previous: Omit<RectangleGeometry, "radius"> = untrack(geometry);
 
@@ -289,55 +287,61 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
       {fill.renderDefinition()}
       <Show when={visible()}>
         <Show when={isUpdateAnimationActive()} fallback={staticPath()}>
-          {/* Keyed on animationId: new geometry gives a new id, and that starts a new animation. */}
-          <Show when={animationId()} keyed>
-            {(animId) => {
-              // The animation goes from the geometry that was on screen when it started.
-              const target = untrack(geometry);
-              const start = previous;
-              return (
-                <JavascriptAnimate
-                  animationId={animId}
-                  canBegin={totalLength() > 0}
-                  duration={animationDuration()}
-                  easing={animationEasing()}
-                  isActive={isUpdateAnimationActive()}
-                  begin={animationBegin()}
-                  onAnimationEnd={handleAnimationEnd}
-                  renderStable={(time) => {
-                    const path = createMemo(() => {
-                      const t = time();
-                      const current = {
-                        x: interpolate(start.x, target.x, t),
-                        y: interpolate(start.y, target.y, t),
-                        width: interpolate(start.width, target.width, t),
-                        height: interpolate(start.height, target.height, t),
-                      };
-                      if (pathEl) {
-                        previous = current;
-                      }
-                      return getRectanglePath(
-                        current.x,
-                        current.y,
-                        current.width,
-                        current.height,
-                        target.radius,
-                      );
-                    });
-                    return (
-                      <path
-                        {...svgPropertiesAndEvents(basePathProps())}
-                        ref={measurePath}
-                        class={layerClass()}
-                        d={path()}
-                        style={animatedStyle(time())}
-                      />
-                    );
-                  }}
-                />
-              );
-            }}
-          </Show>
+          {(_enabled) => {
+            // Bars already interpolate their own geometry. Only subscribe to
+            // geometry for a second animation when the rectangle requests one.
+            const animationId = useAnimationId(geometry, "rectangle-");
+            return (
+              <Show when={animationId()} keyed>
+                {(animId) => {
+                  // The animation goes from the geometry that was on screen when it started.
+                  const target = untrack(geometry);
+                  const start = previous;
+                  return (
+                    <JavascriptAnimate
+                      animationId={animId}
+                      canBegin={totalLength() > 0}
+                      duration={animationDuration()}
+                      easing={animationEasing()}
+                      isActive={isUpdateAnimationActive()}
+                      begin={animationBegin()}
+                      onAnimationEnd={handleAnimationEnd}
+                      renderStable={(time) => {
+                        const path = createMemo(() => {
+                          const t = time();
+                          const current = {
+                            x: interpolate(start.x, target.x, t),
+                            y: interpolate(start.y, target.y, t),
+                            width: interpolate(start.width, target.width, t),
+                            height: interpolate(start.height, target.height, t),
+                          };
+                          if (pathEl) {
+                            previous = current;
+                          }
+                          return getRectanglePath(
+                            current.x,
+                            current.y,
+                            current.width,
+                            current.height,
+                            target.radius,
+                          );
+                        });
+                        return (
+                          <path
+                            {...svgPropertiesAndEvents(basePathProps())}
+                            ref={measurePath}
+                            class={layerClass()}
+                            d={path()}
+                            style={animatedStyle(time())}
+                          />
+                        );
+                      }}
+                    />
+                  );
+                }}
+              </Show>
+            );
+          }}
         </Show>
       </Show>
     </>

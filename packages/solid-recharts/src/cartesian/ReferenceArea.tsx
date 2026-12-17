@@ -6,6 +6,7 @@
 //
 // Deviations: the registered settings carry a generated `id` (proxy-safe removal), and
 // there is no element form of `shape` (a Solid element can't be cloned): use the render function.
+import { shallowEqual } from "../util/ShallowEqual";
 import { createMemo, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Layer } from "../container/Layer";
@@ -216,22 +217,25 @@ function ReferenceAreaImpl(props: Props): JSX.Element {
     selectAxisScale(s, "yAxis", resolvedProps().yAxisId, isPanorama),
   );
 
-  const rect = createMemo<RectanglePosition | null>(() => {
-    const { x1, x2, y1, y2, shape, ifOverflow } = resolvedProps();
-    const xs = xAxisScale();
-    const ys = yAxisScale();
-    if (xs == null || ys == null) {
-      return null;
-    }
-    const hasX1 = isNumOrStr(x1);
-    const hasX2 = isNumOrStr(x2);
-    const hasY1 = isNumOrStr(y1);
-    const hasY2 = isNumOrStr(y2);
-    if (!hasX1 && !hasX2 && !hasY1 && !hasY2 && shape == null) {
-      return null;
-    }
-    return getRect(hasX1, hasX2, hasY1, hasY2, xs, ys, { x1, x2, y1, y2, ifOverflow });
-  });
+  const rect = createMemo<RectanglePosition | null>(
+    () => {
+      const { x1, x2, y1, y2, shape, ifOverflow } = resolvedProps();
+      const xs = xAxisScale();
+      const ys = yAxisScale();
+      if (xs == null || ys == null) {
+        return null;
+      }
+      const hasX1 = isNumOrStr(x1);
+      const hasX2 = isNumOrStr(x2);
+      const hasY1 = isNumOrStr(y1);
+      const hasY2 = isNumOrStr(y2);
+      if (!hasX1 && !hasX2 && !hasY1 && !hasY2 && shape == null) {
+        return null;
+      }
+      return getRect(hasX1, hasX2, hasY1, hasY2, xs, ys, { x1, x2, y1, y2, ifOverflow });
+    },
+    { equals: shallowEqual },
+  );
 
   const background = useFillPaint(
     () => props.fill ?? themeFillObject(),
@@ -248,7 +252,7 @@ function ReferenceAreaImpl(props: Props): JSX.Element {
   const rectProps = createMemo<RectangleProps | null>(() => {
     const box = rect();
     const area = resolvedProps();
-    if (xAxisScale() == null || yAxisScale() == null || (box == null && area.shape == null)) {
+    if (box == null && (area.shape == null || xAxisScale() == null || yAxisScale() == null)) {
       return null;
     }
     const ownProps = omit(area, "children", "label", "shape");

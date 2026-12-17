@@ -127,7 +127,7 @@ export function createRechartsStore(preloadedState?: Partial<RechartsRootState>)
   const zIndex = createZIndexSlice(preloadedState?.zIndex);
   const brush = createBrushSlice(preloadedState?.brush);
   const polarOptions = createPolarOptionsSlice(preloadedState?.polarOptions ?? null);
-  const tooltip = createTooltipSlice(preloadedState?.tooltip);
+  const tooltip = createTooltipSlice(preloadedState?.tooltip, () => rootProps.state.syncId != null);
   const legend = createLegendSlice(preloadedState?.legend);
   const referenceElements = createReferenceElementsSlice(preloadedState?.referenceElements);
   const errorBars = createErrorBarSlice(preloadedState?.errorBars);

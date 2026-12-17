@@ -157,6 +157,17 @@ function lodashLikeSortBy(
     .map((entry) => entry.item);
 }
 
+function isTextLabel(value: unknown): boolean {
+  if (Array.isArray(value)) return value.every(isTextLabel);
+  return (
+    value == null ||
+    value instanceof Date ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
+}
+
 /**
  * Rendered by default inside {@link Tooltip}. Provide your own via the Tooltip
  * `content` prop to customize.
@@ -196,9 +207,7 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
     // elements (including arrays containing JSX) intact.
     if (result == null || typeof result === "boolean" || result instanceof Date)
       return String(result);
-    if (Array.isArray(result) && result.every((item) => item == null || typeof item !== "object")) {
-      return result.join(",");
-    }
+    if (Array.isArray(result) && result.every(isTextLabel)) return result.join(",");
     return result;
   });
 

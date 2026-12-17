@@ -2,6 +2,7 @@
 // `forwardRef`→`ref` prop; `resolveDefaultProps`→`merge` (lazy proxy, see PieChart).
 // RadarChart-specific defaults: layout "centric", startAngle 90, endAngle -270.
 import { merge, omit } from "solid-js";
+import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
 import { PolarChart } from "./PolarChart";
@@ -26,6 +27,7 @@ export function RadarChart<DataPointType = unknown>(
 
   return (
     <PolarChart
+      cursorShapes={axisCursorShapes}
       chartName="RadarChart"
       defaultTooltipEventType="axis"
       validateTooltipEventTypes={allowedTooltipTypes}

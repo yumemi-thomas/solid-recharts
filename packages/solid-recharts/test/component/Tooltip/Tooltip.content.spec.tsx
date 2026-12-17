@@ -6,6 +6,7 @@
 // (no React ref), so the trailing `expect.any(Object)` ref is dropped.
 // The number of calls is not compared: it counts React renders.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import type { Mock } from "vitest";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
@@ -75,6 +76,30 @@ describe("Tooltip.content", () => {
       useTranslate3d: false,
       wrapperStyle: {},
     });
+  });
+
+  it("tracks keys added to and removed from a dynamic spread", () => {
+    const [extra, setExtra] = createSignal<{ labelClass?: string }>({});
+    render(() => (
+      <AreaChart {...commonChartProps} data={PageData}>
+        <Area dataKey="uv" isAnimationActive={false} />
+        <Tooltip content={spy} {...extra()} />
+      </AreaChart>
+    ));
+    flush();
+    const latest = () => spy.mock.lastCall?.[0];
+    expect(latest()).not.toHaveProperty("labelClass");
+    setExtra({ labelClass: "first" });
+    flush();
+    expect(latest()).toHaveProperty("labelClass", "first");
+    setExtra({ labelClass: "second" });
+    flush();
+    expect(latest()).toHaveProperty("labelClass", "second");
+    setExtra({});
+    flush();
+    expect(latest()).not.toHaveProperty("labelClass");
+    expect(latest()).not.toHaveProperty("children");
+    expect(Object.getOwnPropertySymbols(latest() ?? {})).toEqual([]);
   });
 
   it("should render a content element as it is, and keep it on hover", () => {

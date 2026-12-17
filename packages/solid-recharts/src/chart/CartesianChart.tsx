@@ -26,6 +26,7 @@ const defaultMargin: Margin = { top: 5, right: 5, bottom: 5, left: 5 };
  */
 export interface CartesianChartOptions {
   chartName: string;
+  cursorShapes?: ChartOptions["cursorShapes"];
   defaultTooltipEventType: TooltipEventType;
   validateTooltipEventTypes: ReadonlyArray<TooltipEventType>;
   tooltipPayloadSearcher: TooltipPayloadSearcher;
@@ -51,6 +52,7 @@ export const CartesianChart = (props: CartesianChartOptions): JSX.Element => {
 
   const options = (): ChartOptions => ({
     chartName: props.chartName,
+    cursorShapes: props.cursorShapes,
     defaultTooltipEventType: props.defaultTooltipEventType,
     validateTooltipEventTypes: props.validateTooltipEventTypes,
     tooltipPayloadSearcher: props.tooltipPayloadSearcher,

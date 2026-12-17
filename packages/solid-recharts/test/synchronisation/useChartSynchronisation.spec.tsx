@@ -83,6 +83,14 @@ describe("useTooltipChartSynchronisation", () => {
       );
     });
 
+    it("sends one event per settled pointer move even at the same snapped position", () => {
+      const { container } = renderTestCase();
+      eventSpy.mockClear();
+      showTooltip(container, barChartMouseHoverTooltipSelector);
+      showTooltip(container, barChartMouseHoverTooltipSelector);
+      expect(eventSpy).toHaveBeenCalledTimes(2);
+    });
+
     it("should send a sync event after mouse move, and another after mouse leave", () => {
       const { container } = renderTestCase();
       eventSpy.mockClear();

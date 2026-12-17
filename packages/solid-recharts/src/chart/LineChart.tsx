@@ -1,5 +1,6 @@
 // Ported from recharts 3.11.3 src/chart/LineChart.tsx.
 // `forwardRef` → `ref` prop; the user-facing convenience wrapper over CartesianChart.
+import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
 import { CartesianChart } from "./CartesianChart";
@@ -18,6 +19,7 @@ export function LineChart<DataPointType = unknown>(
 ): JSX.Element {
   return (
     <CartesianChart
+      cursorShapes={axisCursorShapes}
       chartName="LineChart"
       defaultTooltipEventType="axis"
       validateTooltipEventTypes={allowedTooltipTypes}

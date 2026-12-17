@@ -2,6 +2,7 @@
 // `forwardRef`→`ref` prop; `resolveDefaultProps`→`merge`. RadialBarChart defaults:
 // layout "radial", startAngle 0, endAngle 360 (PolarChart fills cx/cy/radii).
 import { merge, omit } from "solid-js";
+import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
 import { PolarChart } from "./PolarChart";
@@ -28,6 +29,7 @@ export function RadialBarChart<DataPointType = unknown>(
 
   return (
     <PolarChart
+      cursorShapes={axisCursorShapes}
       chartName="RadialBarChart"
       defaultTooltipEventType="axis"
       validateTooltipEventTypes={allowedTooltipTypes}

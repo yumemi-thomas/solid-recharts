@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { Bar, BarChart, Pie, PieChart, Tooltip, XAxis, YAxis } from "../../../src";
+import { dispatchExternalEvent } from "../../../src/state/externalEventsMiddleware";
 import { useAppStore } from "../../../src/state/hooks";
 import { selectChartOffsetInternal } from "../../../src/state/selectors/selectChartOffsetInternal";
 import {
@@ -247,5 +248,13 @@ describe("tooltip selectors with zoom", () => {
 
     expect(projected?.x).toBeCloseTo(expectedX);
     expect(projected?.y).toBeCloseTo(expectedY);
+
+    const handler = vi.fn();
+    dispatchExternalEvent(store, { reactEvent: new MouseEvent("mousemove"), handler });
+    settle();
+    expect(handler).toHaveBeenCalledWith(
+      expect.objectContaining({ activeCoordinate: projected }),
+      expect.objectContaining({ type: "mousemove" }),
+    );
   });
 });

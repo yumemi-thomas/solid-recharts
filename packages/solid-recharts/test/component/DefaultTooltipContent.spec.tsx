@@ -106,6 +106,7 @@ it.each([
   { formatted: undefined, expected: "undefined" },
   { formatted: false, expected: "false" },
   { formatted: true, expected: "true" },
+  { formatted: [[1, 2], 3], expected: "1,2,3" },
   { formatted: ["a", "b"], expected: "a,b" },
   { formatted: new Date(0), expected: String(new Date(0)) },
 ])("stringifies a non-element labelFormatter result ($expected)", ({ formatted, expected }) => {

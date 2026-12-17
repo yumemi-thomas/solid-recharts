@@ -102,10 +102,11 @@ export const BarStackClipLayer = (props: {
   events?: Record<string, unknown>;
   children?: JSX.Element;
 }): JSX.Element => {
-  // Memoized so `props.index` is read in a tracking scope: when an index-keyed
-  // <For> feeds a reactive `entry.originalDataIndex` here, a bare hook call would
-  // read it untracked (STRICT_READ_UNTRACKED) and never update.
-  const clipPathUrl = createMemo(() => useBarStackClipPathUrl(props.index));
+  // Outside a BarStack there is no clip path. Avoid tracking the animated
+  // rectangle just to read its unchanged index on every frame.
+  const stack = useContext(BarStackContext);
+  const clipPathUrl = () =>
+    stack == null ? undefined : `url(#${getClipPathId(stack.stackId, props.index)})`;
   return (
     <g
       class={["recharts-layer", props.class ?? "recharts-bar-stack-layer"]}

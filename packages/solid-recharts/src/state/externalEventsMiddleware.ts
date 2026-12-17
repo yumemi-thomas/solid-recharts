@@ -6,7 +6,7 @@ import { createEventProxy } from "../util/createEventProxy";
 import type { CategoricalChartFunc } from "../chart/types";
 import type { MouseHandlerDataParam } from "../synchronisation/types";
 import {
-  selectActiveCoordinate,
+  selectActiveTooltipCoordinate,
   selectActiveLabel,
   selectActiveTooltipDataKey,
   selectActiveTooltipIndex,
@@ -95,12 +95,7 @@ export function dispatchExternalEvent<E extends Event & { currentTarget: unknown
       );
       const { trigger, defaultIndex } = currentState.tooltip.settings;
       const nextState: MouseHandlerDataParam = {
-        activeCoordinate: selectActiveCoordinate(
-          currentState,
-          tooltipEventType,
-          trigger,
-          defaultIndex,
-        ),
+        activeCoordinate: selectActiveTooltipCoordinate(currentState),
         activeDataKey: selectActiveTooltipDataKey(currentState),
         activeIndex: selectActiveTooltipIndex(currentState),
         activeLabel: selectActiveLabel(currentState, tooltipEventType, trigger, defaultIndex),

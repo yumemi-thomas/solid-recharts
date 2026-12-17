@@ -1,5 +1,5 @@
 // Bundle-size bench: builds identical chart entries for solid-recharts (from
-// repo source, like app/dev consumes it) and recharts 3.8.1 (npm dist), through
+// repo source, like app/dev consumes it) and recharts 3.11.3 (npm dist), through
 // the SAME Vite pipeline (the repo's vite-plus/rolldown + its default minifier).
 //
 // Two measurements per entry:
@@ -26,8 +26,10 @@ const FRAMEWORK = {
 
 const targets = [
   { name: "solid-line", entry: "src/solid-line.tsx", framework: "solid" },
+  { name: "solid-bar", entry: "src/solid-bar.tsx", framework: "solid" },
   { name: "solid-charts", entry: "src/solid-charts.tsx", framework: "solid" },
   { name: "react-line", entry: "src/react-line.tsx", framework: "react" },
+  { name: "react-bar", entry: "src/react-bar.tsx", framework: "react" },
   { name: "react-charts", entry: "src/react-charts.tsx", framework: "react" },
 ];
 
@@ -91,7 +93,7 @@ console.log("\n## Library cost (framework externalized — the real cost of the 
 console.log("| entry | raw | gzip | brotli |");
 console.log("| --- | --- | --- | --- |");
 for (const t of targets) console.log(row(t.name, sizes[`${t.name}-lib`]));
-for (const scenario of ["line", "charts"]) {
+for (const scenario of ["line", "bar", "charts"]) {
   const s = sizes[`solid-${scenario}-lib`];
   const r = sizes[`react-${scenario}-lib`];
   console.log(

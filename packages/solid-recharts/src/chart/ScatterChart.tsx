@@ -1,5 +1,6 @@
 // Ported from recharts 3.11.3 src/chart/ScatterChart.tsx.
 // `forwardRef` → `ref` prop; thin user-facing wrapper over CartesianChart.
+import { Cross } from "../shape/Cross";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
 import { CartesianChart } from "./CartesianChart";
@@ -18,6 +19,7 @@ export function ScatterChart<DataPointType = unknown>(
 ): JSX.Element {
   return (
     <CartesianChart
+      cursorShapes={{ Cross }}
       chartName="ScatterChart"
       defaultTooltipEventType="item"
       validateTooltipEventTypes={allowedTooltipTypes}
