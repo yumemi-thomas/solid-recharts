@@ -11,6 +11,7 @@ import { For, Show, createMemo } from "solid-js";
 import type { Element } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isNullish, isNumOrStr } from "../util/DataUtils";
+import { sortBy } from "../util/collectionUtils";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { DataKey, TooltipType } from "../util/types";
 import type { TooltipPayload, TooltipPayloadEntry } from "../state/tooltipSlice";
@@ -104,57 +105,17 @@ export const defaultDefaultTooltipContentProps = {
   accessibilityLayer: false,
 } as const satisfies Partial<Props>;
 
-// Deviation: recharts calls es-toolkit `sortBy(array, itemSorter)` with a
-// `@ts-expect-error` (the string/function iteratee union doesn't type-check). The
-// port inlines an equivalent stable ascending sort (undefined keys sort last, as
-// lodash/es-toolkit do) with a typed key extractor — no cast, no suppressed error.
-function sortKeyOf(
-  item: TooltipPayloadEntry,
-  itemSorter: TooltipItemSorter,
-): number | string | undefined {
-  // Deviation: the payload can contain null/undefined entries (recharts'
-  // es-toolkit `sortBy` tolerates them; the render map guards `!entry`). Mirror
-  // that here so the key extractor doesn't dereference a nullish entry.
-  if (item == null) {
-    return undefined;
-  }
-  if (typeof itemSorter === "function") {
-    return itemSorter(item);
-  }
-  if (itemSorter === "value") {
-    return isNumOrStr(item.value) ? item.value : undefined;
-  }
-  if (itemSorter === "name") {
-    return item.name;
-  }
-  const dataKey = item.dataKey;
-  return typeof dataKey === "function" ? undefined : dataKey;
-}
-
-function compareSortKeys(a: number | string | undefined, b: number | string | undefined): number {
-  if (a === b) {
-    return 0;
-  }
-  if (a === undefined) {
-    return 1;
-  }
-  if (b === undefined) {
-    return -1;
-  }
-  return a < b ? -1 : 1;
-}
-
-function lodashLikeSortBy(
+// recharts calls es-toolkit `compat/sortBy(array, itemSorter)` (DefaultTooltipContent.tsx:7,108-117)
+// with a `@ts-expect-error`; the port's `sortBy` has the same semantics (nullish entries and criteria
+// sort last) and types the string/function iteratee union.
+function sortTooltipPayload(
   array: TooltipPayload,
   itemSorter: TooltipItemSorter | undefined,
 ): TooltipPayload {
   if (itemSorter == null) {
     return array;
   }
-  return array
-    .map((item, index) => ({ item, index, key: sortKeyOf(item, itemSorter) }))
-    .sort((a, b) => compareSortKeys(a.key, b.key) || a.index - b.index)
-    .map((entry) => entry.item);
+  return sortBy(array, [itemSorter]);
 }
 
 function isTextLabel(value: unknown): boolean {
@@ -192,7 +153,7 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
   const sortedPayload = createMemo<TooltipPayload>(() => {
     const payload = props.payload;
     if (payload && payload.length) {
-      return lodashLikeSortBy(payload, props.itemSorter);
+      return sortTooltipPayload(payload, props.itemSorter);
     }
     return [];
   });
