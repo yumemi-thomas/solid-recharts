@@ -1165,3 +1165,31 @@ describe("<PieChart />", () => {
     });
   });
 });
+
+// recharts resolves the polar defaults before CategoricalChart, whose svgPropertiesNoEvents
+// forwards cx/cy onto the root <svg> (PolarChart.tsx:72-115, CategoricalChart.tsx:12).
+describe("PieChart root svg", () => {
+  it("carries the default cx/cy attributes", () => {
+    const { container } = render(() => (
+      <PieChart width={300} height={200}>
+        <Pie data={[{ name: "a", value: 1 }]} dataKey="value" isAnimationActive={false} />
+      </PieChart>
+    ));
+    flush();
+    const svg = container.querySelector("svg.recharts-surface");
+    expect(svg?.getAttribute("cx")).toBe("50%");
+    expect(svg?.getAttribute("cy")).toBe("50%");
+  });
+
+  it("carries explicit cx/cy attributes", () => {
+    const { container } = render(() => (
+      <PieChart width={300} height={200} cx={100} cy="40%">
+        <Pie data={[{ name: "a", value: 1 }]} dataKey="value" isAnimationActive={false} />
+      </PieChart>
+    ));
+    flush();
+    const svg = container.querySelector("svg.recharts-surface");
+    expect(svg?.getAttribute("cx")).toBe("100");
+    expect(svg?.getAttribute("cy")).toBe("40%");
+  });
+});

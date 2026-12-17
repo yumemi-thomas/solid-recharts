@@ -7,7 +7,7 @@
 // The polar geometry props (cx/cy/innerRadius/outerRadius/startAngle/endAngle)
 // pass through to CategoricalChart exactly as in the reference — svgPropertiesNoEvents
 // forwards cx/cy onto the root <svg> (faithful) and drops the rest.
-import { createMemo, omit } from "solid-js";
+import { createMemo, merge, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { allShapes } from "../component/Cursor";
 import { ChartOptions } from "../state/optionsSlice";
@@ -79,7 +79,18 @@ export const PolarChartImpl = (
 
   // Spread WITHOUT children (see the note at the JSX below): `omit` keeps the
   // children getter lazy.
-  const chartProps = createMemo(() => omit(cp(), "children"));
+  // recharts resolves the polar defaults before CategoricalChart, so the root <svg> also carries the
+  // default cx/cy ("50%") (PolarChart.tsx:72-115).
+  const chartProps = createMemo(() =>
+    merge(omit(cp(), "children"), {
+      get cx() {
+        return cp().cx ?? "50%";
+      },
+      get cy() {
+        return cp().cy ?? "50%";
+      },
+    }),
+  );
 
   const polar = (): PolarOptionsPayload => ({
     cx: cp().cx ?? "50%",
