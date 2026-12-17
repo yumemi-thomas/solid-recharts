@@ -2,7 +2,8 @@
 //
 // Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
-import { createMemo, For, merge, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { JSX } from "@solidjs/web";
 import { pickSvgProps } from "../util/pickSvgProps";
 import {
@@ -333,7 +334,7 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
 ): JSX.Element {
   const store = useAppStore();
   const layout = usePolarChartLayout();
-  const merged = merge(polarAngleAxisDefaultProps, props);
+  const merged = resolveDefaultProps(props, polarAngleAxisDefaultProps);
   const isPanorama = useIsPanorama();
   // The theme gives defaults to the axis line, the tick lines and the tick texts.
   const propsWithTheme = useBackwardsCompatibleTheme<Styles1D>(

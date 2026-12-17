@@ -2,7 +2,8 @@
 //
 // Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
-import { createMemo, For, merge, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { JSX } from "@solidjs/web";
 import {
   svgPropertiesNoEvents,
@@ -255,7 +256,7 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
 ): JSX.Element {
   const store = useAppStore();
   const layout = usePolarChartLayout();
-  const merged = merge(polarRadiusAxisDefaultProps, props);
+  const merged = resolveDefaultProps(props, polarRadiusAxisDefaultProps);
   const propsWithTheme = useBackwardsCompatibleTheme<Styles1D>(
     (theme) => theme.axis,
     () => props,

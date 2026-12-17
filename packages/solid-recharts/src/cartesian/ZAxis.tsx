@@ -3,8 +3,8 @@
 // REGISTRATION-ONLY: ZAxis never renders (it has no ticks/line); it only pushes
 // settings into the cartesianAxis slice so Scatter can size its points by the z
 // value. Solid deviations: useLayoutEffect/prevRef → createEffect add/replace +
-// onCleanup remove (the XAxis/YAxis idiom); defaults via merge.
-import { merge } from "solid-js";
+// onCleanup remove (the XAxis/YAxis idiom).
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { useAppStore } from "../state/hooks";
 import { AxisId, ZAxisSettings } from "../state/cartesianAxisSlice";
 import { implicitZAxis } from "../state/selectors/axisSelectors";
@@ -19,7 +19,12 @@ export interface ZAxisProps<DataPointType = unknown, DataValueType = unknown> {
   dataKey?: DataKey<DataPointType, DataValueType>;
   range?: AxisRange;
   domain?: AxisDomain;
-  scale?: ScaleType | CustomScaleDefinition;
+  scale?:
+    | ScaleType
+    | CustomScaleDefinition
+    | CustomScaleDefinition<string>
+    | CustomScaleDefinition<number>
+    | CustomScaleDefinition<Date>;
   name?: string;
   unit?: string;
 }
@@ -29,13 +34,13 @@ export const zAxisDefaultProps = {
   range: implicitZAxis.range,
   scale: implicitZAxis.scale,
   type: implicitZAxis.type,
-} as const;
+} as const satisfies Partial<ZAxisProps>;
 
 export function ZAxis<DataPointType = unknown, DataValueType = unknown>(
   props: ZAxisProps<DataPointType, DataValueType>,
 ): null {
   const store = useAppStore();
-  const merged = merge(zAxisDefaultProps, props);
+  const merged = resolveDefaultProps(props, zAxisDefaultProps);
 
   if (store != null) {
     registerInStore<ZAxisSettings>(

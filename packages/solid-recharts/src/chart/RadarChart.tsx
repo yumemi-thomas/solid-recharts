@@ -1,7 +1,8 @@
 // Ported from recharts 3.8.1 src/chart/RadarChart.tsx (commit 7a23854).
-// `forwardRef`→`ref` prop; `resolveDefaultProps`→`merge` (lazy proxy, see PieChart).
+// `forwardRef`→`ref` prop; `resolveDefaultProps` reads an explicit `undefined` as the default.
 // RadarChart-specific defaults: layout "centric", startAngle 90, endAngle -270.
-import { merge, omit } from "solid-js";
+import { omit } from "solid-js";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
@@ -23,7 +24,7 @@ export interface RadarChartProps<DataPointType = unknown> extends PolarChartProp
 export function RadarChart<DataPointType = unknown>(
   props: RadarChartProps<DataPointType>,
 ): JSX.Element {
-  const categoricalChartProps = merge(defaultRadarChartProps, omit(props, "ref"));
+  const categoricalChartProps = resolveDefaultProps(omit(props, "ref"), defaultRadarChartProps);
 
   return (
     <PolarChartImpl
