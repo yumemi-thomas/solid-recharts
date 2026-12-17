@@ -33,7 +33,7 @@ import {
   ViewBox,
 } from "../util/types";
 import { cartesianViewBoxToTrapezoid, useViewBox } from "../context/chartLayoutContext";
-import { useAppSelector } from "../state/hooks";
+import { createSharedAppSelector } from "../state/hooks";
 import { selectPolarViewBox } from "../state/selectors/polarAxisSelectors";
 import { polarToCartesian } from "../util/PolarUtils";
 import {
@@ -211,9 +211,12 @@ export function PolarLabelContextProvider(
   return <PolarLabelContext value={viewBox}>{props.children}</PolarLabelContext>;
 }
 
+// One memo per chart: every label (one per data point) reads the polar view box.
+const useSharedPolarViewBox = createSharedAppSelector(selectPolarViewBox);
+
 export function usePolarLabelContext(): Accessor<PolarViewBoxRequired | undefined> {
   const labelChildContext = useContext(PolarLabelContext);
-  const chartPolarViewBox = useAppSelector(selectPolarViewBox);
+  const chartPolarViewBox = useSharedPolarViewBox();
   return () => labelChildContext?.() ?? chartPolarViewBox();
 }
 

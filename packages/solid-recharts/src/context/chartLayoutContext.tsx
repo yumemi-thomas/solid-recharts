@@ -15,7 +15,7 @@ import {
   PolarLayout,
   TrapezoidViewBox,
 } from "../util/types";
-import { useAppSelector, useAppStore } from "../state/hooks";
+import { createSharedAppSelector, useAppSelector, useAppStore } from "../state/hooks";
 import { RechartsRootState } from "../state/store";
 import {
   selectChartOffsetInternal,
@@ -47,9 +47,12 @@ export function cartesianViewBoxToTrapezoid(
   };
 }
 
+// One memo per chart: every label (one per data point) reads the view box.
+const useSharedChartViewBox = createSharedAppSelector(selectChartViewBox);
+
 export const useViewBox = (): Accessor<CartesianViewBoxRequired | undefined> => {
   const panorama = useIsPanorama();
-  const rootViewBox = useAppSelector(selectChartViewBox);
+  const rootViewBox = useSharedChartViewBox();
   // Only a Brush panorama uses the brush dimensions and padding.
   if (panorama === false) return rootViewBox;
   const brushDimensions = useAppSelector(selectBrushDimensions);
