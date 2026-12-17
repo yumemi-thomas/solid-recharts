@@ -89,7 +89,8 @@ export interface TreemapNode {
   y: number;
   width: number;
   height: number;
-  name: string;
+  /** The `nameKey` value of the data entry: a string or a number, or `""` for any other value. */
+  name: string | number;
   tooltipIndex: TooltipIndex;
   /** The parent of the node. Event handlers, `content` and the breadcrumb receive it. */
   root?: TreemapNode;
@@ -201,7 +202,8 @@ export const computeNode = ({
     width: toNum(node.width),
     height: toNum(node.height),
     children: computedChildren,
-    name: typeof nameRaw === "string" || typeof nameRaw === "number" ? String(nameRaw) : "",
+    // The data value as it is, as in recharts: a numeric name stays a number (keys stringify it).
+    name: typeof nameRaw === "string" || typeof nameRaw === "number" ? nameRaw : "",
     value: nodeValue,
     depth,
     index,

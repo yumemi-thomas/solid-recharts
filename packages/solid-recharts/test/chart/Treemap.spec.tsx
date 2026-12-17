@@ -1839,3 +1839,61 @@ describe("<Treemap /> labels without extra contexts", () => {
     expect(readLabelTexts(container)).toEqual(["Group"]);
   });
 });
+
+// recharts stores the nameKey value as it is (Treemap.tsx:192) and its breadcrumb falls back to
+// "root" for a name that is not a string (Treemap.tsx:1549-1550).
+describe("Treemap with numeric names", () => {
+  const numericNames = [
+    {
+      name: 2023,
+      children: [
+        { name: 1, size: 100 },
+        { name: 2, size: 60 },
+      ],
+    },
+    { name: 2024, size: 120 },
+  ];
+
+  it("passes a numeric name to content as a number", () => {
+    const names: unknown[] = [];
+    render(() => (
+      <Treemap
+        width={500}
+        height={300}
+        data={numericNames}
+        dataKey="size"
+        isAnimationActive={false}
+        content={(node: TreemapNode) => {
+          names.push(node.name);
+          return <rect />;
+        }}
+      />
+    ));
+    flush();
+    // recharts: ["", 2023, 1, 2, 2024]
+    expect(names).toContain(2023);
+    expect(names).not.toContain("2023");
+  });
+
+  it("labels a drilled-in node with a numeric name 'root' in the breadcrumb", () => {
+    const { container } = render(() => (
+      <Treemap
+        width={500}
+        height={330}
+        data={numericNames}
+        dataKey="size"
+        type="nest"
+        isAnimationActive={false}
+      />
+    ));
+    flush();
+    const tile = container.querySelector('path[name="2023"]');
+    expect(tile).not.toBeNull();
+    tile?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flush();
+    const crumbs = [...container.querySelectorAll(".recharts-treemap-nest-index-box")].map(
+      (e) => e.textContent,
+    );
+    expect(crumbs).toEqual(["", "root"]);
+  });
+});
