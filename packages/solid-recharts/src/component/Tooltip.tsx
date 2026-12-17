@@ -127,6 +127,7 @@ export const defaultTooltipProps = {
 function renderContent(
   content: ContentType | undefined,
   contentProps: () => TooltipContentProps,
+  renderDefaultContent: () => JSX.Element,
 ): JSX.Element {
   if (typeof content === "function") {
     return content(contentProps());
@@ -137,22 +138,7 @@ function renderContent(
     // by design — use the function form for injected props).
     return content;
   }
-  return (
-    <DefaultTooltipContent
-      separator={contentProps().separator}
-      contentStyle={contentProps().contentStyle}
-      itemStyle={contentProps().itemStyle}
-      labelStyle={contentProps().labelStyle}
-      wrapperClass={contentProps().wrapperClass}
-      labelClass={contentProps().labelClass}
-      formatter={contentProps().formatter}
-      labelFormatter={contentProps().labelFormatter}
-      label={contentProps().label}
-      payload={contentProps().payload}
-      itemSorter={contentProps().itemSorter}
-      accessibilityLayer={contentProps().accessibilityLayer}
-    />
-  );
+  return renderDefaultContent();
 }
 
 /**
@@ -302,7 +288,24 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
                 innerRef={updateBoundingBox}
                 hasPortalFromProps={Boolean(props.portal)}
               >
-                {renderContent(content(), contentProps)}
+                {renderContent(content(), contentProps, () => (
+                  // Each prop is read from where it comes from, not from `contentProps`, which is a new
+                  // object on every move.
+                  <DefaultTooltipContent
+                    separator={merged.separator}
+                    contentStyle={merged.contentStyle}
+                    itemStyle={merged.itemStyle}
+                    labelStyle={merged.labelStyle}
+                    wrapperClass={merged.wrapperClass}
+                    labelClass={merged.labelClass}
+                    formatter={merged.formatter}
+                    labelFormatter={merged.labelFormatter}
+                    label={finalLabel()}
+                    payload={finalPayload()}
+                    itemSorter={merged.itemSorter}
+                    accessibilityLayer={accessibilityLayer()}
+                  />
+                ))}
               </TooltipBoundingBox>
             </Portal>
           );

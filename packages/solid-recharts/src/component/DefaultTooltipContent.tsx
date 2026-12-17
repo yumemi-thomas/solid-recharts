@@ -198,25 +198,31 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
       return null;
     });
 
+    // Each entry is a new object on every move: read its parts through memos, so that only the parts that
+    // changed update.
+    const hasEntry = createMemo(() => formattedEntry() != null);
+    const name = createMemo(() => formattedEntry()?.name);
+    const value = createMemo(() => formattedEntry()?.value);
+    const color = createMemo(() => itemProps.entry.color);
+    const unit = createMemo(() => itemProps.entry.unit);
+
     const itemStyle = (): JSX.CSSProperties => ({
       ...themeStyles().typography,
       ...themeStyles().tooltip?.itemStyle,
-      ...(itemProps.entry.color ? { color: itemProps.entry.color } : {}),
+      ...(color() ? { color: color() } : {}),
       ...props.itemStyle,
     });
 
     return (
-      <Show when={formattedEntry()}>
-        {(fe) => (
-          <li class="recharts-tooltip-item" style={itemStyle()}>
-            <Show when={isNumOrStr(fe().name)}>
-              <span class="recharts-tooltip-item-name">{fe().name}</span>
-              <span class="recharts-tooltip-item-separator">{merged.separator}</span>
-            </Show>
-            <span class="recharts-tooltip-item-value">{fe().value}</span>
-            <span class="recharts-tooltip-item-unit">{itemProps.entry.unit ?? ""}</span>
-          </li>
-        )}
+      <Show when={hasEntry()}>
+        <li class="recharts-tooltip-item" style={itemStyle()}>
+          <Show when={isNumOrStr(name())}>
+            <span class="recharts-tooltip-item-name">{name()}</span>
+            <span class="recharts-tooltip-item-separator">{merged.separator}</span>
+          </Show>
+          <span class="recharts-tooltip-item-value">{value()}</span>
+          <span class="recharts-tooltip-item-unit">{unit() ?? ""}</span>
+        </li>
       </Show>
     );
   };
