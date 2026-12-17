@@ -181,7 +181,7 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
       if (!entry || entry.type === "none") {
         return null;
       }
-      const finalFormatter: Formatter = entry.formatter ?? props.formatter ?? defaultFormatter;
+      const finalFormatter: Formatter = entry.formatter || props.formatter || defaultFormatter;
       const formatted = finalFormatter(
         entry.value,
         entry.name,
@@ -221,7 +221,7 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
             <span class="recharts-tooltip-item-separator">{merged.separator}</span>
           </Show>
           <span class="recharts-tooltip-item-value">{value()}</span>
-          <span class="recharts-tooltip-item-unit">{unit() ?? ""}</span>
+          <span class="recharts-tooltip-item-unit">{unit() || ""}</span>
         </li>
       </Show>
     );
