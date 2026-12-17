@@ -84,8 +84,7 @@ import { interpolate, isNullish, noop } from "../util/DataUtils";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
-import { PortalRangeContext, ZIndexLayer } from "../zIndex/ZIndexLayer";
-import type { PortalRangeHolder } from "../zIndex/portalOrder";
+import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 
@@ -513,7 +512,6 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
   // Legend payload entry for this line.
   // Without the children: reading them would render them.
   const legendProps = omit(merged, "children");
-  const layerRange: PortalRangeHolder = { range: undefined };
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
@@ -642,7 +640,7 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
                 > = { current: null };
                 const animatedLineLength = useAnimatedLineLength();
                 return (
-                  <ZIndexLayer zIndex={merged.zIndex} rangeHolder={layerRange}>
+                  <ZIndexLayer zIndex={merged.zIndex}>
                     <Layer
                       class={
                         merged.class == null ? "recharts-line" : `recharts-line ${merged.class}`
@@ -670,6 +668,23 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
                         </defs>
                       </Show>
                       <CartesianLabelListContextProvider value={labelContextEntries}>
+                        {/* The children (ErrorBar, LabelList) are inside the line's layer, before the curve, as in
+                            recharts (Line.tsx:765-768): they mount once there are points, and an ErrorBar then
+                            extends the domain. */}
+                        <RegisterGraphicalItemId type="line" id={id}>
+                          {() => (
+                            <SetErrorBarContext
+                              xAxisId={merged.xAxisId}
+                              yAxisId={merged.yAxisId}
+                              data={pts()}
+                              dataPointFormatter={lineErrorBarFormatter}
+                              errorBarOffset={0}
+                              clipPath={curveClipPath()}
+                            >
+                              {props.children}
+                            </SetErrorBarContext>
+                          )}
+                        </RegisterGraphicalItemId>
                         <AnimatedItems
                           animationInput={pts()}
                           animationIdPrefix="recharts-line-"
@@ -770,28 +785,6 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
                   </ZIndexLayer>
                 );
               }}
-            </Show>
-            {/* Provide the item's id + data/axes to children (ErrorBar/LabelList).
-              Rendered independently of the points, so that ErrorBar registers and can extend
-              the axis domain before the curve draws. */}
-            <Show when={!merged.hide}>
-              <RegisterGraphicalItemId type="line" id={id}>
-                {() => (
-                  <SetErrorBarContext
-                    xAxisId={merged.xAxisId}
-                    yAxisId={merged.yAxisId}
-                    data={points() ?? []}
-                    dataPointFormatter={lineErrorBarFormatter}
-                    errorBarOffset={0}
-                    clipPath={curveClipPath()}
-                  >
-                    <CartesianLabelListContextProvider value={labelContextEntries}>
-                      {/* recharts renders the children inside the layer of the line */}
-                      <PortalRangeContext value={layerRange}>{props.children}</PortalRangeContext>
-                    </CartesianLabelListContextProvider>
-                  </SetErrorBarContext>
-                )}
-              </RegisterGraphicalItemId>
             </Show>
           </SetLabelListClipArea>
         </DataLabelColorsContextProvider>

@@ -1,6 +1,9 @@
+import { createSignal, untrack } from "solid-js";
+
 // Not in recharts: React places the content of portals in the order it commits them, and Solid in the order
-// its effects run. On a first render React commits a nested layer before the layer around it, and siblings in
-// tree order; content that mounts later goes to the end. The ranges of one task count as one first render.
+// its effects run. In one commit React puts a nested layer before the layer around it, and siblings in tree
+// order; content from a later commit goes to the end. Here a commit is one update of Solid: the layers created
+// in it are put in order together once it settles.
 
 /** A ZIndexLayer that renders into a portal, as seen by the layers nested in it. */
 export interface PortalRange {
@@ -11,22 +14,13 @@ export interface PortalRange {
   readonly last: Node;
   /** The layer that this one is nested in, if it renders into a portal. */
   readonly parent: PortalRange | undefined;
-  readonly task: number;
 }
 
-let task = 0;
-let taskEndScheduled = false;
-
-/** The task number, which changes once the current task has ended. */
-export function currentTask(): number {
-  if (!taskEndScheduled) {
-    taskEndScheduled = true;
-    setTimeout(() => {
-      task += 1;
-      taskEndScheduled = false;
-    }, 0);
-  }
-  return task;
+interface PlacedRange {
+  readonly range: PortalRange;
+  /** The markers of Solid's Portal around the content, which go with it. */
+  readonly start: Node;
+  readonly end: Node;
 }
 
 function chain(range: PortalRange): ReadonlyArray<PortalRange> {
@@ -37,7 +31,7 @@ function chain(range: PortalRange): ReadonlyArray<PortalRange> {
   return ranges;
 }
 
-/** Whether React commits `a` before `b` when both mount in one render. */
+/** Whether React commits `a` before `b` when both mount in one commit. */
 export function commitsBefore(a: PortalRange, b: PortalRange): boolean {
   const chainA = chain(a);
   const chainB = chain(b);
@@ -59,25 +53,19 @@ export function commitsBefore(a: PortalRange, b: PortalRange): boolean {
   );
 }
 
-/**
- * Holds the range of a ZIndexLayer for the layers nested in it. An item can hand it to children that it renders
- * outside of its layer, so that they count as nested, as they are in recharts.
- */
-export interface PortalRangeHolder {
-  range: PortalRange | undefined;
+function documentOrder(a: PlacedRange, b: PlacedRange): number {
+  return a.start.compareDocumentPosition(b.start) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
 }
 
-interface PlacedRange {
-  readonly range: PortalRange;
-  /** The markers of Solid's Portal around the content, which go with it. */
-  readonly start: Node;
-  readonly end: Node;
+function commitOrder(a: PlacedRange, b: PlacedRange): number {
+  if (commitsBefore(a.range, b.range)) {
+    return -1;
+  }
+  return commitsBefore(b.range, a.range) ? 1 : documentOrder(a, b);
 }
 
-const rangesByElement = new WeakMap<Element, Set<PlacedRange>>();
-
-/** Moves the nodes from `first` to `last` before `anchor`. */
-function moveBefore(element: Element, first: Node, last: Node, anchor: Node | null): void {
+/** Moves the nodes from `first` to `last` before `anchor` (to the end for null). */
+function moveBefore(element: Node, first: Node, last: Node, anchor: Node | null): void {
   const nodes: Node[] = [];
   for (let node: Node | null = first; node != null; node = node.nextSibling) {
     nodes.push(node);
@@ -90,50 +78,90 @@ function moveBefore(element: Element, first: Node, last: Node, anchor: Node | nu
   }
 }
 
-function documentOrder(a: PlacedRange, b: PlacedRange): number {
-  return a.start.compareDocumentPosition(b.start) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
-}
+/**
+ * The update in progress. Written when its layers are first put in order: a write is visible from the next flush,
+ * so for the rest of this update the token still reads as its own, and the next update reads a new one.
+ */
+const [updateToken, setUpdateToken] = createSignal(0);
+let advancedFrom: number | undefined;
 
-function commitOrder(a: PlacedRange, b: PlacedRange): number {
-  if (commitsBefore(a.range, b.range)) {
-    return -1;
-  }
-  return commitsBefore(b.range, a.range) ? 1 : documentOrder(a, b);
+/** Layers whose content is not in order yet, with the update that created them. */
+const pendingRanges = new Map<PortalRange, number>();
+
+/** The layers already in order, by the update that created them and by portal. */
+const batches = new Map<number, Map<Node, PlacedRange[]>>();
+
+/** Adds a layer created in this update. Returns a function that drops it, for a layer disposed before it settles. */
+export function addPendingRange(range: PortalRange): () => void {
+  pendingRanges.set(range, untrack(updateToken));
+  return () => {
+    pendingRanges.delete(range);
+  };
 }
 
 /**
- * Registers a range whose content is in `element`, and puts the ranges of its task in the order React commits
- * them. Returns a function that forgets the range.
+ * Puts the layers created in one update in the order React commits them, in each portal. Their content is at the
+ * end of the portal, where Solid appended it; layers from earlier updates stay before. The content of a nested
+ * Portal reaches the DOM one flush after the Portal around it, and joins the layers of its update then.
  */
-export function placeRange(element: Element, range: PortalRange): () => void {
-  let ranges = rangesByElement.get(element);
-  if (ranges == null) {
-    ranges = new Set();
-    rangesByElement.set(element, ranges);
+export function placePendingRanges(): void {
+  if (pendingRanges.size === 0) {
+    return;
   }
-  const placed: PlacedRange = {
-    range,
-    start: range.first.previousSibling ?? range.first,
-    end: range.last.nextSibling ?? range.last,
-  };
-  ranges.add(placed);
-  const group = [...ranges].filter(
-    (other) =>
-      other.range.task === range.task &&
-      other.start.parentNode === element &&
-      other.end.parentNode === element,
-  );
-  const inDocument = [...group].sort(documentOrder);
-  const committed = [...group].sort(commitOrder);
-  const lastInDocument = inDocument.at(-1);
-  if (lastInDocument != null && committed.some((r, i) => r !== inDocument[i])) {
-    const after = lastInDocument.end.nextSibling;
-    for (const r of committed) {
-      moveBefore(element, r.start, r.end, after);
+  const token = untrack(updateToken);
+  if (advancedFrom !== token) {
+    advancedFrom = token;
+    setUpdateToken(token + 1);
+  }
+  const changed: Array<{ group: PlacedRange[]; element: Node; batch: Map<Node, PlacedRange[]> }> =
+    [];
+  for (const [range, created] of pendingRanges) {
+    const start = range.first.previousSibling ?? range.first;
+    const end = range.last.nextSibling ?? range.last;
+    const element = start.parentNode;
+    if (element == null || end.parentNode !== element) {
+      continue;
+    }
+    pendingRanges.delete(range);
+    let batch = batches.get(created);
+    if (batch == null) {
+      batch = new Map();
+      batches.set(created, batch);
+    }
+    let group = batch.get(element);
+    if (group == null) {
+      group = [];
+      batch.set(element, group);
+      changed.push({ group, element, batch });
+    } else if (!changed.some((c) => c.group === group)) {
+      changed.push({ group, element, batch });
+    }
+    group.push({ range, start, end });
+  }
+  for (const { group, element, batch } of changed) {
+    // Layers of the update that were disposed since are no longer in the portal.
+    const live = group.filter(
+      (r) => r.start.parentNode === element && r.end.parentNode === element,
+    );
+    batch.set(element, live);
+    if (live.length < 2) {
+      continue;
+    }
+    const inDocument = [...live].sort(documentOrder);
+    const committed = [...live].sort(commitOrder);
+    const lastInDocument = inDocument.at(-1);
+    if (lastInDocument != null && committed.some((r, i) => r !== inDocument[i])) {
+      const after = lastInDocument.end.nextSibling;
+      for (const r of committed) {
+        moveBefore(element, r.start, r.end, after);
+      }
     }
   }
-  const registered = ranges;
-  return () => {
-    registered.delete(placed);
-  };
+  // Forget the updates that have no layer left to place.
+  const waiting = new Set(pendingRanges.values());
+  for (const created of batches.keys()) {
+    if (!waiting.has(created)) {
+      batches.delete(created);
+    }
+  }
 }

@@ -56,10 +56,19 @@ function cssLength(value: number | Percent | undefined): string | undefined {
 }
 
 /**
- * A chart dimension from a style. Solid's `style` spells recharts' number of px as "400px",
- * so that is a number here; other lengths need the DOM to be measured.
+ * A chart dimension from the style prop. Solid's style values are strings, and recharts measures a string
+ * length (also "400px") from the DOM (RechartsWrapper.tsx:136-143, 176-183): a number of px goes through the
+ * `width` / `height` props.
  */
 function styleDimension(value: JSX.CSSProperties["width"]): number | string | undefined {
+  return value ?? undefined;
+}
+
+/**
+ * A chart dimension from the theme. A recharts theme gives a number of px, which a Solid style spells "400px";
+ * the theme has no props to take a number instead, so that is a number here. Other lengths are measured.
+ */
+function themeDimension(value: JSX.CSSProperties["width"]): number | string | undefined {
   if (typeof value !== "string") {
     return value ?? undefined;
   }
@@ -121,9 +130,9 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
   });
 
   const divWidth = (): number | string | undefined =>
-    width() ?? styleDimension(props.style?.width) ?? styleDimension(theme()?.chart?.width);
+    width() ?? styleDimension(props.style?.width) ?? themeDimension(theme()?.chart?.width);
   const divHeight = (): number | string | undefined =>
-    height() ?? styleDimension(props.style?.height) ?? styleDimension(theme()?.chart?.height);
+    height() ?? styleDimension(props.style?.height) ?? themeDimension(theme()?.chart?.height);
 
   // Percentages and other CSS lengths are read from the DOM, once, unless the chart is responsive.
   // Without any size the chart renders no SVG (intentional for backwards compatibility).

@@ -29,7 +29,10 @@ function describeChild(child: Element): string {
     .split(" ")
     .slice(0, 2)
     .join(".");
-  return child.querySelector("[stroke=red]") == null ? name : `${name}(red)`;
+  if (child.querySelector("[stroke=red]") != null) {
+    return `${name}(red)`;
+  }
+  return child.querySelector("[stroke=blue]") == null ? name : `${name}(blue)`;
 }
 
 function layerOrder(container: Element): string[] {
@@ -140,5 +143,65 @@ describe("order of layers that share a zIndex", () => {
       "600: layer.line-dots(red) | layer.line-dots",
       "2000: cartesian-axis-tick-labels.xAxis-tick-labels",
     ]);
+  });
+  it("moves a Line and its ErrorBar to the end of a layer when the Line's zIndex changes", () => {
+    mockGetBoundingClientRect({ width: 300, height: 200 });
+    const [zIndex, setZIndex] = createSignal(400);
+    const { container } = render(() => (
+      <LineChart width={300} height={200} data={data}>
+        <XAxis dataKey="name" />
+        <Line dataKey="uv" stroke="red" zIndex={zIndex()} isAnimationActive={false}>
+          <ErrorBar dataKey="e" isAnimationActive={false} />
+        </Line>
+        <Line dataKey="pv" stroke="blue" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    expect(layerOrder(container)[0]).toBe(
+      "400: layer.errorBars | layer.line(red) | layer.line(blue)",
+    );
+    setZIndex(300);
+    flush();
+    expect(layerOrder(container).slice(0, 2)).toEqual([
+      "300: layer.line(red)",
+      "400: layer.line(blue) | layer.errorBars",
+    ]);
+    setZIndex(400);
+    flush();
+    expect(layerOrder(container)[0]).toBe(
+      "400: layer.line(blue) | layer.errorBars | layer.line(red)",
+    );
+  });
+
+  it("appends a Line that is hidden and shown again within one task", () => {
+    mockGetBoundingClientRect({ width: 300, height: 200 });
+    const [hide, setHide] = createSignal(false);
+    const { container } = render(() => (
+      <LineChart width={300} height={200} data={data}>
+        <XAxis dataKey="name" />
+        <Line dataKey="uv" stroke="red" hide={hide()} isAnimationActive={false} />
+        <Line dataKey="pv" stroke="blue" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    setHide(true);
+    flush();
+    setHide(false);
+    flush();
+    expect(layerOrder(container)[0]).toBe("400: layer.line(blue) | layer.line(red)");
+  });
+
+  it("renders an ErrorBar with zIndex 0 inside the line", () => {
+    mockGetBoundingClientRect({ width: 300, height: 200 });
+    const { container } = render(() => (
+      <LineChart width={300} height={200} data={data}>
+        <Line dataKey="uv" isAnimationActive={false}>
+          <ErrorBar dataKey="e" zIndex={0} isAnimationActive={false} />
+        </Line>
+      </LineChart>
+    ));
+    flush();
+    const errorBars = container.querySelector(".recharts-errorBars");
+    expect(errorBars?.parentElement?.getAttribute("class")).toBe("recharts-layer recharts-line");
   });
 });

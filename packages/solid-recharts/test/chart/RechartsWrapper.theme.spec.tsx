@@ -202,6 +202,8 @@ describe("RechartsWrapper with a theme", () => {
     });
 
     it("lets the style prop override the theme", () => {
+      // recharts passes numbers in `style`; a Solid style length is a string, which is measured from the DOM.
+      mockGetBoundingClientRect({ width: 300, height: 100 });
       const wrapper = renderWithTheme(sizedTheme, () => (
         <BarChart data={PageData} style={{ width: "300px", height: "100px" }}>
           <Bar dataKey="uv" isAnimationActive={false} />

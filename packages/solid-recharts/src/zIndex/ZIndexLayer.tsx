@@ -2,16 +2,24 @@
 // Solid deviations: `useLayoutEffect` → two-arg `createEffect`; `createPortal` →
 // `<Portal mount>`; dispatch → `store.actions.zIndex`. Layers that share a portal are put in the order React
 // commits them (see portalOrder.ts), as Solid appends each Portal when its effect runs.
-import { createContext, createEffect, createMemo, onSettled, Show, useContext } from "solid-js";
+import {
+  createContext,
+  createEffect,
+  createMemo,
+  onCleanup,
+  onSettled,
+  Show,
+  useContext,
+} from "solid-js";
 import { isServer, Portal, type JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { selectZIndexPortalElement } from "./zIndexSelectors";
 import { useIsInChartContext } from "../context/chartLayoutContext";
 import { useIsPanorama } from "../context/PanoramaContext";
-import { currentTask, placeRange, type PortalRange, type PortalRangeHolder } from "./portalOrder";
+import { addPendingRange, placePendingRanges, type PortalRange } from "./portalOrder";
 
 /** The range of the enclosing ZIndexLayer, for the layers nested in it. */
-export const PortalRangeContext = createContext<PortalRangeHolder | null>(null);
+export const PortalRangeContext = createContext<PortalRange | null>(null);
 
 export interface ZIndexable {
   /**
@@ -24,8 +32,6 @@ export interface ZIndexable {
 export function ZIndexLayer(props: {
   zIndex: number | undefined;
   children?: JSX.Element;
-  /** Receives the range of this layer, for children that the item renders outside of it. */
-  rangeHolder?: PortalRangeHolder;
 }): JSX.Element {
   const isInChartContext = useIsInChartContext();
   const isPanorama = useIsPanorama();
@@ -87,7 +93,7 @@ export function ZIndexLayer(props: {
 
   const targetElement = createMemo(() => portalElement() ?? lastPortalElement);
 
-  const parentHolder = useContext(PortalRangeContext);
+  const parentRange = useContext(PortalRangeContext);
   // The server renders no portals.
   const tree = isServer ? undefined : document.createTextNode("");
 
@@ -100,16 +106,12 @@ export function ZIndexLayer(props: {
       tree,
       first,
       last,
-      get parent(): PortalRange | undefined {
-        return parentHolder?.range;
-      },
-      task: currentTask(),
+      parent: parentRange ?? undefined,
     };
-    const holder: PortalRangeHolder = props.rangeHolder ?? { range: undefined };
-    holder.range = range;
+    onCleanup(addPendingRange(range));
     // Created once: when the children of a Portal change, Solid moves its content to the end of the mount, and
     // React leaves it in place.
-    const content = <PortalRangeContext value={holder}>{props.children}</PortalRangeContext>;
+    const content = <PortalRangeContext value={range}>{props.children}</PortalRangeContext>;
     const portal = (
       <Portal mount={mount}>
         {first}
@@ -117,8 +119,9 @@ export function ZIndexLayer(props: {
         {last}
       </Portal>
     );
-    // Runs once the Portal has put the content in the DOM, which is later than an effect for some layers.
-    onSettled(() => placeRange(mount, range));
+    // Runs once the update has put the content of its Portals in the DOM, which is later than an effect for
+    // some layers. The first layer to settle puts all layers of the update in order.
+    onSettled(placePendingRanges);
     return portal;
   };
 

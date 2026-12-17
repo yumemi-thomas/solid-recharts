@@ -1073,9 +1073,6 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
   const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()));
 
   // Gate: render only in a cartesian layout AND when there are rectangles to draw.
-  // The <Show> wraps <ZIndexLayer>, not the other way around: the subtree then stays mounted across
-  // data changes, and an empty Bar mounts no Portal. A live <Show> inside a Portal, or JSX returned
-  // from a memo, leaks ownerless effects here (NO_OWNER_EFFECT).
   const renderableRects = createMemo<ReadonlyArray<BarRectangleItem> | undefined>(() => {
     const chartLayout = layout();
     if (chartLayout !== "horizontal" && chartLayout !== "vertical") {
@@ -1092,15 +1089,15 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
         <DataLabelColorsContextProvider value={labelColors}>
           <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
             <CartesianLabelListContextProvider value={labelContextEntries}>
-              {/* recharts keeps the layer of a Bar that draws nothing (BarImpl returns null inside it), so a
-                  custom zIndex still has its (empty) layer. */}
-              <Show when={renderableRects()} fallback={<ZIndexLayer zIndex={merged.zIndex} />}>
-                {(rects) => {
-                  const hasEntryFills = createMemo(() =>
-                    hasEntryFillObjects(rects().map((rect) => rect.payload)),
-                  );
-                  return (
-                    <ZIndexLayer zIndex={merged.zIndex}>
+              {/* One layer that stays mounted, as in recharts (Bar.tsx:1537-1549): BarImpl returns null inside
+                  it when there is nothing to draw, so a custom zIndex keeps its (empty) layer. */}
+              <ZIndexLayer zIndex={merged.zIndex}>
+                <Show when={renderableRects()}>
+                  {(rects) => {
+                    const hasEntryFills = createMemo(() =>
+                      hasEntryFillObjects(rects().map((rect) => rect.payload)),
+                    );
+                    return (
                       <Layer
                         id={id}
                         class={merged.class ? `recharts-bar ${merged.class}` : "recharts-bar"}
@@ -1250,10 +1247,10 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
                           <LabelListFromLabelProp label={merged.label} />
                         </Layer>
                       </Layer>
-                    </ZIndexLayer>
-                  );
-                }}
-              </Show>
+                    );
+                  }}
+                </Show>
+              </ZIndexLayer>
               {/* Children (<ErrorBar>, <LabelList>) mount once, outside of the Show above: mounting an
                   ErrorBar again for new rectangles would register it again, change the domain, and
                   compute new rectangles in a loop. */}

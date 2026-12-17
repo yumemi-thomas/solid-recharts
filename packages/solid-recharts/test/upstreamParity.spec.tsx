@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { fireEvent, render } from "@solidjs/testing-library";
+import { mockGetBoundingClientRect } from "./helper/mockGetBoundingClientRect";
 import {
   Bar,
   BarChart,
@@ -62,6 +63,40 @@ describe("parity with recharts 3.11.3", () => {
     flush();
     expect(travellers()).toEqual(["5", "390"]);
     expect(linePoints()).toBe(4);
+  });
+
+  it("measures a style width given in px from the DOM, as recharts does with any string length", () => {
+    // recharts' WrapperDiv reads a string width (also "600px") from the DOM (RechartsWrapper.tsx:176-183).
+    mockGetBoundingClientRect({ width: 320, height: 200 });
+    const { container } = render(() => (
+      <LineChart
+        data={[{ uv: 1 }, { uv: 2 }]}
+        style={{ width: "600px", height: "200px", "max-width": "320px" }}
+      >
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    expect(container.querySelector("svg.recharts-surface")?.getAttribute("width")).toBe("320");
+  });
+
+  it("draws a Bar with a custom zIndex again when it is shown after being hidden", () => {
+    const [hide, setHide] = createSignal(false);
+    const { container } = render(() => (
+      <BarChart width={300} height={200} data={[{ a: 1 }, { a: 2 }]}>
+        <Bar dataKey="a" zIndex={123} hide={hide()} isAnimationActive={false} />
+      </BarChart>
+    ));
+    flush();
+    const rectangles = (): number => container.querySelectorAll(".recharts-bar-rectangle").length;
+    expect(rectangles()).toBe(2);
+    setHide(true);
+    flush();
+    expect(rectangles()).toBe(0);
+    expect(container.querySelector(".recharts-zIndex-layer_123")).not.toBeNull();
+    setHide(false);
+    flush();
+    expect(rectangles()).toBe(2);
   });
 
   it("keeps the empty layer of a hidden Bar that has a custom zIndex", () => {

@@ -51,7 +51,7 @@
     },
     "bar-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 174,
+      "maxReruns": 175,
       "maxWastedRuns": 27
     },
     "bar-chart/mouse-enter": {
@@ -121,7 +121,7 @@
     },
     "bar-chart/mount-large": {
       "allow": ["HUGE_FAN_IN", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 174,
+      "maxReruns": 175,
       "maxWastedRuns": 27
     },
     "scatter-chart/mount-large": {
