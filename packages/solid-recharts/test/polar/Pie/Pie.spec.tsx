@@ -1141,7 +1141,10 @@ describe("<Pie />", () => {
           selectTooltipPayloadConfigurations(state, "item", "hover", undefined),
         );
 
-        expect(spy).toHaveBeenCalledTimes(3);
+        // Upstream counts 3: its Pie registers its tooltip entry once the sectors are computed from the
+        // registered Pie (src/polar/Pie.tsx:1397-1405, 1422), one commit after the Pie registered. Here the
+        // entry has the sectors when it is registered, so that render is not there.
+        expect(spy).toHaveBeenCalledTimes(2);
         expectLastCalledWith(spy, []);
 
         showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
@@ -1149,7 +1152,7 @@ describe("<Pie />", () => {
           clientY: 200,
         });
 
-        expect(spy).toHaveBeenCalledTimes(4);
+        expect(spy).toHaveBeenCalledTimes(3);
         expectLastCalledWith(spy, [
           {
             dataDefinedOnItem: [

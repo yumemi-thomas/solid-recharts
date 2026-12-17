@@ -7,7 +7,7 @@
 // the element forms of `node`, `link` and `label` are not supported (no cloneElement);
 // the default shapes carry the mouse handlers themselves, because `mouseenter` does not bubble to a
 // wrapping Layer when it is dispatched on the shape.
-import { createEffect, createMemo, For, omit, Show } from "solid-js";
+import { createMemo, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Surface } from "../container/Surface";
 import { AllZIndexPortals } from "../zIndex/ZIndexPortal";
@@ -1540,11 +1540,11 @@ const SankeyImpl = (props: { chartProps: ResolvedSankeyProps; id: string }): JSX
     return { nodes, links, nodeFillDefinitions };
   });
 
-  // Publish the computed data so the tooltip searcher can resolve node-/link-N.
-  createEffect(
-    () => ({ nodes: layout().nodes, links: layout().links }),
-    (computedData) => store?.actions.chartData.setComputedData(computedData),
-  );
+  // The computed data, so the tooltip searcher can resolve node-/link-N: recharts'
+  // `<SetComputedData computedData={{ links, nodes }} />` (Sankey.tsx).
+  store?.actions.chartData.registerComputedData(() => ({
+    computedData: { nodes: layout().nodes, links: layout().links },
+  }));
 
   const labelListEntries = createMemo(
     () =>

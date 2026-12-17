@@ -1,6 +1,6 @@
 // Ported from recharts 3.11.3 src/polar/PolarAngleAxis.tsx.
 //
-// Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
+// Solid deviations: registration goes through `store.actions.*.register*` (state/registry.ts); a custom `tick` is a function, not an element.
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { createMemo, createProjection, For, Show } from "solid-js";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
@@ -43,7 +43,6 @@ import { useIsPanorama } from "../context/PanoramaContext";
 import { usePolarChartLayout } from "../context/chartLayoutContext";
 import { getAxisTypeBasedOnLayout } from "../util/getAxisTypeBasedOnLayout";
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
-import { registerInStore } from "../state/registerInStore";
 import { getClassFromUnknown } from "../util/getClassFromUnknown";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
@@ -310,43 +309,35 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
   const axisProps = createMemo(() => pickPolarAxisSvgProps(propsWithTheme()));
 
   if (store != null) {
-    registerInStore<AngleAxisSettings>(
-      (): AngleAxisSettings | undefined => {
-        const evaluatedType = getAxisTypeBasedOnLayout(layout(), "angleAxis", merged.type);
-        if (evaluatedType == null) {
-          return undefined;
-        }
-        return {
-          id: merged.angleAxisId,
-          scale: merged.scale,
-          type: evaluatedType,
-          dataKey: merged.dataKey,
-          unit: undefined,
-          name: merged.name,
-          // Ignored on purpose: axis calc behaves as if false (recharts note).
-          allowDuplicatedCategory: false,
-          allowDataOverflow: false,
-          reversed: merged.reversed,
-          includeHidden: false,
-          domain: merged.domain,
-          allowDecimals: merged.allowDecimals,
-          tickCount: merged.tickCount,
-          ticks: merged.ticks,
-          // DEVIATION: the settings slice shares the cartesian tick renderer type,
-          // so a polar function-form renderer is recorded as `true` (presence only —
-          // the renderer itself stays local to this component's render; no selector
-          // reads the function back out of the store).
-          tick: typeof merged.tick === "function" ? true : merged.tick,
-          niceTicks: merged.niceTicks,
-        };
-      },
-      {
-        // addAngleAxis overwrites by id, so it doubles as replace-on-change.
-        add: (next) => store.actions.polarAxis.addAngleAxis(next),
-        replace: (_prev, next) => store.actions.polarAxis.addAngleAxis(next),
-        remove: (prev) => store.actions.polarAxis.removeAngleAxis(prev),
-      },
-    );
+    store.actions.polarAxis.registerAngleAxis((): AngleAxisSettings | undefined => {
+      const evaluatedType = getAxisTypeBasedOnLayout(layout(), "angleAxis", merged.type);
+      if (evaluatedType == null) {
+        return undefined;
+      }
+      return {
+        id: merged.angleAxisId,
+        scale: merged.scale,
+        type: evaluatedType,
+        dataKey: merged.dataKey,
+        unit: undefined,
+        name: merged.name,
+        // Ignored on purpose: axis calc behaves as if false (recharts note).
+        allowDuplicatedCategory: false,
+        allowDataOverflow: false,
+        reversed: merged.reversed,
+        includeHidden: false,
+        domain: merged.domain,
+        allowDecimals: merged.allowDecimals,
+        tickCount: merged.tickCount,
+        ticks: merged.ticks,
+        // DEVIATION: the settings slice shares the cartesian tick renderer type,
+        // so a polar function-form renderer is recorded as `true` (presence only —
+        // the renderer itself stays local to this component's render; no selector
+        // reads the function back out of the store).
+        tick: typeof merged.tick === "function" ? true : merged.tick,
+        niceTicks: merged.niceTicks,
+      };
+    });
   }
 
   const viewBox = useAppSelector(selectPolarViewBox);

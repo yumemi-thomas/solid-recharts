@@ -1,7 +1,7 @@
 // Ported from recharts 3.11.3 src/cartesian/Bar.tsx.
 //
-// Solid deviations: the RegisterGraphicalItemId and Set* dispatch components become effects that
-// add, replace, and remove (the same idiom as <Line>); element-form shapes are dropped; children mount
+// Solid deviations: the RegisterGraphicalItemId and Set* dispatch components become registrations
+// (state/registry.ts, the same idiom as <Line>); element-form shapes are dropped; children mount
 // next to the bars instead of inside them, so that they survive every change of the rectangles.
 import { createEffect, createMemo, createSignal, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -137,7 +137,6 @@ import {} from "../state/selectors/tooltipSelectors";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { StackId } from "../util/ChartUtils";
 import { BarStackClipLayer, useStackIdAccessor } from "./BarStack";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 
 const defaultMinPointSize = 0;
@@ -927,7 +926,7 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
   });
 
   if (store != null) {
-    registerInStore<BarSettings>(
+    store.actions.graphicalItems.registerCartesianGraphicalItem(
       () => ({
         id,
         type: "bar",
@@ -945,12 +944,7 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
         hasCustomShape: merged.shape != null && merged.shape !== defaultBarShape,
         strokeWidth: merged.strokeWidth,
       }),
-      {
-        add: (next) => store.actions.graphicalItems.addCartesianGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replaceCartesianGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removeCartesianGraphicalItem(prev),
-      },
+      merge(resolved, { id }),
     );
   }
 

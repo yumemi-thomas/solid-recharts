@@ -3,13 +3,13 @@
 //
 // Reports an axis's rendered ticks into the renderedTicks slice so the public
 // useXAxisTicks/useYAxisTicks hooks (and the tick-snap inverse scale) can read
-// them. Solid deviation: the two useEffects → two createEffects, the removal
-// returned as the cleanup of the second (the same effect-dispatch idiom the other
-// Report* components use).
-import { createEffect } from "solid-js";
+// them. Solid deviation: the two useEffects → one registration of the reported ticks
+// (state/registry.ts), which the slice follows in the same flush.
+import { createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppStore } from "../state/hooks";
 import type { AxisId } from "../state/cartesianAxisSlice";
+import type { RenderedTicksEntry } from "../state/renderedTicksSlice";
 import type { CartesianTickItem, TickItem } from "../util/types";
 
 // recharts compares the reported ticks with es-toolkit `isEqual` (deep): the four tick
@@ -40,12 +40,10 @@ export function RenderedTicksReporter(props: {
   ticks: ReadonlyArray<CartesianTickItem>;
 }): JSX.Element {
   const store = useAppStore();
-  let lastDispatched:
-    | { axisType: "xAxis" | "yAxis"; axisId: AxisId; ticks: ReadonlyArray<TickItem> }
-    | undefined;
-
-  createEffect(
-    (): { axisType: "xAxis" | "yAxis"; axisId: AxisId; ticks: ReadonlyArray<TickItem> } => ({
+  // The ticks array is new on every update even when its contents are unchanged; recharts keeps the
+  // last ticks it dispatched when they are equal (CartesianAxis.tsx:333-363), and so does this memo.
+  const reported = createMemo(
+    (): RenderedTicksEntry => ({
       axisType: props.axisType,
       axisId: props.axisId,
       // Expose only the external tick shape (drop internal props).
@@ -56,30 +54,16 @@ export function RenderedTicksReporter(props: {
         index: t.index,
       })),
     }),
-    (payload) => {
-      if (
-        lastDispatched != null &&
-        lastDispatched.axisId === payload.axisId &&
-        lastDispatched.axisType === payload.axisType &&
-        ticksAreEqual(lastDispatched.ticks, payload.ticks)
-      ) {
-        return;
-      }
-      store?.actions.renderedTicks.setRenderedTicks(payload);
-      lastDispatched = payload;
+    {
+      equals: (prev, next) =>
+        prev.axisId === next.axisId &&
+        prev.axisType === next.axisType &&
+        ticksAreEqual(prev.ticks, next.ticks),
     },
   );
-
-  // The removal is its own effect, keyed on the axis, so its cleanup runs for the axis it
-  // was set up for: when `axisId`/`axisType` change (dropping the old axis's ticks) and on
-  // unmount (src/cartesian/CartesianAxis.tsx:348-360, commit ccdd02a #7565).
-  createEffect(
-    () => ({ axisType: props.axisType, axisId: props.axisId }),
-    (axis) => () => {
-      store?.actions.renderedTicks.removeRenderedTicks(axis);
-      lastDispatched = undefined;
-    },
-  );
+  // Registered while the axis is mounted: the ticks of an axis leave the store when it unmounts or
+  // changes its id, as the cleanup of recharts' second effect removes them.
+  store?.actions.renderedTicks.registerRenderedTicks(reported);
 
   return null;
 }

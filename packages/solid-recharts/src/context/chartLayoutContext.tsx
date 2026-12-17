@@ -1,9 +1,9 @@
 // Ported from recharts 3.8.1 src/context/chartLayoutContext.tsx (commit 7a23854).
 //
 // Solid deviations: selector hooks return Accessors (since `useAppSelector`
-// does); `useAppDispatch` + action creators → `useAppStore().actions` +
-// `createEffect`. Brush/responsive reads go through the current stubs.
-import { createEffect, type Accessor } from "solid-js";
+// does); `useAppDispatch` + `useEffect` → registrations of the props
+// (state/registry.ts), which the layout slice follows in the same flush.
+import type { Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   CartesianLayout,
@@ -139,25 +139,21 @@ export const ReportChartSize = (props: {
   const height = (): number | Percent | undefined =>
     responsive && responsive.height > 0 ? responsive.height : props.height;
 
-  createEffect(
-    () => ({ width: width(), height: height() }),
-    ({ width: w, height: h }) => {
-      if (!isPanorama && isPositiveNumber(w) && isPositiveNumber(h)) {
-        store?.actions.layout.setChartSize({ width: w, height: h });
-      }
-    },
-  );
+  // Registered for the chart's lifetime (state/registry.ts): the layout slice follows the size in the
+  // same flush. A size that is not positive registers nothing, so the slice keeps the last one.
+  if (store != null && !isPanorama) {
+    store.actions.layout.registerChartSize(() => {
+      const w = width();
+      const h = height();
+      return isPositiveNumber(w) && isPositiveNumber(h) ? { width: w, height: h } : undefined;
+    });
+  }
 
   return null;
 };
 
 export const ReportChartMargin = (props: { margin: Partial<Margin> }): JSX.Element => {
   const store = useAppStore();
-  createEffect(
-    () => props.margin,
-    (margin) => {
-      store?.actions.layout.setMargin(margin);
-    },
-  );
+  store?.actions.layout.registerMargin(() => props.margin);
   return null;
 };

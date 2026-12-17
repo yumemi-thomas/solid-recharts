@@ -44,7 +44,6 @@ import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 import { type ColorStyles2D, withFillColor } from "../theme/themeFill";
 import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
-import { registerInStore } from "../state/registerInStore";
 
 /**
  * Single point that defines one end of a segment, in data space.
@@ -247,27 +246,15 @@ const renderLine = (
 function ReportReferenceLine(props: ReferenceLineSettings): JSX.Element {
   const store = useAppStore();
   if (store != null) {
-    registerInStore<ReferenceLineSettings>(
-      () => ({
-        id: props.id,
-        xAxisId: props.xAxisId,
-        yAxisId: props.yAxisId,
-        ifOverflow: props.ifOverflow,
-        x: props.x,
-        y: props.y,
-        segment: props.segment,
-      }),
-      {
-        add: (next) => store.actions.referenceElements.addLine(next),
-        // The referenceElements slice has no replace action; the change is a
-        // remove of the old settings followed by an add of the new (recharts idiom).
-        replace: (prev, next) => {
-          store.actions.referenceElements.removeLine(prev);
-          store.actions.referenceElements.addLine(next);
-        },
-        remove: (prev) => store.actions.referenceElements.removeLine(prev),
-      },
-    );
+    store.actions.referenceElements.registerLine(() => ({
+      id: props.id,
+      xAxisId: props.xAxisId,
+      yAxisId: props.yAxisId,
+      ifOverflow: props.ifOverflow,
+      x: props.x,
+      y: props.y,
+      segment: props.segment,
+    }));
   }
 
   return null;

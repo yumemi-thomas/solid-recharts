@@ -1,13 +1,11 @@
 // Ported from recharts 3.8.1 src/state/tooltipSlice.ts (commit 7a23854).
 // FULL SOLID-NATIVE REWRITE (no Redux/immer): createStore + draft-first nested
-// setters. Deviations: `DataKey<any>` → `DataKey<unknown>`; the by-reference
-// matching of `replaceTooltipEntrySettings`/`removeTooltipEntrySettings`
-// (recharts `indexOf(prev)`) can't match Solid store proxies, so they match by
-// `settings.graphicalItemId` instead — the same proxy-safe strategy as
-// graphicalItemsSlice (SetTooltipEntrySettings is the sole caller and each
-// graphical item registers exactly one entry, so the id is unique).
+// setters. Deviations: `DataKey<any>` → `DataKey<unknown>`; the entries are what the
+// mounted graphical items register (registry.ts) instead of what recharts'
+// `addTooltipEntrySettings` / `replaceTooltipEntrySettings` / `removeTooltipEntrySettings`
+// write.
 import { createStore } from "solid-js";
-import { createCollectionActions } from "./createCollectionActions";
+import { createRegistry, followRegistry } from "./registry";
 import { toOpaqueArray } from "./opaque";
 import { patched } from "./patched";
 import { TooltipTrigger } from "../chart/types";
@@ -155,13 +153,14 @@ export type KeyboardTooltipActionPayload = {
 };
 
 export interface TooltipActions {
+  /**
+   * Registers a mounted graphical item's tooltip entry (see registry.ts): recharts'
+   * `SetTooltipEntrySettings`. Call it during the item's setup.
+   */
+  registerTooltipEntrySettings(read: () => TooltipPayloadConfiguration | undefined): void;
   addTooltipEntrySettings(payload: TooltipPayloadConfiguration): void;
-  replaceTooltipEntrySettings(payload: {
-    prev: TooltipPayloadConfiguration;
-    next: TooltipPayloadConfiguration;
-  }): void;
-  removeTooltipEntrySettings(payload: TooltipPayloadConfiguration): void;
-  setTooltipSettingsState(payload: TooltipSettingsState): void;
+  /** Registers the settings of a mounted Tooltip (recharts' `SetTooltipSettings`). */
+  registerTooltipSettings(read: () => TooltipSettingsState | undefined): void;
   setActiveMouseOverItemIndex(payload: GraphicalItemTooltipActionPayload): void;
   mouseLeaveChart(): void;
   mouseLeaveItem(): void;
@@ -189,7 +188,34 @@ export function createTooltipSlice(
     return isSynchronised() ? { ...current, ...patch } : patched(current, patch);
   }
 
+  // An entry's `dataDefinedOnItem` (the item's own data, or its per-point payloads) is
+  // replaced wholesale with the entry, so it is stored opaque like the graphical item's
+  // `data` (see opaque.ts) — and both slices must hand out the same raw rows: the
+  // active-point lookup matches a point's `payload` against the tooltip payload by
+  // identity.
+  const withOpaqueData = (entry: TooltipPayloadConfiguration): TooltipPayloadConfiguration =>
+    isReadonlyArray(entry.dataDefinedOnItem) && !Object.isFrozen(entry.dataDefinedOnItem)
+      ? { ...entry, dataDefinedOnItem: toOpaqueArray(entry.dataDefinedOnItem) }
+      : entry;
+
+  // What the mounted graphical items and Tooltips register (registry.ts).
+  const entries = createRegistry<TooltipPayloadConfiguration>({
+    normalize: withOpaqueData,
+    initial: initialState.tooltipItemPayloads,
+  });
+  const settings = createRegistry<TooltipSettingsState>();
+  const followSettings = followRegistry(
+    settings,
+    (s: TooltipState, value: TooltipSettingsState) => {
+      s.settings = value;
+    },
+  );
+
   const [state, setState] = createStore<TooltipState>(
+    (s) => {
+      s.tooltipItemPayloads = entries.values();
+      followSettings(s);
+    },
     {
       itemInteraction: {
         click: { ...initialState.itemInteraction.click },
@@ -201,48 +227,16 @@ export function createTooltipSlice(
       },
       keyboardInteraction: { ...initialState.keyboardInteraction },
       syncInteraction: { ...initialState.syncInteraction },
-      tooltipItemPayloads: [...initialState.tooltipItemPayloads],
+      tooltipItemPayloads: [],
       settings: { ...initialState.settings },
     },
     { shallow: true },
   );
 
-  // Deviation: recharts matches `prev` by reference (`indexOf`). An entry is stored as a
-  // copy when its data is made opaque (below), so the raw `prev` is not always the stored
-  // element. The collection matches by `settings.graphicalItemId` instead, as
-  // graphicalItemsSlice does. Each graphical item registers exactly one entry, so the id
-  // is unique.
-  const entries = createCollectionActions<TooltipPayloadConfiguration>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.tooltipItemPayloads);
-        if (next !== s.tooltipItemPayloads) {
-          s.tooltipItemPayloads = next;
-        }
-      }),
-    (p) => p.settings.graphicalItemId,
-  );
-
-  // An entry's `dataDefinedOnItem` (the item's own data, or its per-point payloads) is
-  // replaced wholesale with the entry, so it is stored opaque like the graphical item's
-  // `data` (see opaque.ts) — and both slices must hand out the same raw rows: the
-  // active-point lookup matches a point's `payload` against the tooltip payload by
-  // identity.
-  const withOpaqueData = (entry: TooltipPayloadConfiguration): TooltipPayloadConfiguration =>
-    isReadonlyArray(entry.dataDefinedOnItem) && !Object.isFrozen(entry.dataDefinedOnItem)
-      ? { ...entry, dataDefinedOnItem: toOpaqueArray(entry.dataDefinedOnItem) }
-      : entry;
-
   const actions: TooltipActions = {
-    addTooltipEntrySettings: (entry) => entries.add(withOpaqueData(entry)),
-    replaceTooltipEntrySettings: ({ prev, next }) =>
-      entries.replace({ prev, next: withOpaqueData(next) }),
-    removeTooltipEntrySettings: entries.remove,
-    setTooltipSettingsState(payload) {
-      setState((s) => {
-        s.settings = payload;
-      });
-    },
+    registerTooltipEntrySettings: entries.register,
+    addTooltipEntrySettings: entries.add,
+    registerTooltipSettings: settings.register,
     setActiveMouseOverItemIndex(payload) {
       // Slice immutability contract (ADR-0002): replace each written interaction
       // node so `state.tooltip.<node>` yields a new reference and the selector

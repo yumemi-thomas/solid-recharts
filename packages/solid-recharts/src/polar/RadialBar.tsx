@@ -1,7 +1,7 @@
 // Ported from recharts 3.11.3 src/polar/RadialBar.tsx.
 //
 // Solid deviations:
-//  - Registration goes through `registerInStore` (matched by id) instead of effect-dispatch components.
+//  - Registration goes through `store.actions.*.register*` (state/registry.ts) instead of effect-dispatch components.
 //  - Element-form shape / activeShape / background are N/A: Solid has no cloneElement.
 //  - The animation starts from the sectors of the selector. The theme and the fill are applied while rendering,
 //    so changing them repaints the same elements.
@@ -123,7 +123,6 @@ import {
 } from "../util/ChartUtils";
 import { interpolate, isNumber, mathSign } from "../util/DataUtils";
 import type { StackSeries } from "../util/stacks/stackTypes";
-import { registerInStore } from "../state/registerInStore";
 
 // Sector props with a string `class` instead of Sector's structured `JSX.ClassValue`: the
 // sector props reach a user `shape`/`activeShape` function and the item event handlers, and
@@ -706,12 +705,10 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
   });
 
   if (store != null) {
-    registerInStore<RadialBarSettings>(() => settings(), {
-      add: (next) => store.actions.graphicalItems.addPolarGraphicalItem(next),
-      replace: (prev, next) =>
-        store.actions.graphicalItems.replacePolarGraphicalItem({ prev, next }),
-      remove: (prev) => store.actions.graphicalItems.removePolarGraphicalItem(prev),
-    });
+    store.actions.graphicalItems.registerPolarGraphicalItem(
+      () => settings(),
+      merge(resolved, { id }),
+    );
   }
 
   // Per-sector <Cell> overrides (collected from children, in data order).

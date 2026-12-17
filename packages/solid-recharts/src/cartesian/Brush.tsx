@@ -8,12 +8,12 @@
 // setDataStartEndIndexes, which re-filters every graphical item's data window.
 //
 // Deviations:
-//  - The React class component becomes signals plus a sync `createEffect`.
+//  - The React class component becomes signals, and its `getDerivedStateFromProps` a writable memo.
 //  - `children` are graphical items instead of a chart: they render under PanoramaContextProvider,
 //    and RootSurface routes them to a nested Surface at the brush rect.
 //  - There is no element form of `traveller` (a Solid element can't be cloned): use the render function.
 //  - Touch moves are listened to on the window, like mouse moves.
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
+import { createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { scalePoint } from "d3-scale";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -36,7 +36,6 @@ import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleThem
 import { useRechartsTheme } from "../theme/RechartsThemeContext";
 import type { RechartsFill } from "../fill/RechartsFill";
 import { splitFill, useFillPaint } from "../fill/fillDefinitions";
-import { unregisterOnCleanup } from "../state/unregisterOnCleanup";
 import { useBrushChartSynchronisation } from "../synchronisation/useChartSynchronisation";
 
 export type BrushTickFormatter = (value: unknown, index: number) => string | number;
@@ -281,6 +280,10 @@ function DefaultTraveller(props: {
   );
 }
 
+/** Traveller pixels pinned by a drag or a data change; `null` follows the stored index. */
+type TravellerPixels = { start: number | null; end: number | null };
+const UNPINNED: TravellerPixels = { start: null, end: null };
+
 export const Brush = (props: BrushProps): JSX.Element => {
   const store = useAppStore();
   const merged = resolveDefaultProps(props, brushDefaultProps);
@@ -320,38 +323,23 @@ export const Brush = (props: BrushProps): JSX.Element => {
   const y = (): number => (merged.y ?? dimensions()?.y ?? 0) + (merged.dy ?? 0);
   const width = (): number => merged.width ?? dimensions()?.width ?? 0;
 
-  // Register brush settings so the offset reserves `height` at the bottom. Two-arg
-  // createEffect (compute → apply): the store write happens in the untracked apply
-  // phase, like the other Set* registration components.
-  createEffect(
-    () => ({
-      x: merged.x,
-      y: merged.y,
-      width: merged.width,
-      height: merged.height,
-      padding: { ...merged.padding },
-    }),
-    (settings) => store?.actions.brush.setBrushSettings(settings),
-  );
-  unregisterOnCleanup(() => store?.actions.brush.setBrushSettings(null));
+  // The brush settings, so the offset reserves `height` at the bottom: registered while mounted
+  // (state/registry.ts), as recharts' `BrushSettingsDispatcher` dispatches them (Brush.tsx:1189-1197).
+  store?.actions.brush.registerBrushSettings(() => ({
+    x: merged.x,
+    y: merged.y,
+    width: merged.width,
+    height: merged.height,
+    padding: { ...merged.padding },
+  }));
 
-  // Sync the controlled indexes into the store, and again after the data changes, because that resets
-  // the stored indexes. The memo compares by value: a drag changes the stored indexes too, and must not
-  // be undone by the props from before.
-  const controlledIndexes = createMemo(
-    () => ({
-      startIndex: merged.startIndex,
-      endIndex: merged.endIndex,
-      chartData: dataState()?.chartData,
-    }),
-    { equals: shallowEqual },
-  );
-  createEffect(controlledIndexes, (next) => {
-    store?.actions.chartData.setDataStartEndIndexes({
-      startIndex: next.startIndex,
-      endIndex: next.endIndex,
-    });
-  });
+  // The controlled indexes: the chartData slice applies them when they change and when the chart data
+  // changes (which resets the stored indexes), as recharts' effect does (Brush.tsx:1135-1143). A drag
+  // writes the stored indexes, and they are not undone until one of those changes again.
+  store?.actions.chartData.registerBrushIndexes(() => ({
+    startIndex: merged.startIndex,
+    endIndex: merged.endIndex,
+  }));
 
   useBrushChartSynchronisation();
 
@@ -388,84 +376,81 @@ export const Brush = (props: BrushProps): JSX.Element => {
 
   // Traveller pixels are derived from the current indexes via the scale, until a drag or
   // the keyboard moves a traveller: then both of them keep their exact pixels.
-  const [overrideStartX, setOverrideStartX] = createSignal<number | null>(null);
-  const [overrideEndX, setOverrideEndX] = createSignal<number | null>(null);
-
+  //
   // Recharts keeps the exact pixel positions reached during a drag, even if the
   // movement did not cross an index boundary (v3.10: the controlled-index trackers are
   // initialised up front, so releasing the mouse no longer snaps the slide back). Its
-  // `getDerivedStateFromProps` re-syncs startX/endX from the indices only when
+  // `getDerivedStateFromProps` (Brush.tsx:677-756) re-syncs startX/endX from the indices only when
   //  1. the data array identity changes,
   //  2. the brush's x / width / travellerWidth change, or
   //  3. a controlled startIndex / endIndex prop changed since the last sync — and then
   //     only while the user is NOT interacting, so a controlled `onChange` round-trip
   //     does not fight an active drag (the pending change applies once it ends).
-  // The effect below is that function, with the previous values held in plain variables.
-  let prevChartData: ChartData | undefined = untrack(data);
+  // The pinned pixels are that function: a writable memo whose previous inputs are held in plain
+  // variables, and which a drag writes.
+  let prevChartData: ChartData | undefined = untrack(() => dataState()?.chartData);
   let prevX = untrack(x);
   let prevWidth = untrack(width);
   let prevTravellerWidth = untrack(() => merged.travellerWidth);
   let prevStartIndexControlled = untrack(() => merged.startIndex);
   let prevEndIndexControlled = untrack(() => merged.endIndex);
-  createEffect(
-    () => ({
-      chartData: data(),
-      x: x(),
-      width: width(),
-      travellerWidth: merged.travellerWidth,
-      startIndexControlled: merged.startIndex,
-      endIndexControlled: merged.endIndex,
-      interacting: isSlideMoving() || isTravellerMoving() || isTravellerFocused() || isTextActive(),
-    }),
-    (next) => {
-      if (next.chartData !== prevChartData) {
-        prevChartData = next.chartData;
-        prevX = next.x;
-        prevWidth = next.width;
-        prevTravellerWidth = next.travellerWidth;
-        prevStartIndexControlled = next.startIndexControlled;
-        prevEndIndexControlled = next.endIndexControlled;
-        // As recharts' createScale: the travellers go where the stored indexes are at this moment. New data has
-        // reset them to the whole range, and controlled indexes, applied again afterwards, do not move the
-        // travellers back (recharts 3.11.3 in Chromium: travellers at both ends, labels at the controlled range).
-        const pinned = untrack(() => {
-          const sc = scale();
-          return sc ? { start: sc(startIndex()) ?? 0, end: sc(endIndex()) ?? 0 } : null;
-        });
-        setOverrideStartX(pinned?.start ?? null);
-        setOverrideEndX(pinned?.end ?? null);
-        return;
+  const [pinned, setPinned] = createSignal<TravellerPixels>((current = UNPINNED) => {
+    const chartData = dataState()?.chartData;
+    const nextX = x();
+    const nextWidth = width();
+    const nextTravellerWidth = merged.travellerWidth;
+    const startIndexControlled = merged.startIndex;
+    const endIndexControlled = merged.endIndex;
+    const interacting =
+      isSlideMoving() || isTravellerMoving() || isTravellerFocused() || isTextActive();
+    if (chartData !== prevChartData) {
+      const firstData = prevChartData == null;
+      const controlledChanged =
+        startIndexControlled !== prevStartIndexControlled ||
+        endIndexControlled !== prevEndIndexControlled;
+      prevChartData = chartData;
+      prevX = nextX;
+      prevWidth = nextWidth;
+      prevTravellerWidth = nextTravellerWidth;
+      prevStartIndexControlled = startIndexControlled;
+      prevEndIndexControlled = endIndexControlled;
+      // As recharts' createScale: the travellers go where the stored indexes are when the Brush
+      // renders the new data. New data resets them to the whole range, and recharts applies the
+      // controlled indexes again only in the effect after that render, which does not move the travellers
+      // back (recharts 3.11.3 in Chromium: travellers at both ends, labels at the controlled range).
+      // The slice applies them in the same flush, so the whole range is computed here. When the Brush
+      // gets its first data with the chart, or its controlled indexes changed with the data, recharts'
+      // effect ran before that render, and the travellers go to the stored indexes.
+      const sc = scale();
+      if (sc == null || chartData == null) {
+        return UNPINNED;
       }
-      if (
-        next.width !== prevWidth ||
-        next.x !== prevX ||
-        next.travellerWidth !== prevTravellerWidth
-      ) {
-        prevX = next.x;
-        prevWidth = next.width;
-        prevTravellerWidth = next.travellerWidth;
-        setOverrideStartX(null);
-        setOverrideEndX(null);
-        return;
-      }
-      if (next.interacting) {
-        return;
-      }
-      if (
-        next.startIndexControlled != null &&
-        next.startIndexControlled !== prevStartIndexControlled
-      ) {
-        prevStartIndexControlled = next.startIndexControlled;
-        setOverrideStartX(null);
-      }
-      if (next.endIndexControlled != null && next.endIndexControlled !== prevEndIndexControlled) {
-        prevEndIndexControlled = next.endIndexControlled;
-        setOverrideEndX(null);
-      }
-    },
-  );
+      return firstData || controlledChanged
+        ? { start: sc(startIndex()) ?? 0, end: sc(endIndex()) ?? 0 }
+        : { start: sc(0) ?? 0, end: sc(chartData.length - 1) ?? 0 };
+    }
+    if (nextWidth !== prevWidth || nextX !== prevX || nextTravellerWidth !== prevTravellerWidth) {
+      prevX = nextX;
+      prevWidth = nextWidth;
+      prevTravellerWidth = nextTravellerWidth;
+      return UNPINNED;
+    }
+    if (interacting) {
+      return current;
+    }
+    let next = current;
+    if (startIndexControlled != null && startIndexControlled !== prevStartIndexControlled) {
+      prevStartIndexControlled = startIndexControlled;
+      next = { ...next, start: null };
+    }
+    if (endIndexControlled != null && endIndexControlled !== prevEndIndexControlled) {
+      prevEndIndexControlled = endIndexControlled;
+      next = { ...next, end: null };
+    }
+    return next;
+  });
   const startX = createMemo<number>(() => {
-    const o = overrideStartX();
+    const o = pinned().start;
     if (o != null) {
       return o;
     }
@@ -473,7 +458,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
     return sc ? (sc(startIndex()) ?? 0) : 0;
   });
   const endX = createMemo<number>(() => {
-    const o = overrideEndX();
+    const o = pinned().end;
     if (o != null) {
       return o;
     }
@@ -502,8 +487,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
   // Pins both travellers, also the one that did not move: once they cross each other, the index
   // that a traveller would be derived from belongs to the other one.
   const moveTravellers = (nextStartX: number, nextEndX: number): void => {
-    setOverrideStartX(nextStartX);
-    setOverrideEndX(nextEndX);
+    setPinned({ start: nextStartX, end: nextEndX });
     onChange(
       getIndex({
         startX: nextStartX,

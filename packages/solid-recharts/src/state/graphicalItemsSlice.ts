@@ -9,11 +9,12 @@
 // stores wrap stored objects in proxies, so a read no longer `===` the raw object
 // the caller passed — reference matching can't work. We match by the required
 // unique `id` instead, which is the items' real identity and gives identical
-// ordering/replacement semantics. (The slice is now a shallow store, which keeps the
-// stored records as-is, but an item is stored as a copy with opaque `data`, so the id
-// match stays.)
-import { createStore } from "solid-js";
-import { createCollectionActions } from "./createCollectionActions";
+// ordering/replacement semantics. (The items are now what the mounted items register,
+// see registry.ts, and an item is stored as a copy with opaque `data`, so the id match
+// stays.)
+import { createMemo } from "solid-js";
+import { createRegistry } from "./registry";
+import type { GraphicalItemDataKeySource } from "./selectors/effectiveDataKeySelectors";
 import { toOpaqueArray } from "./opaque";
 import { ChartData } from "./chartDataSlice";
 import { AxisId } from "./cartesianAxisSlice";
@@ -82,9 +83,23 @@ export type GraphicalItemsState = {
    * All polar graphical items and their settings.
    */
   polarItems: ReadonlyArray<PolarGraphicalItemSettings>;
+  /**
+   * What decides the effective dataKey of each item (its own dataKey and its axis ids), cartesian
+   * items first, read from the item's props. The theme entry of an item depends on the effective
+   * dataKeys of all items, and the settings of an item depend on its theme entry (a Bar registers its
+   * themed `strokeWidth`, as recharts' Bar.tsx:1486-1535), so the theme counts the items from these
+   * and not from the settings, or the settings would be computed from themselves.
+   */
+  dataKeySources: ReadonlyArray<GraphicalItemDataKeySource>;
 };
 
-export const initialGraphicalItemsState: GraphicalItemsState = {
+/** The state a store starts from: the items; their dataKey sources are taken from them. */
+export type GraphicalItemsPreloadedState = Pick<
+  GraphicalItemsState,
+  "cartesianItems" | "polarItems"
+>;
+
+export const initialGraphicalItemsState: GraphicalItemsPreloadedState = {
   cartesianItems: [],
   polarItems: [],
 };
@@ -94,13 +109,30 @@ interface ReplacePayload<T> {
   next: T;
 }
 
+/** What decides the effective dataKey of the item of that id. */
+export type GraphicalItemDataKeySourceWithId = GraphicalItemDataKeySource & {
+  readonly id: GraphicalItemId;
+};
+
 export interface GraphicalItemsActions {
+  /**
+   * Registers an item's settings for as long as the item is mounted (see registry.ts): recharts'
+   * `SetCartesianGraphicalItem`. Call it during the item's setup. `dataKeySource` is read from the
+   * item's props (its getters are tracked where the theme reads them): see
+   * {@link GraphicalItemsState.dataKeySources}.
+   */
+  registerCartesianGraphicalItem(
+    read: () => CartesianGraphicalItemSettings,
+    dataKeySource: GraphicalItemDataKeySourceWithId,
+  ): void;
   addCartesianGraphicalItem(item: CartesianGraphicalItemSettings): void;
   replaceCartesianGraphicalItem(payload: ReplacePayload<CartesianGraphicalItemSettings>): void;
   removeCartesianGraphicalItem(item: CartesianGraphicalItemSettings): void;
-  addPolarGraphicalItem(item: PolarGraphicalItemSettings): void;
-  replacePolarGraphicalItem(payload: ReplacePayload<PolarGraphicalItemSettings>): void;
-  removePolarGraphicalItem(item: PolarGraphicalItemSettings): void;
+  /** recharts' `SetPolarGraphicalItem`; see {@link registerCartesianGraphicalItem}. */
+  registerPolarGraphicalItem(
+    read: () => PolarGraphicalItemSettings,
+    dataKeySource: GraphicalItemDataKeySourceWithId,
+  ): void;
 }
 
 export interface GraphicalItemsSlice {
@@ -108,57 +140,78 @@ export interface GraphicalItemsSlice {
   readonly actions: GraphicalItemsActions;
 }
 
+// An item's own `data` array is replaced wholesale with the item, never edited in place, so it is
+// stored opaque (see opaque.ts): the many scopes that read the series' rows subscribe to the array,
+// not to each row and field.
+const withOpaqueData = <T extends GraphicalItemSettings>(item: T): T =>
+  item.data == null || Object.isFrozen(item.data)
+    ? item
+    : { ...item, data: toOpaqueArray(item.data) };
+
 export function createGraphicalItemsSlice(
-  initialState: GraphicalItemsState = initialGraphicalItemsState,
+  initialState: GraphicalItemsPreloadedState = initialGraphicalItemsState,
 ): GraphicalItemsSlice {
-  const [state, setState] = createStore<GraphicalItemsState>(
-    {
-      cartesianItems: [...initialState.cartesianItems],
-      polarItems: [...initialState.polarItems],
+  // The items are what the mounted items register (registry.ts); each array is a new reference when
+  // one item changes, as the slice immutability contract (ADR-0002) requires.
+  const cartesian = createRegistry<CartesianGraphicalItemSettings>({
+    keyOf: (item) => item.id,
+    normalize: withOpaqueData,
+    initial: initialState.cartesianItems,
+  });
+  const polar = createRegistry<PolarGraphicalItemSettings>({
+    keyOf: (item) => item.id,
+    normalize: withOpaqueData,
+    initial: initialState.polarItems,
+  });
+
+  // Registered beside the items, so in the same order; an item added by hand is its own source.
+  const sourceOptions = { keyOf: (source: GraphicalItemDataKeySourceWithId) => source.id };
+  const cartesianSources = createRegistry<GraphicalItemDataKeySourceWithId>({
+    ...sourceOptions,
+    initial: initialState.cartesianItems,
+  });
+  const polarSources = createRegistry<GraphicalItemDataKeySourceWithId>({
+    ...sourceOptions,
+    initial: initialState.polarItems,
+  });
+  const dataKeySources = createMemo((): ReadonlyArray<GraphicalItemDataKeySource> => [
+    ...cartesianSources.values(),
+    ...polarSources.values(),
+  ]);
+
+  const state: GraphicalItemsState = {
+    get cartesianItems() {
+      return cartesian.values();
     },
-    { shallow: true },
-  );
-
-  // State arrays are typed ReadonlyArray (immutable external API); the collection
-  // actions reassign the whole array rather than mutate in place (see ADR-0002).
-  const cartesian = createCollectionActions<CartesianGraphicalItemSettings>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.cartesianItems);
-        if (next !== s.cartesianItems) {
-          s.cartesianItems = next;
-        }
-      }),
-    (it) => it.id,
-  );
-  const polar = createCollectionActions<PolarGraphicalItemSettings>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.polarItems);
-        if (next !== s.polarItems) {
-          s.polarItems = next;
-        }
-      }),
-    (it) => it.id,
-  );
-
-  // An item's own `data` array is replaced wholesale with the item, never edited in
-  // place, so it is stored opaque (see opaque.ts): the many scopes that read the
-  // series' rows subscribe to the array, not to each row and field.
-  const withOpaqueData = <T extends GraphicalItemSettings>(item: T): T =>
-    item.data == null || Object.isFrozen(item.data)
-      ? item
-      : { ...item, data: toOpaqueArray(item.data) };
+    get polarItems() {
+      return polar.values();
+    },
+    get dataKeySources() {
+      return dataKeySources();
+    },
+  };
 
   const actions: GraphicalItemsActions = {
-    addCartesianGraphicalItem: (item) => cartesian.add(withOpaqueData(item)),
-    replaceCartesianGraphicalItem: ({ prev, next }) =>
-      cartesian.replace({ prev, next: withOpaqueData(next) }),
-    removeCartesianGraphicalItem: cartesian.remove,
-    addPolarGraphicalItem: (item) => polar.add(withOpaqueData(item)),
-    replacePolarGraphicalItem: ({ prev, next }) =>
-      polar.replace({ prev, next: withOpaqueData(next) }),
-    removePolarGraphicalItem: polar.remove,
+    registerCartesianGraphicalItem: (read, source) => {
+      cartesian.register(read);
+      cartesianSources.register(() => source);
+    },
+    addCartesianGraphicalItem: (item) => {
+      cartesian.add(item);
+      cartesianSources.add(item);
+    },
+    replaceCartesianGraphicalItem: ({ prev, next }) => {
+      cartesian.replace(prev, next);
+      cartesianSources.replace(prev, next);
+    },
+    removeCartesianGraphicalItem: (item) => {
+      cartesian.remove(item);
+      cartesianSources.remove(item);
+    },
+    registerPolarGraphicalItem: (read, source) => {
+      polar.register(read);
+      polarSources.register(() => source);
+    },
   };
 
   return { state, actions };

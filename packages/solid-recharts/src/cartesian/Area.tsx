@@ -1,6 +1,6 @@
 // Ported from recharts 3.11.3 src/cartesian/Area.tsx.
 //
-// Solid deviations: effect-dispatch registration components → `registerInStore` (Line idiom);
+// Solid deviations: effect-dispatch registration components → `store.actions.*.register*` (state/registry.ts) (Line idiom);
 // React `useRef` prev-frame state → plain `{ current }` MutableRef objects driven
 // by AnimatedItems/useAnimationStartSnapshot.
 import { createMemo, merge, omit, Show } from "solid-js";
@@ -95,7 +95,6 @@ import { interpolate, isNan, isNullish, isNumber } from "../util/DataUtils";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { StackId } from "../util/ChartUtils";
 import { StackDataPoint } from "../util/stacks/stackTypes";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 import { AreaRevealShape, type AreaRevealShapeProps } from "./AreaRevealShape";
 
@@ -499,7 +498,8 @@ export const Area = <DataPointType = Record<string, unknown>, DataValueType = un
     },
   });
   const rechartsTheme = useRechartsTheme();
-  const effectiveDataKey = useEffectiveDataKey({
+  // What decides the effective dataKey, from the props alone (GraphicalItemsState.dataKeySources).
+  const dataKeySource = {
     get dataKey() {
       return outsideProps.dataKey;
     },
@@ -509,7 +509,8 @@ export const Area = <DataPointType = Record<string, unknown>, DataValueType = un
     get yAxisId() {
       return outsideProps.yAxisId ?? areaDefaultProps.yAxisId;
     },
-  });
+  };
+  const effectiveDataKey = useEffectiveDataKey(dataKeySource);
   const themeSelector = useGraphicalItemIdentity(effectiveDataKey, outsideProps);
   const themeFillObject = useGraphicalItemThemeFill(effectiveDataKey, outsideProps);
   const fillObject = createMemo(() => splitFill(props.fill).fillObject ?? themeFillObject());
@@ -566,7 +567,7 @@ export const Area = <DataPointType = Record<string, unknown>, DataValueType = un
   const id = useUniqueId("recharts-area", () => props.id);
 
   if (store != null) {
-    registerInStore<AreaSettings>(
+    store.actions.graphicalItems.registerCartesianGraphicalItem(
       () => ({
         id,
         type: "area",
@@ -584,12 +585,7 @@ export const Area = <DataPointType = Record<string, unknown>, DataValueType = un
         connectNulls: merged.connectNulls,
         baseValue: merged.baseValue,
       }),
-      {
-        add: (next) => store.actions.graphicalItems.addCartesianGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replaceCartesianGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removeCartesianGraphicalItem(prev),
-      },
+      merge(dataKeySource, { id }),
     );
   }
 

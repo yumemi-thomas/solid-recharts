@@ -25,9 +25,10 @@ const solidRules: DummyRuleMap = {
   "solid/components-return-once": "error",
   "solid/no-destructure": "error",
   "solid/prefer-for": "error",
-  // `registerInStore` / `collectCells` take reactive thunks (their compute runs in a
-  // tracking scope), so signals and props may be read inside the function they receive.
-  "solid/reactivity": ["error", { customReactiveFunctions: ["registerInStore", "collectCells"] }],
+  // The registrations of the store (`store.actions.*.register*`, src/state/registry.ts) and
+  // `collectCells` take reactive thunks (each is read in a memo), so signals and props may be
+  // read inside the function they receive.
+  "solid/reactivity": ["error", { customReactiveFunctions: ["register*", "collectCells"] }],
   "solid/event-handlers": "error",
   "solid/imports": "error",
   "solid/style-prop": "error",

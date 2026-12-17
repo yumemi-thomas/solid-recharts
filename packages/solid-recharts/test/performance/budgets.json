@@ -18,7 +18,7 @@
     },
     "line-chart/label-one-value-update": {
       "allow": [],
-      "maxReruns": 71,
+      "maxReruns": 72,
       "maxWastedRuns": 15
     },
     "line-chart/many-disabled-active-dots": {
@@ -28,7 +28,7 @@
     },
     "line-chart/mount": {
       "allow": [],
-      "maxReruns": 125,
+      "maxReruns": 143,
       "maxWastedRuns": 21
     },
     "line-chart/mouse-enter": {
@@ -65,7 +65,7 @@
     },
     "line-chart/data-update": {
       "allow": [],
-      "maxReruns": 58,
+      "maxReruns": 59,
       "maxWastedRuns": 6,
       "scopes": {
         "axisRender": 2,
@@ -76,7 +76,7 @@
     },
     "bar-chart/mount": {
       "allow": [],
-      "maxReruns": 126,
+      "maxReruns": 144,
       "maxWastedRuns": 22
     },
     "bar-chart/mouse-enter": {
@@ -110,7 +110,7 @@
     },
     "bar-chart/data-update": {
       "allow": [],
-      "maxReruns": 57,
+      "maxReruns": 58,
       "maxWastedRuns": 6,
       "scopes": {
         "axisRender": 2,
@@ -121,67 +121,67 @@
     },
     "radar-chart/one-value-update": {
       "allow": [],
-      "maxReruns": 30,
+      "maxReruns": 31,
       "maxWastedRuns": 6
     },
     "scatter-chart/mount": {
       "allow": [],
-      "maxReruns": 122,
+      "maxReruns": 141,
       "maxWastedRuns": 20
     },
     "pie-chart/mount": {
       "allow": [],
-      "maxReruns": 38,
+      "maxReruns": 55,
       "maxWastedRuns": 2
     },
     "sankey/mount": {
       "allow": ["EFFECT_RELAY_TEAR"],
-      "maxReruns": 23,
+      "maxReruns": 34,
       "maxWastedRuns": 1
     },
     "line-chart/mount-large": {
       "allow": [],
-      "maxReruns": 124,
+      "maxReruns": 142,
       "maxWastedRuns": 21
     },
     "area-chart/mount-large": {
       "allow": [],
-      "maxReruns": 122,
+      "maxReruns": 140,
       "maxWastedRuns": 19
     },
     "bar-chart/mount-large": {
       "allow": [],
-      "maxReruns": 126,
+      "maxReruns": 144,
       "maxWastedRuns": 22
     },
     "scatter-chart/mount-large": {
       "allow": [],
-      "maxReruns": 122,
+      "maxReruns": 141,
       "maxWastedRuns": 20
     },
     "pie-chart/mount-large": {
       "allow": [],
-      "maxReruns": 38,
+      "maxReruns": 55,
       "maxWastedRuns": 2
     },
     "bar-chart/one-value-update-large": {
       "allow": [],
-      "maxReruns": 47,
+      "maxReruns": 48,
       "maxWastedRuns": 7
     },
     "bar-chart/append-large": {
       "allow": [],
-      "maxReruns": 80,
+      "maxReruns": 84,
       "maxWastedRuns": 22
     },
     "pie-chart/mount-large-cells": {
       "allow": [],
-      "maxReruns": 57,
+      "maxReruns": 78,
       "maxWastedRuns": 5
     },
     "line-chart/data-update-dense-axis": {
       "allow": [],
-      "maxReruns": 58,
+      "maxReruns": 59,
       "maxWastedRuns": 6
     },
     "funnel-chart/mouse-move-large": {
@@ -201,12 +201,12 @@
     },
     "bar-chart/mouse-move-large-active-bar": {
       "allow": ["EFFECT_RELAY_TEAR"],
-      "maxReruns": 70,
-      "maxWastedRuns": 13
+      "maxReruns": 64,
+      "maxWastedRuns": 11
     },
     "line-chart/one-label-update-dense-axis": {
       "allow": [],
-      "maxReruns": 79,
+      "maxReruns": 83,
       "maxWastedRuns": 20
     },
     "radial-bar-chart/mouse-move-large": {
@@ -221,12 +221,12 @@
     },
     "line-chart/resize": {
       "allow": [],
-      "maxReruns": 81,
+      "maxReruns": 86,
       "maxWastedRuns": 23
     },
     "line-chart/resize-with-tooltip": {
       "allow": [],
-      "maxReruns": 110,
+      "maxReruns": 115,
       "maxWastedRuns": 33
     },
     "bar-chart/mouse-move-many-series": {

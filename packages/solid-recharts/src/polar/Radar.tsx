@@ -1,7 +1,7 @@
 // Ported from recharts 3.11.3 src/polar/Radar.tsx.
 //
 // Solid deviations:
-//  - Registration goes through `registerInStore` (matched by id) instead of effect-dispatch components.
+//  - Registration goes through `store.actions.*.register*` (state/registry.ts) instead of effect-dispatch components.
 //  - Element-form shape / dot / activeDot are N/A: Solid has no cloneElement.
 import { type Accessor, createEffect, createMemo, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -34,7 +34,6 @@ import {
   LabelListFromLabelProp,
 } from "../component/LabelList";
 import { selectRadarPoints } from "../state/selectors/radarSelectors";
-import { RadarSettings } from "../state/types/RadarSettings";
 import { ChartData } from "../state/chartDataSlice";
 import {
   ActiveDotType,
@@ -55,7 +54,6 @@ import type { AxisRange } from "../state/selectors/axisSelectors";
 import { SetPolarLegendPayload } from "../state/SetLegendPayload";
 import { LegendPayload } from "../component/DefaultLegendContent";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
-import { registerInStore } from "../state/registerInStore";
 import type { RechartsFill } from "../fill/RechartsFill";
 import {
   FillObjectDefinition,
@@ -424,7 +422,7 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
   const id = useUniqueId("recharts-radar", () => props.id);
 
   if (store != null) {
-    registerInStore<RadarSettings>(
+    store.actions.graphicalItems.registerPolarGraphicalItem(
       () => ({
         id,
         type: "radar",
@@ -435,12 +433,7 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
         angleAxisId: merged.angleAxisId,
         radiusAxisId: merged.radiusAxisId,
       }),
-      {
-        add: (next) => store.actions.graphicalItems.addPolarGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replacePolarGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removePolarGraphicalItem(prev),
-      },
+      merge(resolved, { id }),
     );
   }
 

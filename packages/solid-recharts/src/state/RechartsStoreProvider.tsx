@@ -12,11 +12,11 @@ import { untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { RechartsStoreContext } from "./RechartsStoreContext";
 import { registerSharedSelectorOwner } from "./hooks";
-import { createRechartsStore, type RechartsRootState } from "./store";
+import { createRechartsStore, type RechartsPreloadedState } from "./store";
 
 export interface RechartsStoreProviderProps {
   children: JSX.Element;
-  preloadedState?: Partial<RechartsRootState>;
+  preloadedState?: RechartsPreloadedState;
 }
 
 export function RechartsStoreProvider(props: RechartsStoreProviderProps): JSX.Element {

@@ -13,7 +13,6 @@ import { AxisId } from "../cartesianAxisSlice";
 import { selectChartLayout } from "../../context/chartLayoutContext";
 import { createSelector } from "../createSelector";
 import { arrayContentsAreEqualCheck } from "./arrayEqualityCheck";
-import { selectAllUnfilteredGraphicalItems } from "./graphicalItemSelectors";
 import { AllAxisTypes } from "./selectTooltipAxisType";
 
 /**
@@ -103,14 +102,15 @@ export function selectEffectiveDataKey(
  * Items that do not have any effective dataKey are skipped.
  *
  * The keys are read in the (tracked) input selector: the axis maps keep their reference
- * when an axis changes, so they cannot be inputs themselves (ADR-0002).
+ * when an axis changes, so they cannot be inputs themselves (ADR-0002). They are read from the
+ * items' dataKey sources, not from their settings: see `GraphicalItemsState.dataKeySources`.
  */
 export const selectAllEffectiveGraphicalItemDataKeys: (
   state: RechartsRootState,
 ) => ReadonlyArray<DataKey<unknown>> = createSelector(
   [
     (state: RechartsRootState): ReadonlyArray<DataKey<unknown>> =>
-      selectAllUnfilteredGraphicalItems(state)
+      state.graphicalItems.dataKeySources
         .map((item) => selectEffectiveDataKey(state, item))
         .filter(isNotNil),
   ],

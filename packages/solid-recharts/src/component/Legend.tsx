@@ -3,13 +3,13 @@
 // MINIMAL PORT — renders the legend into the wrapper via a Portal, dispatches the
 // legend settings + measured size into the store, and positions the wrapper div.
 // A `content` element renders as it is, without the injected props. Solid deviations: createPortal →
-// `<Portal mount>`; useLayoutEffect dispatches → createEffect; hooks return
+// `<Portal mount>`; useLayoutEffect dispatches → registrations (state/registry.ts); hooks return
 // accessors; `className`→`class`, React CSSProperties → JSX.CSSProperties.
 //
 // The size dispatcher is mounted only while the legend reports its size (3.10.1
 // src/component/Legend.tsx:304-305, 376), so a reactive `position`/`portal` moves it
 // in and out and the size is reset to 0 whenever it unmounts (:251-255).
-import { createEffect, createMemo, Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { JSX, Portal } from "@solidjs/web";
 import {
   ContentType,
@@ -36,7 +36,6 @@ import {
 import { cartesianPositionToCSSTranslate } from "../cartesian/cartesianPositionToCSSTranslate";
 import { selectLegendArea } from "../state/selectors/selectLegendArea";
 import { selectChartViewBox } from "../state/selectors/selectChartOffsetInternal";
-import { unregisterOnCleanup } from "../state/unregisterOnCleanup";
 import type { RechartsRootState } from "../state/store";
 import type { CartesianLayout, Size } from "../util/types";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
@@ -112,13 +111,9 @@ function getWidthOrHeight(
 // portal), so the plot area stops reserving room for it.
 function LegendSizeDispatcher(props: Size): JSX.Element {
   const store = useAppStore();
-  createEffect(
-    () => ({ width: props.width, height: props.height }),
-    (size) => {
-      store?.actions.legend.setLegendSize(size);
-    },
-  );
-  unregisterOnCleanup(() => store?.actions.legend.setLegendSize({ width: 0, height: 0 }));
+  // Registered while mounted (state/registry.ts): the slice follows the measured size in the same
+  // flush, and goes back to 0 once no dispatcher is left, as the cleanup of recharts' effect.
+  store?.actions.legend.registerLegendSize(() => ({ width: props.width, height: props.height }));
   return null;
 }
 
@@ -227,20 +222,16 @@ export const Legend = (props: LegendProps): JSX.Element => {
     },
   });
 
-  // Push the legend settings into the store (drives the offset's legend space).
-  createEffect(
-    () => ({
-      align: merged.align,
-      layout: layout(),
-      verticalAlign: merged.verticalAlign,
-      itemSorter: merged.itemSorter,
-      position: position(),
-      offset: offset(),
-    }),
-    (settings) => {
-      store?.actions.legend.setLegendSettings(settings);
-    },
-  );
+  // The legend settings drive the offset's legend space: registered while mounted
+  // (state/registry.ts), as recharts' `LegendSettingsDispatcher` dispatches them.
+  store?.actions.legend.registerLegendSettings(() => ({
+    align: merged.align,
+    layout: layout(),
+    verticalAlign: merged.verticalAlign,
+    itemSorter: merged.itemSorter,
+    position: position(),
+    offset: offset(),
+  }));
 
   // The measured size is only reported for an outside position and when no portal is
   // supplied from props (nothing needs it otherwise), matching recharts.

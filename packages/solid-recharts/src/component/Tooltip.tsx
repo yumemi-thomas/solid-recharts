@@ -5,10 +5,10 @@
 // (useTooltipChartSynchronisation), per-entry custom `content` ELEMENT cloning
 // (React.cloneElement has no Solid equivalent — a function `content` is supported,
 // an element `content` is rendered as-is without prop injection). Solid
-// deviations: the settings-dispatch useEffect →
-// createEffect; React `createPortal` → `<Portal mount>`; selectors are read via
+// deviations: the settings-dispatch useEffect → a registration (state/registry.ts);
+// React `createPortal` → `<Portal mount>`; selectors are read via
 // useAppSelector accessors.
-import { createEffect, createMemo, Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { JSX, Portal } from "@solidjs/web";
 import {
   DefaultTooltipContent,
@@ -163,20 +163,15 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
   const defaultIndexAsString = (): TooltipIndex | undefined =>
     typeof merged.defaultIndex === "number" ? String(merged.defaultIndex) : merged.defaultIndex;
 
-  // Push the Tooltip's settings into the store so the interaction selectors can
-  // read shared/trigger/axisId/active/defaultIndex.
-  createEffect(
-    () => ({
-      shared: merged.shared,
-      trigger: merged.trigger,
-      axisId: merged.axisId,
-      active: merged.active,
-      defaultIndex: defaultIndexAsString(),
-    }),
-    (settings) => {
-      store?.actions.tooltip.setTooltipSettingsState(settings);
-    },
-  );
+  // The Tooltip's settings, which the interaction selectors read (shared/trigger/axisId/active/
+  // defaultIndex): registered while mounted (state/registry.ts), as recharts' `SetTooltipSettings`.
+  store?.actions.tooltip.registerTooltipSettings(() => ({
+    shared: merged.shared,
+    trigger: merged.trigger,
+    axisId: merged.axisId,
+    active: merged.active,
+    defaultIndex: defaultIndexAsString(),
+  }));
 
   const tooltipEventType = useAppSelector((state) => selectTooltipEventType(state, merged.shared));
   const activeState = useAppSelector(

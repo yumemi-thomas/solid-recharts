@@ -10,6 +10,7 @@
 // whole, so the store is shallow.
 import { createStore } from "solid-js";
 import { patched } from "./patched";
+import { createRegistry, followRegistry } from "./registry";
 
 export type PolarChartOptions = {
   cx: number | string;
@@ -23,7 +24,11 @@ export type PolarChartOptions = {
 export type PolarChartState = PolarChartOptions | null;
 
 export interface PolarOptionsActions {
-  updatePolarOptions(payload: PolarChartOptions): void;
+  /**
+   * Registers the polar props of the mounted chart root (see registry.ts): recharts'
+   * `ReportPolarOptions`. Call it during setup.
+   */
+  registerPolarOptions(read: () => PolarChartOptions | undefined): void;
 }
 
 export interface PolarOptionsSlice {
@@ -32,30 +37,33 @@ export interface PolarOptionsSlice {
   readonly actions: PolarOptionsActions;
 }
 
+function applyPolarOptions(s: { current: PolarChartState }, payload: PolarChartOptions): void {
+  const prev = s.current;
+  if (prev === null) {
+    s.current = payload;
+    return;
+  }
+  s.current = patched(prev, {
+    startAngle: payload.startAngle,
+    endAngle: payload.endAngle,
+    cx: payload.cx,
+    cy: payload.cy,
+    innerRadius: payload.innerRadius,
+    outerRadius: payload.outerRadius,
+  });
+}
+
 export function createPolarOptionsSlice(initialState: PolarChartState = null): PolarOptionsSlice {
-  const [state, setState] = createStore<{ current: PolarChartState }>(
+  const options = createRegistry<PolarChartOptions>();
+  const follow = followRegistry(options, applyPolarOptions);
+  const [state] = createStore<{ current: PolarChartState }>(
+    (s) => follow(s),
     { current: initialState },
     { shallow: true },
   );
 
   const actions: PolarOptionsActions = {
-    updatePolarOptions(payload) {
-      setState((s) => {
-        const prev = s.current;
-        if (prev === null) {
-          s.current = payload;
-          return;
-        }
-        s.current = patched(prev, {
-          startAngle: payload.startAngle,
-          endAngle: payload.endAngle,
-          cx: payload.cx,
-          cy: payload.cy,
-          innerRadius: payload.innerRadius,
-          outerRadius: payload.outerRadius,
-        });
-      });
-    },
+    registerPolarOptions: options.register,
   };
 
   return { state, actions };

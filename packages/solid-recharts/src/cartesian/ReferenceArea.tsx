@@ -38,7 +38,6 @@ import type { RechartsFill } from "../fill/RechartsFill";
 import { splitFill, useFillPaint } from "../fill/fillDefinitions";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
-import { registerInStore } from "../state/registerInStore";
 
 type ReferenceCoordinateValue = number | string;
 
@@ -148,27 +147,16 @@ const renderRect = (option: ReferenceAreaProps["shape"], props: RectangleProps):
 function ReportReferenceArea(props: ReferenceAreaSettings): JSX.Element {
   const store = useAppStore();
   if (store != null) {
-    registerInStore<ReferenceAreaSettings>(
-      () => ({
-        id: props.id,
-        xAxisId: props.xAxisId,
-        yAxisId: props.yAxisId,
-        ifOverflow: props.ifOverflow,
-        x1: props.x1,
-        x2: props.x2,
-        y1: props.y1,
-        y2: props.y2,
-      }),
-      {
-        add: (next) => store.actions.referenceElements.addArea(next),
-        // No replace action on the slice; a change is remove-then-add (recharts idiom).
-        replace: (prev, next) => {
-          store.actions.referenceElements.removeArea(prev);
-          store.actions.referenceElements.addArea(next);
-        },
-        remove: (prev) => store.actions.referenceElements.removeArea(prev),
-      },
-    );
+    store.actions.referenceElements.registerArea(() => ({
+      id: props.id,
+      xAxisId: props.xAxisId,
+      yAxisId: props.yAxisId,
+      ifOverflow: props.ifOverflow,
+      x1: props.x1,
+      x2: props.x2,
+      y1: props.y1,
+      y2: props.y2,
+    }));
   }
 
   return null;

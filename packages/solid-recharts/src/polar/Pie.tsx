@@ -1,7 +1,7 @@
 // Ported from recharts 3.11.3 src/polar/Pie.tsx.
 //
 // Solid deviations:
-//  - Registration goes through `registerInStore` (matched by id) instead of effect-dispatch components.
+//  - Registration goes through `store.actions.*.register*` (state/registry.ts) instead of effect-dispatch components.
 //  - Element-form shape / activeShape / inactiveShape / label / labelLine are N/A: Solid has no cloneElement.
 //    The function, object and boolean forms are supported.
 //  - The root Layer always renders, but the zIndex portal mounts only when there are sectors.
@@ -110,7 +110,6 @@ import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 import { getMaxRadius, polarToCartesian } from "../util/PolarUtils";
 import { getPercentValue, interpolate, isNumber, isNumOrStr, mathSign } from "../util/DataUtils";
 import { getValueByDataKey } from "../util/ChartUtils";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 import { PolarLabelContextProvider } from "../component/Label";
 
@@ -947,7 +946,7 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   });
 
   if (store != null) {
-    registerInStore<PieSettings>(
+    store.actions.graphicalItems.registerPolarGraphicalItem(
       () => ({
         id,
         type: "pie",
@@ -974,10 +973,16 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
         presentationProps: sectorPresentationProps(),
       }),
       {
-        add: (next) => store.actions.graphicalItems.addPolarGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replacePolarGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removePolarGraphicalItem(prev),
+        id,
+        get dataKey() {
+          return merged.dataKey;
+        },
+        get angleAxisId() {
+          return merged.angleAxisId ?? 0;
+        },
+        get radiusAxisId() {
+          return merged.radiusAxisId ?? 0;
+        },
       },
     );
   }

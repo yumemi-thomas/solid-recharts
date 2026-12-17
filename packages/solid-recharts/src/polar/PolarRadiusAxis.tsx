@@ -1,6 +1,6 @@
 // Ported from recharts 3.11.3 src/polar/PolarRadiusAxis.tsx.
 //
-// Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
+// Solid deviations: registration goes through `store.actions.*.register*` (state/registry.ts); a custom `tick` is a function, not an element.
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
 import { shallowEqual } from "../util/ShallowEqual";
 import { createMemo, For, Show } from "solid-js";
@@ -47,7 +47,6 @@ import {
   type PolarAxisSvgAttributes,
   pickPolarAxisSvgProps,
 } from "./PolarAngleAxis";
-import { registerInStore } from "../state/registerInStore";
 import { getClassFromUnknown } from "../util/getClassFromUnknown";
 
 export type TickOrientation = "left" | "right" | "middle";
@@ -271,42 +270,34 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
   );
   const axisProps = createMemo(() => pickPolarAxisSvgProps(propsWithTheme()));
   if (store != null) {
-    registerInStore<RadiusAxisSettings>(
-      (): RadiusAxisSettings | undefined => {
-        const evaluatedType = getAxisTypeBasedOnLayout(layout(), "radiusAxis", merged.type);
-        if (evaluatedType == null) {
-          return undefined;
-        }
-        return {
-          id: merged.radiusAxisId,
-          scale: merged.scale,
-          type: evaluatedType,
-          dataKey: merged.dataKey,
-          unit: undefined,
-          name: merged.name,
-          allowDuplicatedCategory: merged.allowDuplicatedCategory,
-          allowDataOverflow: merged.allowDataOverflow,
-          reversed: merged.reversed,
-          includeHidden: merged.includeHidden,
-          domain: merged.domain,
-          allowDecimals: merged.allowDecimals,
-          tickCount: merged.tickCount,
-          ticks: merged.ticks,
-          // DEVIATION: the settings slice shares the cartesian tick renderer type,
-          // so a polar function-form renderer is recorded as `true` (presence only —
-          // the renderer itself stays local to this component's render; no selector
-          // reads the function back out of the store).
-          tick: typeof merged.tick === "function" ? true : merged.tick,
-          niceTicks: merged.niceTicks,
-        };
-      },
-      {
-        // addRadiusAxis overwrites by id, so it doubles as replace-on-change.
-        add: (next) => store.actions.polarAxis.addRadiusAxis(next),
-        replace: (_prev, next) => store.actions.polarAxis.addRadiusAxis(next),
-        remove: (prev) => store.actions.polarAxis.removeRadiusAxis(prev),
-      },
-    );
+    store.actions.polarAxis.registerRadiusAxis((): RadiusAxisSettings | undefined => {
+      const evaluatedType = getAxisTypeBasedOnLayout(layout(), "radiusAxis", merged.type);
+      if (evaluatedType == null) {
+        return undefined;
+      }
+      return {
+        id: merged.radiusAxisId,
+        scale: merged.scale,
+        type: evaluatedType,
+        dataKey: merged.dataKey,
+        unit: undefined,
+        name: merged.name,
+        allowDuplicatedCategory: merged.allowDuplicatedCategory,
+        allowDataOverflow: merged.allowDataOverflow,
+        reversed: merged.reversed,
+        includeHidden: merged.includeHidden,
+        domain: merged.domain,
+        allowDecimals: merged.allowDecimals,
+        tickCount: merged.tickCount,
+        ticks: merged.ticks,
+        // DEVIATION: the settings slice shares the cartesian tick renderer type,
+        // so a polar function-form renderer is recorded as `true` (presence only —
+        // the renderer itself stays local to this component's render; no selector
+        // reads the function back out of the store).
+        tick: typeof merged.tick === "function" ? true : merged.tick,
+        niceTicks: merged.niceTicks,
+      };
+    });
   }
 
   const viewBox = useAppSelector(selectPolarViewBox);

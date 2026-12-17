@@ -8,6 +8,7 @@ import { createStore } from "solid-js";
 import { TickItem } from "../util/types";
 import { areRenderedTicksEqual } from "../util/propsAreEqual";
 import { AxisId } from "./cartesianAxisSlice";
+import { createRegistry } from "./registry";
 
 type RenderedTicksAxisState = {
   [axisId: AxisId]: ReadonlyArray<TickItem>;
@@ -23,13 +24,19 @@ export const initialRenderedTicksState: RenderedTicksState = {
   yAxis: {},
 };
 
+/** The ticks an axis renders, as its `RenderedTicksReporter` reports them. */
+export type RenderedTicksEntry = {
+  axisType: "xAxis" | "yAxis";
+  axisId: AxisId;
+  ticks: ReadonlyArray<TickItem>;
+};
+
 export interface RenderedTicksActions {
-  setRenderedTicks(payload: {
-    axisType: "xAxis" | "yAxis";
-    axisId: AxisId;
-    ticks: ReadonlyArray<TickItem>;
-  }): void;
-  removeRenderedTicks(payload: { axisType: "xAxis" | "yAxis"; axisId: AxisId }): void;
+  /**
+   * Registers the ticks a mounted axis renders (see registry.ts): recharts' `RenderedTicksReporter`,
+   * whose cleanup removes them when the axis unmounts or changes its id. Call it during setup.
+   */
+  registerRenderedTicks(read: () => RenderedTicksEntry | undefined): void;
 }
 
 export interface RenderedTicksSlice {
@@ -37,28 +44,39 @@ export interface RenderedTicksSlice {
   readonly actions: RenderedTicksActions;
 }
 
+function applyTicks(s: RenderedTicksState, { axisType, axisId, ticks }: RenderedTicksEntry): void {
+  if (!areRenderedTicksEqual(s[axisType][axisId], ticks)) {
+    s[axisType][axisId] = ticks;
+  }
+}
+
 export function createRenderedTicksSlice(
   initialState: RenderedTicksState = initialRenderedTicksState,
 ): RenderedTicksSlice {
-  const [state, setState] = createStore<RenderedTicksState>({
-    xAxis: { ...initialState.xAxis },
-    yAxis: { ...initialState.yAxis },
-  });
+  const reported = createRegistry<RenderedTicksEntry>();
+  // The axes whose ticks the registry wrote, so that the ticks of an axis that left are removed.
+  let written: ReadonlyArray<RenderedTicksEntry> = [];
+  const [state] = createStore<RenderedTicksState>(
+    (s) => {
+      const entries = reported.values();
+      for (const entry of entries) {
+        applyTicks(s, entry);
+      }
+      for (const { axisType, axisId } of written) {
+        if (!entries.some((entry) => entry.axisType === axisType && entry.axisId === axisId)) {
+          delete s[axisType][axisId];
+        }
+      }
+      written = entries;
+    },
+    {
+      xAxis: { ...initialState.xAxis },
+      yAxis: { ...initialState.yAxis },
+    },
+  );
 
   const actions: RenderedTicksActions = {
-    setRenderedTicks({ axisType, axisId, ticks }) {
-      setState((s) => {
-        if (areRenderedTicksEqual(s[axisType][axisId], ticks)) {
-          return;
-        }
-        s[axisType][axisId] = ticks;
-      });
-    },
-    removeRenderedTicks({ axisType, axisId }) {
-      setState((s) => {
-        delete s[axisType][axisId];
-      });
-    },
+    registerRenderedTicks: reported.register,
   };
 
   return { state, actions };

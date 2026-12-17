@@ -120,7 +120,6 @@ import { getCateCoordinateOfLine, getTooltipNameProp, getValueByDataKey } from "
 import { getLinearRegression, interpolate, isNan, isNullish, isNumOrStr } from "../util/DataUtils";
 import { BaseAxisWithScale, implicitZAxis, ZAxisWithScale } from "../state/selectors/axisSelectors";
 import type { Formatter, ValueType } from "../component/DefaultTooltipContent";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 
 export interface ScatterPointNode {
@@ -627,7 +626,8 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
       return splitFill(props.fill).color;
     },
   });
-  const effectiveDataKey = useEffectiveDataKey({
+  // What decides the effective dataKey, from the props alone (GraphicalItemsState.dataKeySources).
+  const dataKeySource = {
     get dataKey() {
       return outsideProps.dataKey;
     },
@@ -637,7 +637,8 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
     get yAxisId() {
       return outsideProps.yAxisId ?? scatterDefaultProps.yAxisId;
     },
-  });
+  };
+  const effectiveDataKey = useEffectiveDataKey(dataKeySource);
   const themeSelector = useGraphicalItemIdentity(effectiveDataKey, outsideProps);
   const themeFillObject = useGraphicalItemThemeFill(effectiveDataKey, outsideProps);
   const fillObject = createMemo(() => splitFill(props.fill).fillObject ?? themeFillObject());
@@ -697,7 +698,7 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
   const clipPath = createMemo(() => (needClip() ? `url(#clipPath-${id})` : undefined));
 
   if (store != null) {
-    registerInStore<ScatterSettings>(
+    store.actions.graphicalItems.registerCartesianGraphicalItem(
       () => ({
         id,
         type: "scatter",
@@ -711,12 +712,7 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
         tooltipType: merged.tooltipType,
         name: merged.name,
       }),
-      {
-        add: (next) => store.actions.graphicalItems.addCartesianGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replaceCartesianGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removeCartesianGraphicalItem(prev),
-      },
+      merge(dataKeySource, { id }),
     );
   }
 

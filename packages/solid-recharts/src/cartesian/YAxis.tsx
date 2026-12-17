@@ -1,7 +1,7 @@
 // Ported from recharts 3.11.3 src/cartesian/YAxis.tsx.
 //
-// Registration + visual — see XAxis.tsx for the Solid deviations (registration
-// via createEffect + defaults resolved like recharts' resolveDefaultProps); the
+// Registration + visual — see XAxis.tsx for the Solid deviations (a registration,
+// state/registry.ts, + defaults resolved like recharts' resolveDefaultProps); the
 // visual `<CartesianAxis>` IS rendered at the bottom of this file.
 import { type ItemEventHandlers } from "../util/adaptEventsOfChild";
 import { shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
@@ -49,7 +49,6 @@ import {
 } from "../util/types";
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
 import { DEFAULT_Y_AXIS_WIDTH } from "../util/Constants";
-import { registerInStore } from "../state/registerInStore";
 
 export interface YAxisProps<DataPointType = unknown, DataValueType = unknown>
   extends
@@ -213,56 +212,49 @@ export function YAxis<DataPointType = unknown, DataValueType = unknown>(
   const mirror = createMemo(() => withDefault(props.mirror, yAxisDefaultProps.mirror));
 
   if (store != null) {
-    registerInStore<YAxisSettings>(
-      (): YAxisSettings | undefined => {
-        const evaluatedType = getAxisTypeBasedOnLayout(
-          layout(),
-          "yAxis",
-          withDefault(props.type, yAxisDefaultProps.type),
-        );
-        if (evaluatedType == null) {
-          return undefined;
-        }
-        return {
-          id: yAxisId(),
-          scale: withDefault(props.scale, yAxisDefaultProps.scale),
-          type: evaluatedType,
-          dataKey: props.dataKey,
-          unit: unit(),
-          name: props.name,
-          allowDuplicatedCategory: withDefault(
-            props.allowDuplicatedCategory,
-            yAxisDefaultProps.allowDuplicatedCategory,
-          ),
-          allowDataOverflow: withDefault(
-            props.allowDataOverflow,
-            yAxisDefaultProps.allowDataOverflow,
-          ),
-          reversed: withDefault(props.reversed, yAxisDefaultProps.reversed),
-          includeHidden: withDefault(props.includeHidden, yAxisDefaultProps.includeHidden),
-          domain: props.domain,
-          allowDecimals: withDefault(props.allowDecimals, yAxisDefaultProps.allowDecimals),
-          tickCount: withDefault(props.tickCount, yAxisDefaultProps.tickCount),
-          ticks: props.ticks,
-          tick: tick(),
-          niceTicks: withDefault(props.niceTicks, yAxisDefaultProps.niceTicks),
-          interval: withDefault(props.interval, yAxisDefaultProps.interval),
-          mirror: mirror(),
-          minTickGap: withDefault(props.minTickGap, yAxisDefaultProps.minTickGap),
-          angle: withDefault(props.angle, yAxisDefaultProps.angle),
-          hide: hide(),
-          tickFormatter: tickFormatter(),
-          padding: withDefault(props.padding, yAxisDefaultProps.padding),
-          width: withDefault(props.width, yAxisDefaultProps.width),
-          orientation: orientation(),
-        };
-      },
-      {
-        add: (next) => store.actions.cartesianAxis.addYAxis(next),
-        replace: (prev, next) => store.actions.cartesianAxis.replaceYAxis({ prev, next }),
-        remove: (prev) => store.actions.cartesianAxis.removeYAxis(prev),
-      },
-    );
+    store.actions.cartesianAxis.registerYAxis((): YAxisSettings | undefined => {
+      const evaluatedType = getAxisTypeBasedOnLayout(
+        layout(),
+        "yAxis",
+        withDefault(props.type, yAxisDefaultProps.type),
+      );
+      if (evaluatedType == null) {
+        return undefined;
+      }
+      return {
+        id: yAxisId(),
+        scale: withDefault(props.scale, yAxisDefaultProps.scale),
+        type: evaluatedType,
+        dataKey: props.dataKey,
+        unit: unit(),
+        name: props.name,
+        allowDuplicatedCategory: withDefault(
+          props.allowDuplicatedCategory,
+          yAxisDefaultProps.allowDuplicatedCategory,
+        ),
+        allowDataOverflow: withDefault(
+          props.allowDataOverflow,
+          yAxisDefaultProps.allowDataOverflow,
+        ),
+        reversed: withDefault(props.reversed, yAxisDefaultProps.reversed),
+        includeHidden: withDefault(props.includeHidden, yAxisDefaultProps.includeHidden),
+        domain: props.domain,
+        allowDecimals: withDefault(props.allowDecimals, yAxisDefaultProps.allowDecimals),
+        tickCount: withDefault(props.tickCount, yAxisDefaultProps.tickCount),
+        ticks: props.ticks,
+        tick: tick(),
+        niceTicks: withDefault(props.niceTicks, yAxisDefaultProps.niceTicks),
+        interval: withDefault(props.interval, yAxisDefaultProps.interval),
+        mirror: mirror(),
+        minTickGap: withDefault(props.minTickGap, yAxisDefaultProps.minTickGap),
+        angle: withDefault(props.angle, yAxisDefaultProps.angle),
+        hide: hide(),
+        tickFormatter: tickFormatter(),
+        padding: withDefault(props.padding, yAxisDefaultProps.padding),
+        width: withDefault(props.width, yAxisDefaultProps.width),
+        orientation: orientation(),
+      };
+    });
   }
 
   const isPanorama = useIsPanorama();

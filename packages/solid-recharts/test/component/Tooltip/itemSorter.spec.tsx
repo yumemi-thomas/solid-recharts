@@ -452,7 +452,10 @@ describe("itemSorter in ComposedChart", () => {
             graphicalItemId: "scatter-uv",
           },
         ]);
-        expect(spy).toHaveBeenCalledTimes(3);
+        // Upstream counts 3: its Scatter registers its tooltip entry once the points are computed from the
+        // registered Scatter (src/cartesian/Scatter.tsx:1207-1215), one commit after the Scatter registered.
+        // Here the entry has the points when it is registered, so that render is not there.
+        expect(spy).toHaveBeenCalledTimes(2);
       });
     });
 
@@ -755,7 +758,10 @@ describe("itemSorter in ComposedChart", () => {
             value: 2400,
           },
         ]);
-        expect(spy).toHaveBeenCalledTimes(3);
+        // Upstream counts 3: its Scatter registers its tooltip entry once the points are computed from the
+        // registered Scatter (src/cartesian/Scatter.tsx:1207-1215), one commit after the Scatter registered.
+        // Here the entry has the points when it is registered, so that render is not there.
+        expect(spy).toHaveBeenCalledTimes(2);
       });
     });
 

@@ -36,7 +36,6 @@ import type { RechartsFill } from "../fill/RechartsFill";
 import { splitFill, useFillPaint } from "../fill/fillDefinitions";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
-import { registerInStore } from "../state/registerInStore";
 
 type ReferenceCoordinateValue = number | string;
 
@@ -148,26 +147,15 @@ type StringFillProps = Omit<Props, "fill"> & { fill?: string };
 function ReportReferenceDot(props: ReferenceDotSettings): JSX.Element {
   const store = useAppStore();
   if (store != null) {
-    registerInStore<ReferenceDotSettings>(
-      () => ({
-        id: props.id,
-        xAxisId: props.xAxisId,
-        yAxisId: props.yAxisId,
-        ifOverflow: props.ifOverflow,
-        x: props.x,
-        y: props.y,
-        r: props.r,
-      }),
-      {
-        add: (next) => store.actions.referenceElements.addDot(next),
-        // No replace action on the slice; a change is remove-then-add (recharts idiom).
-        replace: (prev, next) => {
-          store.actions.referenceElements.removeDot(prev);
-          store.actions.referenceElements.addDot(next);
-        },
-        remove: (prev) => store.actions.referenceElements.removeDot(prev),
-      },
-    );
+    store.actions.referenceElements.registerDot(() => ({
+      id: props.id,
+      xAxisId: props.xAxisId,
+      yAxisId: props.yAxisId,
+      ifOverflow: props.ifOverflow,
+      x: props.x,
+      y: props.y,
+      r: props.r,
+    }));
   }
 
   return null;

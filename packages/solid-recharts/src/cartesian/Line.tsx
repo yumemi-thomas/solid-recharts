@@ -2,7 +2,7 @@
 //
 // Deviations:
 //   - `RegisterGraphicalItemId` + `SetCartesianGraphicalItem` (effect-dispatch
-//     components) → `registerInStore`, matching the XAxis/YAxis registration idiom.
+//     components) → a registration (state/registry.ts), the XAxis/YAxis idiom.
 //   - `LinePointItem.value` is typed `unknown` (recharts types it `number` via
 //     `any`); the value comes from `getValueByDataKey`, which is genuinely
 //     untyped, and only x/y are needed to draw. It flows through `scale.map`
@@ -65,7 +65,6 @@ import { RegisterGraphicalItemId } from "../context/RegisterGraphicalItemId";
 import { SetErrorBarContext } from "../context/ErrorBarContext";
 import type { ErrorBarDataItem, ErrorBarDataPointFormatter } from "./ErrorBar";
 import { selectLinePoints } from "../state/selectors/lineSelectors";
-import { LineSettings } from "../state/types/LineSettings";
 import { AxisId } from "../state/cartesianAxisSlice";
 import { ChartData } from "../state/chartDataSlice";
 import {
@@ -86,7 +85,6 @@ import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 
 export interface LinePointItem {
@@ -401,7 +399,8 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
     },
   });
   const rechartsTheme = useRechartsTheme();
-  const effectiveDataKey = useEffectiveDataKey({
+  // What decides the effective dataKey, from the props alone (GraphicalItemsState.dataKeySources).
+  const dataKeySource = {
     get dataKey() {
       return outsideProps.dataKey;
     },
@@ -411,7 +410,8 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
     get yAxisId() {
       return outsideProps.yAxisId ?? lineDefaultProps.yAxisId;
     },
-  });
+  };
+  const effectiveDataKey = useEffectiveDataKey(dataKeySource);
   const themeSelector = useGraphicalItemIdentity(effectiveDataKey, outsideProps);
   const resolveLabelTheme = useSeriesLabelThemeResolver(themeSelector);
   const themedStyles = useBackwardsCompatibleTheme<ColorStyles2D>(
@@ -465,7 +465,7 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
   const id = useUniqueId("recharts-line", () => props.id);
 
   if (store != null) {
-    registerInStore<LineSettings>(
+    store.actions.graphicalItems.registerCartesianGraphicalItem(
       () => ({
         id,
         type: "line",
@@ -477,12 +477,7 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
         zAxisId: 0,
         hide: merged.hide,
       }),
-      {
-        add: (next) => store.actions.graphicalItems.addCartesianGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replaceCartesianGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removeCartesianGraphicalItem(prev),
-      },
+      merge(dataKeySource, { id }),
     );
   }
 

@@ -26,6 +26,7 @@ import {
 import {
   createGraphicalItemsSlice,
   type GraphicalItemsActions,
+  type GraphicalItemsPreloadedState,
   type GraphicalItemsState,
 } from "./graphicalItemsSlice";
 import {
@@ -103,6 +104,11 @@ export type RechartsActions = {
   zoomSettings: ZoomSettingsActions;
 };
 
+/** The state a store can start from: any part of the root state (the graphical items without their dataKey sources). */
+export type RechartsPreloadedState = Partial<
+  Omit<RechartsRootState, "graphicalItems"> & { graphicalItems: GraphicalItemsPreloadedState }
+>;
+
 export interface RechartsStore {
   readonly state: RechartsRootState;
   readonly actions: RechartsActions;
@@ -114,7 +120,7 @@ export interface RechartsStore {
  * callers run `store.actions.<slice>.<fn>()` directly and read reactive state
  * via `useAppSelector`.
  */
-export function createRechartsStore(preloadedState?: Partial<RechartsRootState>): RechartsStore {
+export function createRechartsStore(preloadedState?: RechartsPreloadedState): RechartsStore {
   const chartData = createChartDataSlice(preloadedState?.chartData);
   const layout = createChartLayoutSlice(preloadedState?.layout);
   const options = createOptionsSlice(preloadedState?.options);
