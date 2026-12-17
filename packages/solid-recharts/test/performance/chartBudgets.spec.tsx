@@ -415,6 +415,23 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
     assertBudgetFile(artifact, budgets);
   });
 
+  // The selection is written as a draft (`createSelection`): moving the active sector of a 20 000-slice
+  // Pie touches two keys, where a returned selection object was reconciled against every slice.
+  it("pie-chart/mouse-move-20k stays within its budget", async () => {
+    const slices = makeData(20_000, 0);
+    const artifact = await captureItemMove(
+      "pie-chart/mouse-move-20k",
+      ".recharts-pie-sector",
+      () => (
+        <PieChart width={400} height={400}>
+          <Tooltip />
+          <Pie data={slices} dataKey="uv" activeShape={{ fill: "red" }} isAnimationActive={false} />
+        </PieChart>
+      ),
+    );
+    assertBudgetFile(artifact, budgets);
+  });
+
   it("scatter-chart/mouse-move-large stays within its budget", async () => {
     const artifact = await captureItemMove(
       "scatter-chart/mouse-move-large",

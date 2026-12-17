@@ -6,19 +6,11 @@
 //  - The animation starts from the sectors of the selector. The theme and the fill are applied while rendering,
 //    so changing them repaints the same elements.
 //  - The layer class is `recharts-area`, the same as upstream.
-import {
-  type Accessor,
-  createMemo,
-  createProjection,
-  For,
-  merge,
-  omit,
-  Show,
-  untrack,
-} from "solid-js";
+import { type Accessor, createMemo, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
+import { createSelection } from "../util/createSelection";
 import { useUniqueId } from "../util/useUniqueId";
 import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
 import {
@@ -804,10 +796,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
   // Active-sector tracking drives `activeShape` (the hovered sector renders with
   // the activeShape option instead of the regular shape). Matches Pie's pattern.
   const activeIndex = useActiveTooltipIndexSelector();
-  const selected = createProjection<Record<string, boolean>>(() => {
-    const index = merged.activeShape ? activeIndex() : null;
-    return index == null ? {} : { [index]: true };
-  }, {});
+  const selected = createSelection(() => (merged.activeShape ? activeIndex() : null));
   // recharts: `isActive = Boolean(activeShape && activeIndex === String(i))` — the
   // active-shape wrapper (`.recharts-active-shape`) is gated on `activeShape` being
   // truthy, so a falsy `activeShape={false}` never marks a sector active.

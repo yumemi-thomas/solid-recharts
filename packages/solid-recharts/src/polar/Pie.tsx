@@ -8,17 +8,7 @@
 //  - The animation starts from the sectors of the selector, not from the themed ones, so a theme change
 //    repaints the sectors in place.
 //  - Without data, the <Cell> rows become the data. Solid finds them only by creating the children.
-import {
-  type Accessor,
-  createMemo,
-  createProjection,
-  createSignal,
-  For,
-  merge,
-  omit,
-  Show,
-  untrack,
-} from "solid-js";
+import { type Accessor, createMemo, createSignal, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import {
@@ -26,6 +16,7 @@ import {
   useActiveTooltipGraphicalItemIdSelector,
   useActiveTooltipIndexSelector,
 } from "../state/sharedSelectors";
+import { createSelection } from "../util/createSelection";
 import { useUniqueId } from "../util/useUniqueId";
 import {
   AnimatedItems,
@@ -1074,10 +1065,7 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
 
   // Active-sector tracking (hover/touch/keyboard) drives activeShape/inactiveShape.
   const activeIndex = useActiveTooltipIndexSelector();
-  const selected = createProjection<Record<string, boolean>>(() => {
-    const index = activeIndex();
-    return index == null ? {} : { [index]: true };
-  }, {});
+  const selected = createSelection(activeIndex);
   const activeDataKey = useActiveTooltipDataKeySelector();
   const activeGraphicalItemId = useActiveTooltipGraphicalItemIdSelector();
 

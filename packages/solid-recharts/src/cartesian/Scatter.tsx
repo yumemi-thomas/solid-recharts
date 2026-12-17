@@ -2,10 +2,11 @@
 //
 // Solid deviations: a custom `shape`, `activeShape` or `line` is a render function, not an element;
 // children (<ErrorBar>, <LabelList>) mount once outside of the points, see the end of the file.
-import { createMemo, createProjection, For, merge, omit, Show } from "solid-js";
+import { createMemo, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
+import { createSelection } from "../util/createSelection";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useUniqueId } from "../util/useUniqueId";
 import { useCartesianChartLayout, useViewBox } from "../context/chartLayoutContext";
@@ -840,10 +841,7 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
   }));
 
   const activeTooltipIndex = useActiveTooltipIndexSelector();
-  const selected = createProjection<Record<string, boolean>>(() => {
-    const index = merged.activeShape ? activeTooltipIndex() : null;
-    return index == null ? {} : { [index]: true };
-  }, {});
+  const selected = createSelection(() => (merged.activeShape ? activeTooltipIndex() : null));
 
   const Point = (point: {
     entry: ScatterPointItem;

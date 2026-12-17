@@ -3,16 +3,7 @@
 // Solid deviations: the RegisterGraphicalItemId and Set* dispatch components become effects that
 // add, replace, and remove (the same idiom as <Line>); element-form shapes are dropped; children mount
 // next to the bars instead of inside them, so that they survive every change of the rectangles.
-import {
-  createEffect,
-  createMemo,
-  createProjection,
-  createSignal,
-  For,
-  merge,
-  omit,
-  Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -20,6 +11,7 @@ import {
   useActiveTooltipDataKeySelector,
   useActiveTooltipIndexSelector,
 } from "../state/sharedSelectors";
+import { createSelection } from "../util/createSelection";
 import {
   AnimatedItems,
   type AnimationInterpolateFn,
@@ -482,10 +474,7 @@ function BarBackground(props: {
   barProps: Omit<BarProps, "data" | "dataKey">;
 }): JSX.Element {
   const activeIndex = useActiveTooltipIndexSelector();
-  const selected = createProjection<Record<string, boolean>>(() => {
-    const index = activeIndex();
-    return index == null ? {} : { [index]: true };
-  }, {});
+  const selected = createSelection(activeIndex);
   const backgroundProps = createMemo(
     () => svgPropertiesNoEventsFromUnknownKeepCase(props.background) ?? {},
   );
@@ -1002,10 +991,7 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
   ]);
 
   const activeTooltipIndex = useActiveTooltipIndexSelector();
-  const selected = createProjection<Record<string, boolean>>(() => {
-    const index = merged.activeBar ? activeTooltipIndex() : null;
-    return index == null ? {} : { [index]: true };
-  }, {});
+  const selected = createSelection(() => (merged.activeBar ? activeTooltipIndex() : null));
   const activeTooltipDataKey = useActiveTooltipDataKeySelector();
   const isEntryActive: ActiveBarPredicate = (entry, dataKey) =>
     selected[entry.originalDataIndex] === true &&

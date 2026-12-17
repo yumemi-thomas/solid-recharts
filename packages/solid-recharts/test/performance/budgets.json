@@ -218,6 +218,11 @@
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
       "maxReruns": 297,
       "maxWastedRuns": 126
+    },
+    "pie-chart/mouse-move-20k": {
+      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 57,
+      "maxWastedRuns": 14
     }
   }
 }

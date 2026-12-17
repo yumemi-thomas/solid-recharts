@@ -7,10 +7,11 @@
 // element-form shapes are dropped; children mount next to the trapezoids instead of inside them, so
 // that they survive every change of the trapezoids. Values from the data are narrowed with type guards
 // where recharts uses `@ts-expect-error`.
-import { createMemo, createProjection, For, merge, omit, Show } from "solid-js";
+import { createMemo, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector } from "../state/hooks";
 import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
+import { createSelection } from "../util/createSelection";
 import { useUniqueId } from "../util/useUniqueId";
 import {
   AnimatedItems,
@@ -613,10 +614,7 @@ export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Elemen
 
   const activeItemIndex = useActiveTooltipIndexSelector();
   // A move changes only the previous and next trapezoids.
-  const selected = createProjection<Record<string, boolean>>(() => {
-    const index = merged.activeShape ? activeItemIndex() : null;
-    return index == null ? {} : { [index]: true };
-  }, {});
+  const selected = createSelection(() => (merged.activeShape ? activeItemIndex() : null));
 
   const layout = useCartesianChartLayout();
 
