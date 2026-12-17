@@ -603,6 +603,31 @@ it("line-chart/mouse-move-many-series builds the tooltip payload once per move",
   assertBudgetFile(artifact, budgets);
 });
 
+it("line-chart/label-one-value-update updates only the changed label", async () => {
+  mockGetBoundingClientRect({ width: 400, height: 400 });
+  const initial = makeData(100, 0);
+  const [data, setData] = createSignal(initial);
+  const { container } = render(() => (
+    <LineChart width={400} height={400} data={data()}>
+      <XAxis dataKey="name" />
+      <YAxis domain={[0, 1000]} />
+      <Line dataKey="uv" label isAnimationActive={false} />
+    </LineChart>
+  ));
+  flush();
+  const { artifact } = await captureArtifact(
+    () => {
+      setData(initial.map((d, i) => (i === 50 ? { ...d, uv: d.uv + 1 } : d)));
+      flush();
+    },
+    { scenario: "line-chart/label-one-value-update", attribution: { historyLimit: 8000 } },
+  );
+  const texts = container.querySelectorAll(".recharts-label-list text");
+  expect(texts).toHaveLength(100);
+  expect(texts[50]?.textContent).toBe(String((initial[50]?.uv ?? 0) + 1));
+  assertBudgetFile(artifact, budgets);
+});
+
 it("bar-chart/animation-frame updates the paths in place", async () => {
   const data = makeData(100, 0);
   const { container } = render(() => (

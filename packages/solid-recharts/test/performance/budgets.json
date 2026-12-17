@@ -16,6 +16,11 @@
       "maxReruns": 200,
       "maxWastedRuns": 49
     },
+    "line-chart/label-one-value-update": {
+      "allow": [],
+      "maxReruns": 59,
+      "maxWastedRuns": 16
+    },
     "line-chart/many-disabled-active-dots": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE", "WIDE_SCOPE_DEPS"],
       "maxReruns": 14,

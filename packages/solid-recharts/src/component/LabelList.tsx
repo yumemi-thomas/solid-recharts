@@ -31,6 +31,7 @@ import {
   TrapezoidViewBox,
 } from "../util/types";
 import { isNullish } from "../util/DataUtils";
+import { shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
 import {
   isRenderableText,
   type RenderableText,
@@ -354,6 +355,49 @@ function isClippedAway(
  * @consumes CartesianLabelListContext
  * @consumes PolarLabelListContext
  */
+/** Whether two values of a label entry are equal: the view boxes and a range value by their items. */
+function entryValuesEqual(key: string, a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (key === "viewBox" || key === "parentViewBox") {
+    return shallowEqual(a, b);
+  }
+  return key === "value" && Array.isArray(a) && Array.isArray(b) && shallowEqualItems(a, b);
+}
+
+function labelEntriesEqual(a: object, b: object): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) {
+    return false;
+  }
+  return keys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(b, key) &&
+      entryValuesEqual(key, Reflect.get(a, key), Reflect.get(b, key)),
+  );
+}
+
+/** The new entries, with each one that equals the entry at its position before replaced by that one. */
+function reuseEqualEntries<Entry extends object>(
+  previous: ReadonlyArray<Entry> | undefined,
+  next: ReadonlyArray<Entry>,
+): ReadonlyArray<Entry> {
+  if (previous == null) {
+    return next;
+  }
+  let changed = previous.length !== next.length;
+  const result = next.map((entry, i) => {
+    const before = previous[i];
+    if (before !== undefined && labelEntriesEqual(before, entry)) {
+      return before;
+    }
+    changed = true;
+    return entry;
+  });
+  return changed ? result : previous;
+}
+
 export function LabelList(props: Props): JSX.Element {
   const cartesianData = useContext(CartesianLabelListContext);
   const polarData = useContext(PolarLabelListContext);
@@ -362,11 +406,13 @@ export function LabelList(props: Props): JSX.Element {
   const theme = useRechartsTheme();
   const dataLabelColors = useDataLabelColors();
   const pageBackground = createMemo(() => getEffectivePageBackground(theme()));
+  // The items build their label entries anew on each change. An entry equal to the one at the same
+  // position before is kept, so the labels whose entry did not change are not updated (F4).
   const entries = createMemo<
     ReadonlyArray<CartesianLabelListEntry | PolarLabelListEntry> | undefined
-  >(() => {
+  >((previous) => {
     const list = cartesianData?.() ?? polarData?.();
-    return list != null && list.length > 0 ? list : undefined;
+    return list != null && list.length > 0 ? reuseEqualEntries(previous, list) : undefined;
   });
   const labelZIndex = createMemo(() => props.zIndex ?? DefaultZIndexes.label);
   const others = omit(
