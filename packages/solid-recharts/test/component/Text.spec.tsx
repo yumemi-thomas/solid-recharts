@@ -359,16 +359,18 @@ describe("<Text />", () => {
         World
       </tspan>,
     ];
-    const invalidText = Text({
-      width: 300,
-      style: { "font-family": "Courier" },
-      // @ts-expect-error Text children intentionally reject element children; this mirrors the vendor invalid-input case.
-      children: invalidChildren,
-    });
+    // Text reads the chart context, so it is called under the render root.
+    const invalidText = () =>
+      Text({
+        width: 300,
+        style: { "font-family": "Courier" },
+        // @ts-expect-error Text children intentionally reject element children; this mirrors the vendor invalid-input case.
+        children: invalidChildren,
+      });
 
     const { container } = render(() => (
       <Surface width={300} height={300}>
-        {invalidText}
+        {invalidText()}
       </Surface>
     ));
 

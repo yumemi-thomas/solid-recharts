@@ -56,7 +56,15 @@ const solidRules: DummyRuleMap = {
 // are scoped to it via `test.root` below so `vp test` from the root never globs
 // the vendored recharts reference under vendor/.
 export default defineConfig({
-  plugins: [solid()],
+  // `refresh: false`: the suite tests the components as they ship. The HMR transform
+  // (`solid-js/refresh`, on by default under `vp test`) puts a memo between each
+  // component and its body, and @solidjs/vite-plugin never applies it to a package in
+  // node_modules, so an app never runs the library with it. That memo is framework
+  // plumbing (`CONFIG_PLUMBING`): the attribution engine leaves it out of
+  // WIDE_SCOPE_DEPS, but the always-on HUGE_FAN_IN counts it, so with HMR a `<For>` of
+  // 2000 component rows reports 2000 sources that no shipped build has. Without it, a
+  // row whose root is an element adds nothing to its parent, as in an app.
+  plugins: [solid({ refresh: false })],
   // Solid 2.0's dev runtime (the `development` export condition, which carries
   // the diagnostics channel `@solidjs/diagnostics` captures) is selected by
   // @solidjs/vite-plugin itself under vitest — no manual `resolve.conditions`
