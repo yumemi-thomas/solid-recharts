@@ -3,7 +3,7 @@
 // Solid deviations: the RegisterGraphicalItemId and Set* dispatch components become effects that
 // add, replace, and remove (the same idiom as <Line>); element-form shapes are dropped; children mount
 // next to the bars instead of inside them, so that they survive every change of the rectangles.
-import { createEffect, createMemo, createSignal, For, merge, omit, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -612,38 +612,37 @@ function BarRectangleWithActiveState(props: {
   const isAnotherBarActive = (): boolean =>
     props.isAnotherBarActive(props.row.entry, props.row.dataKey);
 
-  const [stayInLayer, setStayInLayer] = createSignal(false);
-  const [hasMountedActive, setHasMountedActive] = createSignal(false);
-
-  // recharts runs this effect when `isActive` or `isAnotherBarActive` changes (Bar.tsx:790-811). Another
-  // active bar only matters to a bar that stayed in the layer (`setStayInLayer(false)` is a no-op
-  // otherwise), so only such a bar reads it: every other bar would be marked dirty by each move of the
-  // active index. `stayInLayer` is read untracked: this effect writes it.
-  createEffect(
-    () => ({
-      active: isActive(),
-      anotherBarActive: untrack(stayInLayer) && isAnotherBarActive(),
-    }),
-    ({ active, anotherBarActive }) => {
-      let rafId: number | undefined;
-      if (active) {
-        setStayInLayer(true);
-        rafId = requestAnimationFrame(() => {
-          setHasMountedActive(true);
-        });
-      } else {
-        setHasMountedActive(false);
-        if (anotherBarActive) {
-          setStayInLayer(false);
-        }
-      }
-      return () => {
-        if (rafId != null) {
-          cancelAnimationFrame(rafId);
-        }
-      };
-    },
-  );
+  // recharts keeps both in state, set by an effect when `isActive` or `isAnotherBarActive` changes
+  // (Bar.tsx:787-811). Here they are derived from them in the same pass, and written by the events
+  // that recharts' setters follow (the end of the exit transition, the next frame).
+  //
+  // An active bar enters the layer at once. It leaves it when its exit transition ends
+  // (`handleTransitionEnd`), or when another bar becomes active first. Another active bar only
+  // matters to a bar that stayed in the layer, so only such a bar reads it: every other bar would
+  // re-run on each move of the active index.
+  const [stayInLayer, setStayInLayer] = createSignal<boolean>((stayed = false) => {
+    if (isActive()) {
+      return true;
+    }
+    return stayed && !isAnotherBarActive();
+  });
+  // Inactive (the size it has outside of the layer) until the frame after the bar became active, so that
+  // the browser paints the inactive bar in its new layer and the switch runs the CSS transition.
+  const [hasMountedActive, setHasMountedActive] = createSignal<boolean>(() => {
+    isActive();
+    return false;
+  });
+  createEffect(isActive, (active) => {
+    if (!active) {
+      return undefined;
+    }
+    const rafId = requestAnimationFrame(() => {
+      setHasMountedActive(true);
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  });
 
   const isVisuallyActive = createMemo(() => isActive() && hasMountedActive());
   const shouldRenderInLayer = createMemo(() => isActive() || stayInLayer());
