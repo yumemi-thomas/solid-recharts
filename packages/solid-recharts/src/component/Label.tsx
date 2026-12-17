@@ -529,30 +529,47 @@ Label.displayName = "Label";
 // ---- implicit label parsing -------------------------------------------------
 
 /**
+ * The props an implicit `label` gives its Label (recharts `parseLabel`, Label.tsx:629-665).
+ * recharts renders every form as the same `<Label key="label-implicit">`, so React updates that
+ * Label in place when the `label` prop changes; the port keeps one Label mounted and feeds it
+ * these props, so its element keeps its place in its zIndex layer.
+ */
+function implicitLabelProps(
+  label: ImplicitLabelType | undefined,
+): (Props & { dataKey?: DataKey<unknown> }) | undefined {
+  if (!label && label !== 0) {
+    return undefined;
+  }
+  if (label === true) {
+    return {};
+  }
+  if (isNumOrStr(label)) {
+    return { value: label };
+  }
+  if (isLabelContentAFunction(label)) {
+    return { content: label };
+  }
+  if (typeof label === "object") {
+    return label;
+  }
+  return undefined;
+}
+
+/**
  * `getViewBox` is read by the Label, not here: otherwise a new viewBox would replace the Label
  * (and its DOM element) instead of moving it.
  */
-function parseLabel(
-  label: ImplicitLabelType | undefined,
-  getViewBox: Accessor<TrapezoidViewBox | PolarViewBoxRequired | undefined>,
-  labelRef?: (element: SVGTextElement) => void,
-): JSX.Element {
-  if (!label && label !== 0) {
-    return null;
-  }
-  if (label === true) {
-    return <Label viewBox={getViewBox()} labelRef={labelRef} />;
-  }
-  if (isNumOrStr(label)) {
-    return <Label value={label} viewBox={getViewBox()} labelRef={labelRef} />;
-  }
-  if (isLabelContentAFunction(label)) {
-    return <Label content={label} viewBox={getViewBox()} labelRef={labelRef} />;
-  }
-  if (typeof label === "object") {
-    return <Label {...label} viewBox={getViewBox()} labelRef={labelRef} />;
-  }
-  return null;
+function ImplicitLabel(props: {
+  label: ImplicitLabelType | undefined;
+  getViewBox: Accessor<TrapezoidViewBox | PolarViewBoxRequired | undefined>;
+  labelRef?: (element: SVGTextElement) => void;
+}): JSX.Element {
+  const labelProps = createMemo(() => implicitLabelProps(props.label));
+  return (
+    <Show when={labelProps() != null}>
+      <Label {...labelProps()} viewBox={props.getViewBox()} labelRef={props.labelRef} />
+    </Show>
+  );
 }
 
 /**
@@ -564,8 +581,7 @@ export function CartesianLabelFromLabelProp(props: {
   labelRef?: (element: SVGTextElement) => void;
 }): JSX.Element {
   const viewBox = useCartesianLabelContext();
-  const label = createMemo(() => parseLabel(props.label, viewBox, props.labelRef));
-  return <>{label()}</>;
+  return <ImplicitLabel label={props.label} getViewBox={viewBox} labelRef={props.labelRef} />;
 }
 
 /**
@@ -576,6 +592,5 @@ export function PolarLabelFromLabelProp(props: {
   label: ImplicitLabelType | undefined;
 }): JSX.Element {
   const viewBox = usePolarLabelContext();
-  const label = createMemo(() => parseLabel(props.label, viewBox));
-  return <>{label()}</>;
+  return <ImplicitLabel label={props.label} getViewBox={viewBox} />;
 }

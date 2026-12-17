@@ -1,7 +1,7 @@
 // Ported from recharts 3.11.3 test/component/Label.spec.tsx.
 // React-element/cloneElement cases are intentionally left to Label.render.spec.tsx
 // deferrals because Solid has no cloneElement equivalent.
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import {
   Label,
@@ -13,9 +13,10 @@ import {
   RadialBarChart,
   ReferenceLine,
   Surface,
+  XAxis,
   YAxis,
 } from "../../src";
-import type { Props as LabelProps } from "../../src/component/Label";
+import type { ImplicitLabelType, Props as LabelProps } from "../../src/component/Label";
 import { DefaultZIndexes } from "../../src/zIndex/DefaultZIndexes";
 import { assertNotNull } from "../helper/assertNotNull";
 import { render, screen } from "@solidjs/testing-library";
@@ -776,5 +777,81 @@ describe("<Label />", () => {
         });
       });
     });
+  });
+});
+
+// Parity: recharts renders every implicit label as the same `<Label key="label-implicit">` element
+// (vendor/recharts-reference/src/component/Label.tsx:629-665), so a changed `label` prop updates the
+// Label in place. Captured from recharts 3.11.3 in Chromium: after a change the children of
+// recharts-zIndex-layer_2000 stay `xAxis-tick-labels, label, yAxis-tick-labels`.
+describe("implicit axis label after a label change", () => {
+  const labelData = [
+    { name: "A", uv: 1 },
+    { name: "B", uv: 2 },
+  ];
+
+  function renderWithLabel(): {
+    order: () => string[];
+    labelText: () => string;
+    setLabel: (label: ImplicitLabelType) => void;
+  } {
+    const [label, setLabel] = createSignal<ImplicitLabelType>("L1");
+    const { container } = render(() => (
+      <LineChart width={300} height={200} data={labelData}>
+        <XAxis dataKey="name" label={label()} />
+        <YAxis />
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    const order = (): string[] =>
+      [...(container.querySelector(".recharts-zIndex-layer_2000")?.children ?? [])].map((el) =>
+        el.classList.contains("recharts-label")
+          ? `label:${el.textContent}`
+          : ((el.getAttribute("class") ?? "").split(" ")[1] ?? ""),
+      );
+    const labelText = (): string =>
+      container.querySelector(".recharts-zIndex-layer_2000 .recharts-label")?.outerHTML ?? "";
+    return { order, labelText, setLabel: (next) => setLabel(() => next) };
+  }
+
+  it("keeps the XAxis label before the YAxis tick labels when the label prop changes", () => {
+    const { order, setLabel } = renderWithLabel();
+    expect(order()).toEqual([
+      "recharts-xAxis-tick-labels",
+      "label:L1",
+      "recharts-yAxis-tick-labels",
+    ]);
+    setLabel({ value: "L2", position: "insideRight" });
+    flush();
+    expect(order()).toEqual([
+      "recharts-xAxis-tick-labels",
+      "label:L2",
+      "recharts-yAxis-tick-labels",
+    ]);
+  });
+
+  it("keeps the XAxis label in place when only its text changes", () => {
+    const { order, setLabel } = renderWithLabel();
+    setLabel("L2");
+    flush();
+    expect(order()).toEqual([
+      "recharts-xAxis-tick-labels",
+      "label:L2",
+      "recharts-yAxis-tick-labels",
+    ]);
+  });
+
+  it("drops the props of an object label when it becomes a string again", () => {
+    const fresh = renderWithLabel();
+    fresh.setLabel("L3");
+    flush();
+    const { labelText, setLabel } = renderWithLabel();
+    setLabel({ value: "L2", position: "insideRight", fill: "red" });
+    flush();
+    setLabel("L3");
+    flush();
+    expect(fresh.labelText()).toContain(">L3<");
+    expect(labelText()).toBe(fresh.labelText());
   });
 });
