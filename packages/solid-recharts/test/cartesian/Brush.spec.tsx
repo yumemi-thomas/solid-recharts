@@ -1106,3 +1106,82 @@ describe("<Brush />", () => {
     });
   });
 });
+
+// Parity: recharts hands the raw data value to `tickFormatter` and renders it as the Text child
+// (vendor/recharts-reference/src/cartesian/Brush.tsx:375-380 getTextOfTick, :476-488). Expected values
+// captured from recharts 3.11.3 in Chromium; the upstream spec has no case with Date/boolean/null data.
+const tickValueData = [0, 1, 2, 3].map((i) => ({
+  d: new Date(Date.UTC(2024, 0, 1 + i)),
+  flag: i % 2 === 0,
+  n: i === 1 ? null : i * 10,
+  uv: i + 1,
+}));
+
+const brushTickTexts = (container: Element): Array<string | null> =>
+  [...container.querySelectorAll(".recharts-brush-texts text")].map((t) => t.textContent);
+
+describe("Brush tick text with non-primitive data values", () => {
+  it("passes a Date value to tickFormatter, not the index", () => {
+    const tickFormatter = vi.fn((value: unknown, index: number) =>
+      value instanceof Date ? `D${value.getUTCDate()}` : `index ${index}`,
+    );
+    const { container } = render(() => (
+      <LineChart width={400} height={200} data={tickValueData}>
+        <Line dataKey="uv" isAnimationActive={false} />
+        <Brush dataKey="d" alwaysShowText tickFormatter={tickFormatter} />
+      </LineChart>
+    ));
+    flush();
+    expect(tickFormatter).toHaveBeenCalledWith(tickValueData[0]?.d, 0);
+    expect(brushTickTexts(container)).toEqual(["D1", "D4"]);
+  });
+
+  it("renders a Date value as its string without a tickFormatter", () => {
+    const { container } = render(() => (
+      <LineChart width={400} height={200} data={tickValueData}>
+        <Line dataKey="uv" isAnimationActive={false} />
+        <Brush dataKey="d" alwaysShowText />
+      </LineChart>
+    ));
+    flush();
+    expect(brushTickTexts(container)).toEqual([
+      String(tickValueData[0]?.d),
+      String(tickValueData[3]?.d),
+    ]);
+  });
+
+  it("passes booleans and null through to tickFormatter", () => {
+    const seen: unknown[] = [];
+    render(() => (
+      <LineChart width={400} height={200} data={tickValueData}>
+        <Line dataKey="uv" isAnimationActive={false} />
+        <Brush
+          dataKey="flag"
+          alwaysShowText
+          tickFormatter={(value) => {
+            seen.push(value);
+            return String(value);
+          }}
+        />
+      </LineChart>
+    ));
+    render(() => (
+      <LineChart width={400} height={200} data={tickValueData}>
+        <Line dataKey="uv" isAnimationActive={false} />
+        <Brush
+          dataKey="n"
+          startIndex={1}
+          alwaysShowText
+          tickFormatter={(value) => {
+            seen.push(value);
+            return String(value);
+          }}
+        />
+      </LineChart>
+    ));
+    flush();
+    expect(seen).toContain(true);
+    expect(seen).toContain(false);
+    expect(seen).toContain(null);
+  });
+});

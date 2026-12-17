@@ -19,7 +19,7 @@ import { scalePoint } from "d3-scale";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { isStringifiable } from "./CartesianAxis";
 import { Layer } from "../container/Layer";
-import { Text } from "../component/Text";
+import { isRenderableText, Text, type RenderableText } from "../component/Text";
 import { RootSurface } from "../container/RootSurface";
 import { PanoramaContextProvider } from "../context/PanoramaContext";
 import { selectChartDataWithIndexes } from "../state/selectors/dataSelectors";
@@ -181,16 +181,25 @@ function getIndex({
   };
 }
 
+/**
+ * recharts `getTextOfTick` (Brush.tsx:375-380): the raw value (a Date, a boolean, null, …) goes to
+ * `tickFormatter` and, without one, straight into `<Text>`, which stringifies it (`children.toString()`)
+ * and renders nothing for a nullish child. The port's `Text` takes `RenderableText`, so any other value
+ * is stringified here, at the `Text` boundary.
+ */
 function getTextOfTick(
   data: ChartData,
   index: number,
   dataKey: DataKey<unknown> | undefined,
   tickFormatter: BrushTickFormatter | undefined,
-): string | number {
-  const value = getValueByDataKey(data[index], dataKey, index);
-  const text = typeof value === "number" || typeof value === "string" ? value : index;
-  return typeof tickFormatter === "function" ? tickFormatter(text, index) : text;
+): RenderableText {
+  const value: unknown = getValueByDataKey(data[index], dataKey, index);
+  const text = typeof tickFormatter === "function" ? tickFormatter(value, index) : value;
+  return isRenderableText(text) ? text : stringifyValue(text);
 }
+
+const stringifyValue = (value: unknown): string | undefined =>
+  isStringifiable(value) ? String(value) : undefined;
 
 function getNameFromUnknown(value: unknown): string | undefined {
   if (
@@ -217,7 +226,7 @@ function getAriaLabelText(
     return undefined;
   }
   const value: unknown = getValueByDataKey(data[index], dataKey);
-  return isStringifiable(value) ? String(value) : undefined;
+  return stringifyValue(value);
 }
 
 function getAriaLabel(
@@ -799,7 +808,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
               y={y() + merged.height / 2}
               fill={stroke()}
             >
-              {String(getTextOfTick(data(), startIndex(), merged.dataKey, merged.tickFormatter))}
+              {getTextOfTick(data(), startIndex(), merged.dataKey, merged.tickFormatter)}
             </Text>
             <Text
               textAnchor="start"
@@ -809,7 +818,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
               y={y() + merged.height / 2}
               fill={stroke()}
             >
-              {String(getTextOfTick(data(), endIndex(), merged.dataKey, merged.tickFormatter))}
+              {getTextOfTick(data(), endIndex(), merged.dataKey, merged.tickFormatter)}
             </Text>
           </Layer>
         </Show>
