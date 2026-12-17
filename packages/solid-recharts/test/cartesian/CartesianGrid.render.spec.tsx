@@ -36,4 +36,45 @@ describe("<CartesianGrid />", () => {
     // Dash pattern is forwarded.
     expect(verticalLines[0]?.getAttribute("stroke-dasharray")).toBe("3 3");
   });
+
+  // recharts passes the grid's props, className included, to each line: LineItem spreads
+  // svgPropertiesNoEvents(lineItemProps) onto a default <line> (CartesianGrid.tsx:284-313, 331-341).
+  it("puts its class on every default grid line", () => {
+    const { container } = render(() => (
+      <LineChart width={400} height={300} data={PageData}>
+        <CartesianGrid class="cg" />
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    const lines = container.querySelectorAll(".recharts-cartesian-grid line");
+    expect(lines.length).toBeGreaterThan(0);
+    expect(container.querySelectorAll(".recharts-cartesian-grid line.cg")).toHaveLength(
+      lines.length,
+    );
+  });
+
+  it("passes its class to a function line option", () => {
+    const classes: Array<string | undefined> = [];
+    render(() => (
+      <LineChart width={400} height={300} data={PageData}>
+        <CartesianGrid
+          class="cg"
+          vertical={false}
+          horizontal={(lineProps) => {
+            classes.push(lineProps.class);
+            return <line />;
+          }}
+        />
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    expect(classes.length).toBeGreaterThan(0);
+    expect(classes.every((c) => c === "cg")).toBe(true);
+  });
 });

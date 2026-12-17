@@ -569,6 +569,7 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
     const { horizontalValues, verticalValues } = merged;
     return {
       ...svgPropertiesNoEventsKeepCase({ ...themeProps() }),
+      ...(merged.class != null ? { class: merged.class } : {}),
       ...(horizontalCoordinatesGenerator ? { horizontalCoordinatesGenerator } : {}),
       ...(verticalCoordinatesGenerator ? { verticalCoordinatesGenerator } : {}),
       ...(horizontalValues ? { horizontalValues } : {}),
@@ -650,7 +651,14 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
     line.isCustom ? (
       line.custom
     ) : (
-      <line {...lineAttributes()} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
+      <line
+        {...lineAttributes()}
+        class={merged.class}
+        x1={line.x1}
+        y1={line.y1}
+        x2={line.x2}
+        y2={line.y2}
+      />
     );
 
   return (
