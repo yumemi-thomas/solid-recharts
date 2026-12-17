@@ -4,7 +4,7 @@
 // `rerender(...)` reversed case → a `reversed` signal updated in place (Solid
 // reacts to state changes, there is no rerender). The pure `computeFunnelTrapezoids`
 // case is unchanged.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createSignal, flush, For } from "solid-js";
 import {
   Cell,
@@ -362,5 +362,31 @@ describe("<Funnel />", () => {
     expect(container.querySelector('path[name="B"]')?.getAttribute("class")).toBe(
       "recharts-trapezoid fb",
     );
+  });
+
+  // recharts builds a trapezoid from its view box, name, val, tooltip fields, the data entry
+  // (without `width`), payload and view boxes (Funnel.tsx:902-925): no `value` key of its own.
+  it("gives an item no value key when its data entry has none", () => {
+    const onClick = vi.fn();
+    const { container } = render(() => (
+      <FunnelChart width={400} height={400}>
+        <Funnel
+          data={[
+            { name: "A", uv: 400 },
+            { name: "B", uv: 300 },
+          ]}
+          dataKey="uv"
+          isAnimationActive={false}
+          onClick={onClick}
+        />
+      </FunnelChart>
+    ));
+    flush();
+    const trapezoid = container.querySelectorAll(".recharts-funnel-trapezoid")[1];
+    assertNotNull(trapezoid);
+    fireEvent.click(trapezoid);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick.mock.calls[0]?.[0]).toHaveProperty("val", 300);
+    expect(onClick.mock.calls[0]?.[0]).not.toHaveProperty("value");
   });
 });

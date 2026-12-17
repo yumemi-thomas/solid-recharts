@@ -235,7 +235,6 @@ export function computeFunnelTrapezoids({
         ...trapezoidViewBox,
         name,
         val,
-        value: val,
         tooltipPayload,
         tooltipPosition,
         // A data field wins over the computed one with the same name, except for `width`.
