@@ -7,7 +7,7 @@ import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useUniqueId } from "../util/useUniqueId";
-import { useCartesianChartLayout } from "../context/chartLayoutContext";
+import { useCartesianChartLayout, useViewBox } from "../context/chartLayoutContext";
 import {
   AnimatedItems,
   type AnimatedItemsFrame,
@@ -728,6 +728,7 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
     ),
   );
 
+  const chartViewBox = useViewBox();
   // Lazy: without a LabelList nothing reads the data points.
   const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(
     () =>
@@ -747,6 +748,8 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
           value: undefined,
           payload: point.payload,
           viewBox,
+          // as recharts (Scatter.tsx:652, 689): a label outside of the symbol may use the chart's width
+          parentViewBox: chartViewBox(),
           fill: undefined,
         };
       }),
