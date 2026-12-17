@@ -377,9 +377,11 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
       : ticks;
   });
 
-  const tickWidth = createMemo(() => props.width);
-  const tickHeight = createMemo(() => props.height);
-  const visibleCount = createMemo(() => finalTicks().length);
+  const tickDimensions = createMemo(
+    () => ({ width: props.width, height: props.height, visibleTicksCount: finalTicks().length }),
+    { equals: shallowEqual },
+  );
+
   // A tick that did not move keeps its object, so that only the ticks that changed render again.
   const positionedTicks = createMemo<ReadonlyArray<PositionedTick>>((previous) => {
     const compareByIdentity = exposesEntry();
@@ -440,14 +442,14 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
       fill: axisTheme().stroke,
       x: item.tick.x,
       y: item.tick.y,
-      width: tickWidth(),
-      height: tickHeight(),
+      width: tickDimensions().width,
+      height: tickDimensions().height,
       name: props.name,
       orientation: props.orientation,
       index,
       // The tick as getTicks returns it, as recharts passes it (CartesianAxis.tsx:496).
       payload: entry,
-      visibleTicksCount: visibleCount(),
+      visibleTicksCount: tickDimensions().visibleTicksCount,
       tickFormatter: props.tickFormatter,
       padding: props.padding ?? defaultPadding(),
       ...tickTextProps,

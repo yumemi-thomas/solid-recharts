@@ -10,6 +10,7 @@ import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createEffect, createMemo, createSignal, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isNullish, isNumber, isNumOrStr } from "../util/DataUtils";
+import { shallowEqual } from "../util/ShallowEqual";
 import { Global } from "../util/Global";
 import { getStringSize } from "../util/DOMUtils";
 import { reduceCSSCalc } from "../util/ReduceCSSCalc";
@@ -796,8 +797,9 @@ export const Text = (props: Props): JSX.Element => {
   );
   const textPathId = useId();
 
-  const textStyle = createMemo<JSX.CSSProperties>(() =>
-    cssStylesToSvgStyles({ ...typography(), ...props.style }),
+  const textStyle = createMemo<JSX.CSSProperties>(
+    () => cssStylesToSvgStyles({ ...typography(), ...props.style }),
+    { equals: shallowEqual },
   );
 
   const wordsByLines = createMemo<ReadonlyArray<Words>>(() =>
@@ -854,7 +856,7 @@ export const Text = (props: Props): JSX.Element => {
     return transforms.length > 0 ? transforms.join(" ") : undefined;
   });
 
-  const finalStyle = createMemo<JSX.CSSProperties>(() => {
+  const finalStyle = (): JSX.CSSProperties => {
     /*
      * If the Text is driven by a textPath then we apply CSS rotations
      * where we can set transform-box: 'fill-box'
@@ -868,7 +870,7 @@ export const Text = (props: Props): JSX.Element => {
       };
     }
     return textStyle();
-  });
+  };
 
   const haloSettings = createMemo(() => resolveHaloSettings(props.halo));
   const haloStroke = useBackwardsCompatibleTheme<HaloStroke>(
@@ -1019,15 +1021,18 @@ export const Text = (props: Props): JSX.Element => {
   );
 
   /** The attributes that the straight and the curved background share. */
-  const backgroundAttributes = createMemo<Record<string, unknown>>(() => {
-    const settings = backgroundSettings() ?? {};
-    const rectProps = omit(settings, "padding", "class");
-    return {
-      ...svgPropertiesAndEvents({ ...rectProps }),
-      "pointer-events":
-        settings.pointerEvents ?? finalStyle()["pointer-events"] ?? props.pointerEvents,
-    };
-  });
+  const backgroundAttributes = createMemo<Record<string, unknown>>(
+    () => {
+      const settings = backgroundSettings() ?? {};
+      const rectProps = omit(settings, "padding", "class");
+      return {
+        ...svgPropertiesAndEvents({ ...rectProps }),
+        "pointer-events":
+          settings.pointerEvents ?? finalStyle()["pointer-events"] ?? props.pointerEvents,
+      };
+    },
+    { lazy: true },
+  );
 
   const BackgroundRect = (): JSX.Element => {
     const rect = createMemo(() => {

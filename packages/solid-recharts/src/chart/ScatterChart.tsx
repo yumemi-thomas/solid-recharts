@@ -3,7 +3,7 @@
 import { Cross } from "../shape/Cross";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { CartesianChart } from "./CartesianChart";
+import { CartesianChartImpl } from "./CartesianChart";
 import { CartesianChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["item"];
@@ -18,7 +18,7 @@ export function ScatterChart<DataPointType = unknown>(
   props: ScatterChartProps<DataPointType>,
 ): JSX.Element {
   return (
-    <CartesianChart
+    <CartesianChartImpl
       cursorShapes={{ Cross }}
       chartName="ScatterChart"
       defaultTooltipEventType="item"

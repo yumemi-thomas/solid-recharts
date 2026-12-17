@@ -23,6 +23,7 @@ import { combineConfiguredScale } from "./state/selectors/combiners/combineConfi
 import { createCategoricalInverse } from "./util/scale/createCategoricalInverse";
 import type { RechartsRootState } from "./state/store";
 import type { CustomScaleDefinition } from "./util/scale/CustomScaleDefinition";
+import { shallowEqual } from "./util/ShallowEqual";
 import { useAppSelector } from "./state/hooks";
 import { useIsPanorama } from "./context/PanoramaContext";
 import { selectChartOffset } from "./state/selectors/selectChartOffset";
@@ -289,7 +290,7 @@ export const usePlotArea = (): Accessor<PlotArea | undefined> => useAppSelector(
 
 /** Data points currently visible in the tooltip. @since 3.1 */
 export const useActiveTooltipDataPoints = (): Accessor<ReadonlyArray<unknown> | undefined> =>
-  useAppSelector(selectActiveTooltipDataPoints);
+  useAppSelector(selectActiveTooltipDataPoints, shallowEqual);
 
 /**
  * The active tooltip label — one of the chart-data values, used as the tooltip

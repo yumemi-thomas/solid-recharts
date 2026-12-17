@@ -607,3 +607,37 @@ it("bar-chart/animation-frame updates the paths in place", async () => {
   expect(path?.getAttribute("d")).not.toBe(before);
   assertBudgetFile(artifact, budgets);
 });
+
+it("line-chart/resize-with-tooltip keeps the active point when resized", async () => {
+  mockGetBoundingClientRect({ width: 400, height: 400 });
+  const data = makeData(100, 0);
+  const [width, setWidth] = createSignal(400);
+  const { container } = render(() => (
+    <LineChart width={width()} height={400} data={data}>
+      <XAxis dataKey="name" />
+      <YAxis />
+      <Line dataKey="uv" dot={false} isAnimationActive={false} />
+      <Tooltip content={(p) => <div class="custom-tooltip">{p.label}</div>} />
+    </LineChart>
+  ));
+  flush();
+  const wrapper = container.querySelector(".recharts-wrapper");
+  if (wrapper == null) throw new Error("chart wrapper not rendered");
+  hover(wrapper, SECOND_POINT_X);
+  const label = container.querySelector(".custom-tooltip")?.textContent;
+  const x = container.querySelector(".recharts-active-dot circle")?.getAttribute("cx");
+  expect(label).toBeTruthy();
+  expect(x).toBeTruthy();
+  const { artifact } = await captureArtifact(
+    () => {
+      setWidth(410);
+      flush();
+    },
+    { scenario: "line-chart/resize-with-tooltip" },
+  );
+  expect(container.querySelector(".recharts-surface")).toHaveAttribute("width", "410");
+  expect(container.querySelector(".custom-tooltip")?.textContent).toBe(label);
+  const moved = container.querySelector(".recharts-active-dot circle")?.getAttribute("cx");
+  expect(Number(moved)).toBeGreaterThan(Number(x));
+  assertBudgetFile(artifact, budgets);
+});

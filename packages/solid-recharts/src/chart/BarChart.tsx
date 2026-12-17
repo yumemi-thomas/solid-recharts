@@ -3,7 +3,7 @@
 import { Rectangle } from "../shape/Rectangle";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { CartesianChart } from "./CartesianChart";
+import { CartesianChartImpl } from "./CartesianChart";
 import { CartesianChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["axis", "item"];
@@ -16,7 +16,7 @@ export function BarChart<DataPointType = unknown>(
   props: BarChartProps<DataPointType>,
 ): JSX.Element {
   return (
-    <CartesianChart
+    <CartesianChartImpl
       cursorShapes={{ Rectangle }}
       chartName="BarChart"
       defaultTooltipEventType="axis"

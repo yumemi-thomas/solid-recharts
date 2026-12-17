@@ -2,8 +2,7 @@
  * @fileOverview Curve
  *
  * Ported from recharts 3.8.1 src/shape/Curve.tsx (commit 7a23854).
- * Pure `getPath`/`getCurveFactory` helpers copied verbatim (modulo type
- * adjustments). Solid deviations:
+ * Solid deviations:
  *   - `className` → `class` (Omit the wide SVG `class`); `clsx` → `class={[...]}`.
  *   - `resolveDefaultProps` → `merge()` defaults via per-prop `?? default`.
  *   - `React.forwardRef` → `ref?: SVGPathElement | ((el: SVGPathElement) => void)`.
@@ -11,9 +10,8 @@
  *   - `useChartLayout()` returns `Accessor<LayoutType | undefined>` in Solid.
  *   - `svgPropertiesNoEvents(props)` (attributes) + `adaptEventHandlers(props)`
  *     (events, rewrapped props-first) — same split as recharts Curve.
- *   - `noUncheckedIndexedAccess`: `baseLine[index]` is `NullableCoordinate | undefined`
- *     but the `base?:` field in `NullableAreaPoint` already accepts `undefined`.
- *   - Two `@ts-expect-error` from recharts kept: d3's `defined()` changes the
+ *   - Pair area coordinates by index to avoid copying every point.
+ *   - One `@ts-expect-error` from recharts kept: d3's `defined()` changes the
  *     generic type internally but its typings don't reflect that.
  */
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
@@ -103,14 +101,8 @@ export type CurveType =
  */
 export type BaseLineType = number | ReadonlyArray<NullableCoordinate>;
 
-type AreaPoint = Coordinate & { base: Coordinate };
-type NullableAreaPoint = NullableCoordinate & { base?: NullableCoordinate };
-
 const defined = (p: NullableCoordinate): p is Coordinate =>
   isWellBehavedNumber(p.x) && isWellBehavedNumber(p.y);
-
-const areaDefined = (d: NullableAreaPoint): d is AreaPoint =>
-  d.base != null && defined(d.base) && defined(d);
 
 const getX = (p: Coordinate): number => p.x;
 const getY = (p: Coordinate): number => p.y;
@@ -155,54 +147,35 @@ export const getPath = ({
 }: GetPathProps): string | null => {
   const curveFactory = getCurveFactory(type, layout);
 
-  // When dealing with an area chart (where `baseLine` is an array),
-  // we need to pair points with their corresponding `baseLine` points first.
-  // This is to ensure that we filter points and their baseline counterparts together,
-  // preventing errors from mismatched array lengths and ensuring `defined` checks both.
-  // Narrow to the array form by EXCLUDING number/nullish rather than
-  // `Array.isArray` — the latter widens a ReadonlyArray to `any[]` (a TS
-  // limitation), which would make `baseLine[index]` an unsafe `any`. After this
-  // guard, baseLine is `ReadonlyArray<NullableCoordinate>`.
-  if (typeof baseLine !== "number" && baseLine != null) {
-    let lineFunction: D3AreaCurve<AreaPoint>;
-
-    // noUncheckedIndexedAccess: baseLine[index] is NullableCoordinate | undefined,
-    // which is compatible with `base?: NullableCoordinate` in NullableAreaPoint.
-    const areaPoints: ReadonlyArray<NullableAreaPoint> = points.map((entry, index) => ({
-      ...entry,
-      base: baseLine[index],
-    }));
-
-    if (layout === "vertical") {
-      lineFunction = shapeArea<AreaPoint>()
-        .y(getY)
-        .x1(getX)
-        .x0((d) => d.base.x);
-    } else {
-      lineFunction = shapeArea<AreaPoint>()
-        .x(getX)
-        .y1(getY)
-        .y0((d) => d.base.y);
+  // Preserve the original point/baseline pairing even when connecting gaps.
+  // D3 invokes coordinate accessors only for defined pairs. Passing indices
+  // avoids copying the payload and other fields of every point on each frame.
+  if (typeof baseLine === "object" && baseLine != null) {
+    const valid = (i: number): boolean => {
+      const point = points[i];
+      const base = baseLine[i];
+      return point != null && base != null && defined(base) && defined(point);
+    };
+    const indices: number[] = [];
+    for (let i = 0; i < points.length; i++) {
+      if (connectNulls === false || valid(i)) indices.push(i);
     }
-    /*
-     * What happens here is that the `.defined()` call will make it so that this function can accept
-     * nullable points, and internally it will filter them out and skip when generating the path.
-     * So on the input it accepts NullableCoordinate, but it never calls getX/getY on null points because of the defined() filter.
-     *
-     * The d3 type definition has only one generic so it doesn't allow to describe this properly.
-     * However. d3 types are mutable, but we can pretend that they are not, and we can pretend
-     * that calling defined() returns a new function with a different generic type.
-     */
-    // @ts-expect-error the defined call changes the generic type internally but d3 types don't reflect that
-    const nullableLineFunction: D3AreaCurve<NullableAreaPoint> = lineFunction
-      .defined(areaDefined)
-      .curve(curveFactory);
-
-    const finalPoints: ReadonlyArray<NullableAreaPoint> = connectNulls
-      ? areaPoints.filter(areaDefined)
-      : areaPoints;
-
-    return nullableLineFunction(finalPoints);
+    const area = shapeArea<number>().curve(curveFactory);
+    if (connectNulls === false) area.defined(valid);
+    const x = (i: number): number => points[i]?.x ?? 0;
+    const y = (i: number): number => points[i]?.y ?? 0;
+    if (layout === "vertical") {
+      area
+        .y(y)
+        .x1(x)
+        .x0((i) => baseLine[i]?.x ?? 0);
+    } else {
+      area
+        .x(x)
+        .y1(y)
+        .y0((i) => baseLine[i]?.y ?? 0);
+    }
+    return area(indices);
   }
 
   const formatPoints: ReadonlyArray<NullableCoordinate> = connectNulls

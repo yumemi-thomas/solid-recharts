@@ -16,7 +16,7 @@ import {
   selectYAxisRange,
   selectYAxisSettings,
 } from "../state/selectors/axisSelectors";
-import { usePlotArea } from "../hooks";
+import { selectPlotArea } from "../state/selectors/selectPlotArea";
 import { isFullViewport } from "../util/zoom/viewport";
 import type { CartesianViewBoxRequired } from "../util/types";
 
@@ -80,22 +80,14 @@ export function useGraphicalItemClipArea(
   xAxisId: AxisIdSource,
   yAxisId: AxisIdSource,
 ): Accessor<GraphicalItemClipArea | undefined> {
-  const plotArea = usePlotArea();
   const { needClip, needClipX, needClipY } = useNeedsClip(xAxisId, yAxisId);
-  const xAxisRange = useAppSelector((state) =>
-    selectXAxisRange(state, resolveAxisId(xAxisId), false),
-  );
-  const yAxisRange = useAppSelector((state) =>
-    selectYAxisRange(state, resolveAxisId(yAxisId), false),
-  );
-
-  return createMemo(() => {
-    const pa = plotArea();
-    if (!needClip() || pa == null) {
-      return undefined;
-    }
-    const xr = needClipX() ? xAxisRange() : undefined;
-    const yr = needClipY() ? yAxisRange() : undefined;
+  // An unclipped series has no need to observe the plot or either axis range.
+  return useAppSelector((state) => {
+    if (needClip() === false) return undefined;
+    const pa = selectPlotArea(state);
+    if (pa == null) return undefined;
+    const xr = needClipX() ? selectXAxisRange(state, resolveAxisId(xAxisId), false) : undefined;
+    const yr = needClipY() ? selectYAxisRange(state, resolveAxisId(yAxisId), false) : undefined;
     return {
       x: xr ? Math.min(xr[0], xr[1]) : pa.x - pa.width / 2,
       y: yr ? Math.min(yr[0], yr[1]) : pa.y - pa.height / 2,

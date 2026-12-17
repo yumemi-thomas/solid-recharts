@@ -186,8 +186,13 @@
     },
     "line-chart/resize": {
       "allow": [],
-      "maxReruns": 89,
-      "maxWastedRuns": 23
+      "maxReruns": 77,
+      "maxWastedRuns": 22
+    },
+    "line-chart/resize-with-tooltip": {
+      "allow": [],
+      "maxReruns": 108,
+      "maxWastedRuns": 32
     }
   }
 }

@@ -5,7 +5,7 @@ import { merge, omit } from "solid-js";
 import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { PolarChart } from "./PolarChart";
+import { PolarChartImpl } from "./PolarChart";
 import { PolarChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["axis"];
@@ -26,7 +26,7 @@ export function RadarChart<DataPointType = unknown>(
   const categoricalChartProps = merge(defaultRadarChartProps, omit(props, "ref"));
 
   return (
-    <PolarChart
+    <PolarChartImpl
       cursorShapes={axisCursorShapes}
       chartName="RadarChart"
       defaultTooltipEventType="axis"

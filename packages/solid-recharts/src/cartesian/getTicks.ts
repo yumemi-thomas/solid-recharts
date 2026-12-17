@@ -28,18 +28,20 @@ function getTicksEnd(
   ticks: ReadonlyArray<CartesianTickItem>,
   minTickGap: number,
 ): ReadonlyArray<CartesianTickItem> {
-  const result = (ticks || []).slice();
-  const len = result.length;
+  // Only copy ticks that survive collision detection. Dense axes can reject
+  // thousands of candidates before measuring even the next label.
+  const result: CartesianTickItem[] = [];
+  const len = ticks.length;
 
   const { start } = boundaries;
   let { end } = boundaries;
 
   for (let i = len - 1; i >= 0; i--) {
-    const initialEntry = result[i];
+    const initialEntry = ticks[i];
     if (initialEntry == null) {
       continue;
     }
-    let entry = initialEntry;
+    let tickCoord = initialEntry.coordinate;
     let size: number | undefined;
     const getSize = (): number => {
       if (size === undefined) {
@@ -49,26 +51,19 @@ function getTicksEnd(
     };
 
     if (i === len - 1) {
-      const gap = sign * (entry.coordinate + (sign * getSize()) / 2 - end);
-      result[i] = entry = {
-        ...entry,
-        tickCoord: gap > 0 ? entry.coordinate - gap * sign : entry.coordinate,
-      };
-    } else {
-      result[i] = entry = { ...entry, tickCoord: entry.coordinate };
+      const gap = sign * (tickCoord + (sign * getSize()) / 2 - end);
+      if (gap > 0) tickCoord -= gap * sign;
     }
 
-    if (entry.tickCoord != null) {
-      const isShow = isVisible(sign, entry.tickCoord, getSize, start, end);
-
-      if (isShow) {
-        end = entry.tickCoord - sign * (getSize() / 2 + minTickGap);
-        result[i] = { ...entry, isShow: true };
-      }
+    if (tickCoord != null && isVisible(sign, tickCoord, getSize, start, end)) {
+      end = tickCoord - sign * (getSize() / 2 + minTickGap);
+      result.push({ ...initialEntry, tickCoord, isShow: true });
+    } else if (initialEntry.isShow) {
+      result.push({ ...initialEntry, tickCoord });
     }
   }
 
-  return result;
+  return result.reverse();
 }
 
 function getTicksStart(
@@ -79,41 +74,35 @@ function getTicksStart(
   minTickGap: number,
   preserveEnd?: boolean,
 ): ReadonlyArray<CartesianTickItem> {
-  // This method mutates the array, so the clone is necessary.
-  const result: Array<CartesianTickItem> = (ticks || []).slice();
-  const len = result.length;
+  const result: CartesianTickItem[] = [];
+  const len = ticks.length;
+  let last: CartesianTickItem | undefined;
 
   let { start, end } = boundaries;
 
   if (preserveEnd) {
     // Try to guarantee the tail is displayed.
-    let tail = ticks[len - 1];
+    const tail = ticks[len - 1];
     if (tail != null) {
       const tailSize = getTickSize(tail, len - 1);
       const tailGap = sign * (tail.coordinate + (sign * tailSize) / 2 - end);
-      result[len - 1] = tail = {
-        ...tail,
-        tickCoord: tailGap > 0 ? tail.coordinate - tailGap * sign : tail.coordinate,
-      };
-
-      if (tail.tickCoord != null) {
-        const isTailShow = isVisible(sign, tail.tickCoord, () => tailSize, start, end);
-
-        if (isTailShow) {
-          end = tail.tickCoord - sign * (tailSize / 2 + minTickGap);
-          result[len - 1] = { ...tail, isShow: true };
-        }
+      const tickCoord = tailGap > 0 ? tail.coordinate - tailGap * sign : tail.coordinate;
+      if (tickCoord != null && isVisible(sign, tickCoord, () => tailSize, start, end)) {
+        end = tickCoord - sign * (tailSize / 2 + minTickGap);
+        last = { ...tail, tickCoord, isShow: true };
+      } else if (tail.isShow) {
+        last = { ...tail, tickCoord };
       }
     }
   }
 
   const count = preserveEnd ? len - 1 : len;
   for (let i = 0; i < count; i++) {
-    const initialEntry = result[i];
+    const initialEntry = ticks[i];
     if (initialEntry == null) {
       continue;
     }
-    let entry = initialEntry;
+    let tickCoord = initialEntry.coordinate;
     let size: number | undefined;
     const getSize = (): number => {
       if (size === undefined) {
@@ -123,25 +112,19 @@ function getTicksStart(
     };
 
     if (i === 0) {
-      const gap = sign * (entry.coordinate - (sign * getSize()) / 2 - start);
-      result[i] = entry = {
-        ...entry,
-        tickCoord: gap < 0 ? entry.coordinate - gap * sign : entry.coordinate,
-      };
-    } else {
-      result[i] = entry = { ...entry, tickCoord: entry.coordinate };
+      const gap = sign * (tickCoord - (sign * getSize()) / 2 - start);
+      if (gap < 0) tickCoord -= gap * sign;
     }
 
-    if (entry.tickCoord != null) {
-      const isShow = isVisible(sign, entry.tickCoord, getSize, start, end);
-
-      if (isShow) {
-        start = entry.tickCoord + sign * (getSize() / 2 + minTickGap);
-        result[i] = { ...entry, isShow: true };
-      }
+    if (tickCoord != null && isVisible(sign, tickCoord, getSize, start, end)) {
+      start = tickCoord + sign * (getSize() / 2 + minTickGap);
+      result.push({ ...initialEntry, tickCoord, isShow: true });
+    } else if (initialEntry.isShow) {
+      result.push({ ...initialEntry, tickCoord });
     }
   }
 
+  if (last) result.push(last);
   return result;
 }
 
@@ -172,8 +155,6 @@ export function getTicks(
   if (isNumber(interval) || Global.isSsr) {
     return getNumberIntervalTicks(ticks, isNumber(interval) ? interval : 0) ?? [];
   }
-
-  let candidates: ReadonlyArray<CartesianTickItem> = [];
 
   const sizeKey = orientation === "top" || orientation === "bottom" ? "width" : "height";
   const unitSize: Size =
@@ -210,7 +191,7 @@ export function getTicks(
   }
 
   if (interval === "preserveStart" || interval === "preserveStartEnd") {
-    candidates = getTicksStart(
+    return getTicksStart(
       sign,
       boundaries,
       getTickSize,
@@ -218,9 +199,6 @@ export function getTicks(
       minTickGap,
       interval === "preserveStartEnd",
     );
-  } else {
-    candidates = getTicksEnd(sign, boundaries, getTickSize, ticks, minTickGap);
   }
-
-  return candidates.filter((entry) => entry.isShow);
+  return getTicksEnd(sign, boundaries, getTickSize, ticks, minTickGap);
 }

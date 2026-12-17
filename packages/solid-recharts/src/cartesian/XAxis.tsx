@@ -267,16 +267,20 @@ export function XAxis<DataPointType = unknown, DataValueType = unknown>(
   }
 
   const isPanorama = useIsPanorama();
-  const viewBox = useAppSelector(selectAxisViewBox);
-  const position = useAppSelector((state) => selectXAxisPosition(state, xAxisId()));
-  const size = useAppSelector((state) => selectXAxisSize(state, xAxisId()));
+  const dimensions = useAppSelector(
+    (state) => ({
+      viewBox: selectAxisViewBox(state),
+      size: selectXAxisSize(state, xAxisId()),
+    }),
+    (a, b) => shallowEqual(a.viewBox, b.viewBox) && shallowEqual(a.size, b.size),
+  );
   const ticks = useAppSelector((state) => selectTicksOfAxis(state, "xAxis", xAxisId(), isPanorama));
   // The store settings win over the props: when two axes share an ID, both draw what the chart uses.
   const settings = useAppSelector((state) => selectXAxisSettingsNoDefaults(state, xAxisId()));
   const axisRender = createMemo(
     () => {
-      const p = position();
-      const s = size();
+      const p = store == null ? undefined : selectXAxisPosition(store.state, xAxisId());
+      const s = dimensions()?.size;
       if (p == null || s == null || settings() == null) {
         return null;
       }
@@ -321,7 +325,7 @@ export function XAxis<DataPointType = unknown, DataValueType = unknown>(
             y={ar().position.y}
             width={ar().size.width}
             height={ar().size.height}
-            viewBox={viewBox()}
+            viewBox={dimensions()?.viewBox}
             hide={settings()?.hide}
             name={settings()?.name}
             orientation={settings()?.orientation}

@@ -8,7 +8,7 @@
 import { merge, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { PolarChart } from "./PolarChart";
+import { PolarChartImpl } from "./PolarChart";
 import { PolarChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["item"];
@@ -29,7 +29,7 @@ export function PieChart<DataPointType = unknown>(
   const categoricalChartProps = merge(defaultPieChartProps, omit(props, "ref"));
 
   return (
-    <PolarChart
+    <PolarChartImpl
       chartName="PieChart"
       defaultTooltipEventType="item"
       validateTooltipEventTypes={allowedTooltipTypes}

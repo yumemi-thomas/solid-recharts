@@ -95,7 +95,7 @@ export type CursorConnectedProps = CursorProps & {
 // Keep each chart's default cursor shapes reachable from that chart alone.
 // Line and area charts also accept radial layouts. The public standalone
 // cursor supports all shapes, including charts supplied by a custom store.
-const allShapes = { Rectangle, Cross, Curve };
+export const allShapes = { Rectangle, Cross, Curve };
 export type CursorShapes = Partial<typeof allShapes>;
 export const axisCursorShapes = { Curve };
 

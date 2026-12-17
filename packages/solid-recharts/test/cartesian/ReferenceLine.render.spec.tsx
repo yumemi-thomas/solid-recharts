@@ -4,7 +4,7 @@
 // at y=value spans the full plot width at the y the Y scale maps `value` to, and
 // a vertical line at x=category spans the full plot height at that band's x.
 import { describe, expect, it } from "vitest";
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { LineChart, Line, XAxis, YAxis, ReferenceLine } from "../../src";
 
@@ -131,4 +131,36 @@ describe("<ReferenceLine />", () => {
     // No broken camelCase attribute leaked through.
     expect(line?.getAttribute("strokeWidth")).toBeNull();
   });
+});
+
+it("passes camelCase SVG props to a custom line when clipping changes without moving it", () => {
+  const [hidden, setHidden] = createSignal(false);
+  const { container } = render(() => (
+    <LineChart width={500} height={500} data={data}>
+      <XAxis dataKey="name" />
+      <YAxis type="number" domain={[0, 100]} />
+      <Line dataKey="uv" isAnimationActive={false} />
+      <ReferenceLine
+        y={50}
+        strokeWidth={3}
+        ifOverflow={hidden() ? "hidden" : "visible"}
+        shape={(p) => (
+          <line
+            data-testid="custom"
+            stroke-width={p.strokeWidth}
+            clip-path={p.clipPath?.toString()}
+            x1={p.x1}
+          />
+        )}
+      />
+    </LineChart>
+  ));
+  flush();
+  const line = () => container.querySelector('[data-testid="custom"]');
+  expect(line()).toHaveAttribute("stroke-width", "3");
+  expect(line()).not.toHaveAttribute("clip-path");
+  setHidden(true);
+  flush();
+  expect(line()).toHaveAttribute("clip-path", expect.stringMatching(/^url\(#.+\)$/));
+  expect(line()).toHaveAttribute("x1", "65");
 });

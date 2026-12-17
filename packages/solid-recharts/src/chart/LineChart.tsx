@@ -3,7 +3,7 @@
 import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { CartesianChart } from "./CartesianChart";
+import { CartesianChartImpl } from "./CartesianChart";
 import { CartesianChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["axis"];
@@ -18,7 +18,7 @@ export function LineChart<DataPointType = unknown>(
   props: LineChartProps<DataPointType>,
 ): JSX.Element {
   return (
-    <CartesianChart
+    <CartesianChartImpl
       cursorShapes={axisCursorShapes}
       chartName="LineChart"
       defaultTooltipEventType="axis"

@@ -4,6 +4,8 @@
 // pass `zIndex={0}` to opt out of the default z-index portal (exactly as the
 // reference spec does — no portal targets exist outside a real chart surface).
 // A custom cursor is a function here, because Solid cannot clone an element.
+import { PolarChart } from "../../src/chart/PolarChart";
+import { CartesianChart } from "../../src/chart/CartesianChart";
 import { describe, expect, it, vi } from "vitest";
 import { createEffect, createSignal, flush } from "solid-js";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
@@ -289,4 +291,61 @@ it("renders a custom polar cursor for a synced cartesian coordinate without line
   flush();
   expect(container.querySelector(".recharts-tooltip-wrapper")).toHaveTextContent("y : 7");
   expect(container.querySelector(".synced")).toHaveTextContent("1-undefined");
+});
+
+it("draws a default curve for a custom axis chart with no shape configuration", () => {
+  const { container } = render(() => (
+    <CartesianChart
+      chartName="CustomChart"
+      defaultTooltipEventType="axis"
+      validateTooltipEventTypes={["axis"]}
+      tooltipPayloadSearcher={arrayTooltipSearcher}
+      categoricalChartProps={{
+        width: 400,
+        height: 260,
+        data: PageData,
+        get children() {
+          return (
+            <>
+              <Line dataKey="uv" isAnimationActive={false} />
+              <Tooltip defaultIndex={1} isAnimationActive={false} />
+            </>
+          );
+        },
+      }}
+    />
+  ));
+  flush();
+  expect(container.querySelector(".recharts-tooltip-item")).toBeVisible();
+  expect(container.querySelector(".recharts-tooltip-cursor.recharts-curve")).toBeVisible();
+});
+
+it("draws a default curve for a custom centric chart", () => {
+  const { container } = render(() => (
+    <PolarChart
+      chartName="CustomChart"
+      defaultTooltipEventType="axis"
+      validateTooltipEventTypes={["axis"]}
+      tooltipPayloadSearcher={arrayTooltipSearcher}
+      categoricalChartProps={{
+        layout: "centric",
+        width: 400,
+        height: 300,
+        startAngle: 90,
+        endAngle: -270,
+        data: PageData,
+        get children() {
+          return (
+            <>
+              <Radar dataKey="uv" isAnimationActive={false} />
+              <Tooltip defaultIndex={1} isAnimationActive={false} />
+            </>
+          );
+        },
+      }}
+    />
+  ));
+  flush();
+  expect(container.querySelector(".recharts-tooltip-item")).toBeVisible();
+  expect(container.querySelector(".recharts-tooltip-cursor.recharts-curve")).toBeVisible();
 });

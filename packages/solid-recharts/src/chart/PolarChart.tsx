@@ -9,6 +9,7 @@
 // forwards cx/cy onto the root <svg> (faithful) and drops the rest.
 import { createMemo, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { allShapes } from "../component/Cursor";
 import { ChartOptions } from "../state/optionsSlice";
 import { RechartsStoreProvider } from "../state/RechartsStoreProvider";
 import { ChartDataContextProvider } from "../context/chartDataContext";
@@ -31,7 +32,6 @@ const defaultMargin: Margin = { top: 5, right: 5, bottom: 5, left: 5 };
  */
 export interface PolarChartOptions {
   chartName: string;
-  cursorShapes?: ChartOptions["cursorShapes"];
   defaultTooltipEventType: TooltipEventType;
   validateTooltipEventTypes: ReadonlyArray<TooltipEventType>;
   tooltipPayloadSearcher: TooltipPayloadSearcher;
@@ -39,7 +39,15 @@ export interface PolarChartOptions {
   ref?: SVGSVGElement | ((el: SVGSVGElement) => void);
 }
 
-export const PolarChart = (props: PolarChartOptions): JSX.Element => {
+// Custom charts have no fixed chart name. Keep the full shape set on this
+// entry point so built-in charts can still bundle just their own shapes.
+export const PolarChart = (props: PolarChartOptions): JSX.Element => (
+  <PolarChartImpl {...props} cursorShapes={allShapes} />
+);
+
+export const PolarChartImpl = (
+  props: PolarChartOptions & Pick<ChartOptions, "cursorShapes">,
+): JSX.Element => {
   const cp = (): PolarChartProps => props.categoricalChartProps;
 
   const options = (): ChartOptions => ({

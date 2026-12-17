@@ -30,7 +30,10 @@ import {
 } from "../state/selectors/axisSelectors";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useClipPathId } from "../container/ClipPathProvider";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsKeepCase,
+} from "../util/svgPropertiesAndEvents";
 import { useUniqueId } from "../util/useUniqueId";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { BandPosition, RechartsScale } from "../util/scale/RechartsScale";
@@ -57,13 +60,8 @@ type ReferenceCoordinateValue = number | string;
 /** Orientation of the two cartesian axes (xAxis is top/bottom, yAxis is left/right). */
 type AxisOrientation = "top" | "bottom" | "left" | "right";
 
-/**
- * Props of the inner `<line>` shape (after svg filtering + endpoint geometry).
- * NOT wrapped in CamelSvgProps: this is a DOM-READY OUTPUT payload (built from
- * svgPropertiesAndEvents, spread verbatim onto <line> / handed to `shape`
- * functions), so its keys are the real kebab attribute names by design.
- */
-export type LineShapeProps = Partial<JSX.LineSVGAttributes<SVGLineElement>> & {
+/** The custom shape receives component props. Only the default line needs DOM attribute names. */
+export type LineShapeProps = Partial<CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>> & {
   x1?: number;
   y1?: number;
   x2?: number;
@@ -243,7 +241,7 @@ const renderLine = (
   ) {
     return null;
   }
-  return <line {...lineProps} class="recharts-reference-line-line" />;
+  return <line {...svgPropertiesAndEvents(lineProps)} class="recharts-reference-line-line" />;
 };
 
 function ReportReferenceLine(props: ReferenceLineSettings): JSX.Element {
@@ -365,8 +363,8 @@ function ReferenceLineImpl(props: Props): JSX.Element {
     const clipPath = resolvedProps().ifOverflow === "hidden" ? `url(#${clipPathId})` : undefined;
     const ownProps = omit(resolvedProps(), "children", "label", "shape");
     const line: LineShapeProps = {
-      "clip-path": clipPath,
-      ...svgPropertiesAndEvents({ ...ownProps }),
+      clipPath,
+      ...svgPropertiesAndEventsKeepCase({ ...ownProps }),
       x1: c.x1,
       y1: c.y1,
       x2: c.x2,

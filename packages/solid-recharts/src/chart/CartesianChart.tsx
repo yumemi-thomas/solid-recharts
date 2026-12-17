@@ -6,6 +6,7 @@
 // required-ness typing gap). Provider + Report components mirror recharts.
 import { createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { allShapes } from "../component/Cursor";
 import { ChartOptions } from "../state/optionsSlice";
 import { RechartsStoreProvider } from "../state/RechartsStoreProvider";
 import { ChartDataContextProvider } from "../context/chartDataContext";
@@ -26,7 +27,6 @@ const defaultMargin: Margin = { top: 5, right: 5, bottom: 5, left: 5 };
  */
 export interface CartesianChartOptions {
   chartName: string;
-  cursorShapes?: ChartOptions["cursorShapes"];
   defaultTooltipEventType: TooltipEventType;
   validateTooltipEventTypes: ReadonlyArray<TooltipEventType>;
   tooltipPayloadSearcher: TooltipPayloadSearcher;
@@ -34,7 +34,15 @@ export interface CartesianChartOptions {
   ref?: SVGSVGElement | ((el: SVGSVGElement) => void);
 }
 
-export const CartesianChart = (props: CartesianChartOptions): JSX.Element => {
+// Custom charts have no fixed chart name. Keep the full shape set on this
+// entry point so built-in charts can still bundle just their own shapes.
+export const CartesianChart = (props: CartesianChartOptions): JSX.Element => (
+  <CartesianChartImpl {...props} cursorShapes={allShapes} />
+);
+
+export const CartesianChartImpl = (
+  props: CartesianChartOptions & Pick<ChartOptions, "cursorShapes">,
+): JSX.Element => {
   const cp = (): CartesianChartProps => props.categoricalChartProps;
 
   // Brush panorama: a nested `<SomeChart>` inside `<Brush>` is an overview of the
