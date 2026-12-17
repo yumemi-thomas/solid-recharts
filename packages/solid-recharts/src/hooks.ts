@@ -288,9 +288,28 @@ export const useOffset = (): Accessor<ChartOffset | undefined> => useAppSelector
  */
 export const usePlotArea = (): Accessor<PlotArea | undefined> => useAppSelector(selectPlotArea);
 
-/** Data points currently visible in the tooltip. @since 3.1 */
-export const useActiveTooltipDataPoints = (): Accessor<ReadonlyArray<unknown> | undefined> =>
-  useAppSelector(selectActiveTooltipDataPoints, shallowEqual);
+/**
+ * Data points currently visible in the tooltip. @since 3.1
+ *
+ * recharts types the points with a type parameter it does not check (`useActiveTooltipDataPoints<T>()`).
+ * Here the type comes from a type guard instead: `useActiveTooltipDataPoints(isRow)` returns the points
+ * that are rows. Without a guard the points are `unknown`.
+ */
+export function useActiveTooltipDataPoints(): Accessor<ReadonlyArray<unknown> | undefined>;
+export function useActiveTooltipDataPoints<T>(
+  isDataPoint: (entry: unknown) => entry is T,
+): Accessor<ReadonlyArray<T> | undefined>;
+export function useActiveTooltipDataPoints<T>(
+  isDataPoint?: (entry: unknown) => entry is T,
+): Accessor<ReadonlyArray<unknown> | undefined> {
+  if (isDataPoint == null) {
+    return useAppSelector(selectActiveTooltipDataPoints, shallowEqual);
+  }
+  return useAppSelector(
+    (state) => selectActiveTooltipDataPoints(state)?.filter(isDataPoint),
+    shallowEqual,
+  );
+}
 
 /**
  * The active tooltip label — one of the chart-data values, used as the tooltip
