@@ -89,62 +89,10 @@ const getPolygonPath = (
   return path;
 };
 
-interface GridElementProps {
-  cx: number;
-  cy: number;
-  /** SVG attributes that every ring and every line gets. */
-  svgProps: Record<string, unknown>;
-  class: string | undefined;
-}
-
-const ConcentricRing = (
-  props: GridElementProps & {
-    radius: number;
-    gridType: "polygon" | "circle";
-    polarAngles: ReadonlyArray<number>;
-    fill: string | undefined;
-  },
-): JSX.Element => (
-  <Show
-    when={props.gridType === "circle"}
-    fallback={
-      <path
-        {...props.svgProps}
-        fill={props.fill}
-        class={["recharts-polar-grid-concentric-polygon", props.class]}
-        d={getPolygonPath(props.radius, props.cx, props.cy, props.polarAngles)}
-      />
-    }
-  >
-    <circle
-      {...props.svgProps}
-      fill={props.fill}
-      class={["recharts-polar-grid-concentric-circle", props.class]}
-      cx={props.cx}
-      cy={props.cy}
-      r={props.radius}
-    />
-  </Show>
-);
-
-const RadialLine = (
-  props: GridElementProps & { angle: number; innerRadius: number; outerRadius: number },
-): JSX.Element => {
-  const start = (): { x: number; y: number } =>
-    polarToCartesian(props.cx, props.cy, props.innerRadius, props.angle);
-  const end = (): { x: number; y: number } =>
-    polarToCartesian(props.cx, props.cy, props.outerRadius, props.angle);
-  return (
-    <line
-      {...props.svgProps}
-      class={props.class}
-      x1={start().x}
-      y1={start().y}
-      x2={end().x}
-      y2={end().y}
-    />
-  );
-};
+// One element of the grid: its SVG attributes and its classes.
+type GridShape = { attributes: Record<string, unknown>; class: JSX.ClassValue };
+// A radial line, keyed by its angle as recharts keys it (`line-${entry}`, PolarGrid.tsx:179).
+type GridLine = GridShape & { angle: number };
 
 type GridGeometry = {
   cx: number;
@@ -154,6 +102,18 @@ type GridGeometry = {
   angles: ReadonlyArray<number>;
   radii: ReadonlyArray<number>;
 };
+
+// The angles and radii are new arrays whenever the store recomputes them; equal ones draw the same grid.
+const sameGeometry = (a: GridGeometry | undefined, b: GridGeometry | undefined): boolean =>
+  a === b ||
+  (a != null &&
+    b != null &&
+    a.cx === b.cx &&
+    a.cy === b.cy &&
+    a.innerRadius === b.innerRadius &&
+    a.outerRadius === b.outerRadius &&
+    shallowEqual(a.angles, b.angles) &&
+    shallowEqual(a.radii, b.radii));
 
 /**
  * @consumes PolarViewBoxContext
@@ -197,30 +157,39 @@ export const PolarGrid = (props: PolarGridProps): JSX.Element => {
   );
 
   const polarViewBox = useAppSelector(selectPolarViewBox);
-  const anglesFromStore = useAppSelector((state) =>
-    selectPolarGridAngles(state, resolved.angleAxisId),
+  // The selectors map the ticks to a new array whenever the ticks are computed again; an equal one draws the
+  // same grid.
+  const anglesFromStore = useAppSelector(
+    (state) => selectPolarGridAngles(state, resolved.angleAxisId),
+    shallowEqual,
   );
-  const radiiFromStore = useAppSelector((state) =>
-    selectPolarGridRadii(state, resolved.radiusAxisId),
+  const radiiFromStore = useAppSelector(
+    (state) => selectPolarGridRadii(state, resolved.radiusAxisId),
+    shallowEqual,
   );
 
-  const geometry = createMemo<GridGeometry | undefined>(() => {
-    const viewBox = polarViewBox();
-    const angles = props.polarAngles ?? anglesFromStore();
-    const radii = props.polarRadius ?? radiiFromStore();
-    const outerRadius = viewBox?.outerRadius ?? props.outerRadius ?? 0;
-    if (angles == null || radii == null || outerRadius <= 0) {
-      return undefined;
-    }
-    return {
-      cx: viewBox?.cx ?? props.cx ?? 0,
-      cy: viewBox?.cy ?? props.cy ?? 0,
-      innerRadius: viewBox?.innerRadius ?? props.innerRadius ?? 0,
-      outerRadius,
-      angles,
-      radii: radii.map((radius) => getPercentValue(radius, outerRadius)),
-    };
-  });
+  const geometry = createMemo<GridGeometry | undefined>(
+    () => {
+      const viewBox = polarViewBox();
+      const angles = props.polarAngles ?? anglesFromStore();
+      const radii = props.polarRadius ?? radiiFromStore();
+      const outerRadius = viewBox?.outerRadius ?? props.outerRadius ?? 0;
+      if (angles == null || radii == null || outerRadius <= 0) {
+        return undefined;
+      }
+      return {
+        cx: viewBox?.cx ?? props.cx ?? 0,
+        cy: viewBox?.cy ?? props.cy ?? 0,
+        innerRadius: viewBox?.innerRadius ?? props.innerRadius ?? 0,
+        outerRadius,
+        angles,
+        radii: radii.map((radius) => getPercentValue(radius, outerRadius)),
+      };
+    },
+    { equals: sameGeometry },
+  );
+  // What recharts' `svgPropertiesNoEvents(props)` gives every ring and every line: the presentation
+  // props, then `cx`, `cy` and the background paint (PolarGrid.tsx:320-336).
   const svgProps = createMemo<Record<string, unknown>>(
     () => ({
       ...svgPropertiesNoEvents(pickSvgProps(themeProps())),
@@ -230,70 +199,94 @@ export const PolarGrid = (props: PolarGridProps): JSX.Element => {
     }),
     { equals: shallowEqual },
   );
-  const hasBackground = (): boolean => {
-    const fill = background.paint();
-    return fill != null && fill !== "" && fill !== "none";
+  const isCircle = (): boolean => resolved.gridType === "circle";
+  // A concentric circle or polygon, as `ConcentricCircle` / `ConcentricPolygon` draw it
+  // (PolarGrid.tsx:190-218): the shape props, with `radius` among them, then the geometry.
+  const ring = (grid: GridGeometry, radius: number, fill: string | undefined): GridShape => {
+    const attributes = { ...svgProps(), radius, fill };
+    return isCircle()
+      ? {
+          attributes: { ...attributes, cx: grid.cx, cy: grid.cy, r: radius },
+          class: ["recharts-polar-grid-concentric-circle", props.class],
+        }
+      : {
+          attributes: { ...attributes, d: getPolygonPath(radius, grid.cx, grid.cy, grid.angles) },
+          class: ["recharts-polar-grid-concentric-polygon", props.class],
+        };
   };
+  // The background comes first, so it does not cover the strokes of the smaller rings
+  // (PolarGrid.tsx:234-236).
+  const backgroundRing = createMemo<GridShape | undefined>(() => {
+    const grid = geometry();
+    const fill = background.paint();
+    if (grid == null || grid.radii.length === 0 || fill == null || fill === "" || fill === "none") {
+      return undefined;
+    }
+    return ring(grid, Math.max(...grid.radii), fill);
+  });
+  // Every ring and every line is computed here, once for the grid, as recharts maps them in one
+  // render (PolarGrid.tsx:165-184, 238-246); each row of the lists below reads only its own entry.
+  const rings = createMemo<ReadonlyArray<GridShape>>(() => {
+    const grid = geometry();
+    return grid == null ? [] : grid.radii.map((radius) => ring(grid, radius, "none"));
+  });
+  const lines = createMemo<ReadonlyArray<GridLine>>(() => {
+    const grid = geometry();
+    if (grid == null || !resolved.radialLines) {
+      return [];
+    }
+    const attributes = svgProps();
+    return grid.angles.map((angle) => {
+      const start = polarToCartesian(grid.cx, grid.cy, grid.innerRadius, angle);
+      const end = polarToCartesian(grid.cx, grid.cy, grid.outerRadius, angle);
+      return {
+        angle,
+        attributes: { ...attributes, x1: start.x, y1: start.y, x2: end.x, y2: end.y },
+        class: props.class,
+      };
+    });
+  });
 
   return (
     <Show when={geometry()}>
-      {(grid) => (
-        <ZIndexLayer zIndex={resolved.zIndex}>
-          <g class="recharts-polar-grid">
-            <Show when={background.hasDefinition()}>
-              <defs>{background.renderDefinition()}</defs>
-            </Show>
-            <Show when={grid().radii.length > 0}>
-              <g class="recharts-polar-grid-concentric">
-                {/* The background comes first, so it does not cover the strokes of the smaller rings */}
-                <Show when={hasBackground()}>
-                  <ConcentricRing
-                    cx={grid().cx}
-                    cy={grid().cy}
-                    radius={Math.max(...grid().radii)}
-                    gridType={resolved.gridType}
-                    polarAngles={grid().angles}
-                    svgProps={svgProps()}
-                    fill={background.paint()}
-                    class={props.class}
-                  />
+      <ZIndexLayer zIndex={resolved.zIndex}>
+        <g class="recharts-polar-grid">
+          <Show when={background.hasDefinition()}>
+            <defs>{background.renderDefinition()}</defs>
+          </Show>
+          <Show when={rings().length > 0}>
+            <g class="recharts-polar-grid-concentric">
+              <Show
+                when={isCircle()}
+                fallback={
+                  <>
+                    <Show when={backgroundRing()}>
+                      {(shape) => <path {...shape().attributes} class={shape().class} />}
+                    </Show>
+                    <For each={rings()} keyed={false}>
+                      {(shape) => <path {...shape().attributes} class={shape().class} />}
+                    </For>
+                  </>
+                }
+              >
+                <Show when={backgroundRing()}>
+                  {(shape) => <circle {...shape().attributes} class={shape().class} />}
                 </Show>
-                <For each={grid().radii} keyed={false}>
-                  {(radius) => (
-                    <ConcentricRing
-                      cx={grid().cx}
-                      cy={grid().cy}
-                      radius={radius()}
-                      gridType={resolved.gridType}
-                      polarAngles={grid().angles}
-                      svgProps={svgProps()}
-                      fill="none"
-                      class={props.class}
-                    />
-                  )}
+                <For each={rings()} keyed={false}>
+                  {(shape) => <circle {...shape().attributes} class={shape().class} />}
                 </For>
-              </g>
-            </Show>
-            <Show when={resolved.radialLines && grid().angles.length > 0}>
-              <g class="recharts-polar-grid-angle">
-                <For each={grid().angles} keyed={false}>
-                  {(angle) => (
-                    <RadialLine
-                      cx={grid().cx}
-                      cy={grid().cy}
-                      angle={angle()}
-                      innerRadius={grid().innerRadius}
-                      outerRadius={grid().outerRadius}
-                      svgProps={svgProps()}
-                      class={props.class}
-                    />
-                  )}
-                </For>
-              </g>
-            </Show>
-          </g>
-        </ZIndexLayer>
-      )}
+              </Show>
+            </g>
+          </Show>
+          <Show when={lines().length > 0}>
+            <g class="recharts-polar-grid-angle">
+              <For each={lines()} keyed={(line) => line.angle}>
+                {(line) => <line {...line().attributes} class={line().class} />}
+              </For>
+            </g>
+          </Show>
+        </g>
+      </ZIndexLayer>
     </Show>
   );
 };

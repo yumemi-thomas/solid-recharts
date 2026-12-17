@@ -2,6 +2,7 @@
 //
 // Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { shallowEqual } from "../util/ShallowEqual";
 import { createMemo, For, Show } from "solid-js";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { JSX } from "@solidjs/web";
@@ -269,7 +270,6 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
     defaultLegacyThemeProps,
   );
   const axisProps = createMemo(() => pickPolarAxisSvgProps(propsWithTheme()));
-
   if (store != null) {
     registerInStore<RadiusAxisSettings>(
       (): RadiusAxisSettings | undefined => {
@@ -315,6 +315,20 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
   );
   const ticks = useAppSelector((state) =>
     selectPolarAxisTicks(state, "radiusAxis", merged.radiusAxisId, false),
+  );
+
+  // recharts spreads the rest of its props, the view box included, on the axis line
+  // (`orientation`, PolarRadiusAxis.tsx:318-342) and on the tick texts (`cx`, `cy` and `orientation`,
+  // PolarRadiusAxis.tsx:361-378).
+  const axisLineProps = createMemo(() => ({ ...axisProps(), orientation: merged.orientation }), {
+    equals: shallowEqual,
+  });
+  const tickAxisProps = createMemo(
+    () => {
+      const vb = viewBox();
+      return { ...axisProps(), cx: vb?.cx, cy: vb?.cy, orientation: merged.orientation };
+    },
+    { equals: shallowEqual },
   );
 
   const renderData = (): { cx: number; cy: number; ticks: ReadonlyArray<TickItem> } | null => {
@@ -364,7 +378,7 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
                 reposition). Kebab via the canonical helper (intrinsic <line>). */}
               <line
                 class="recharts-polar-radius-axis-line"
-                {...svgPropertiesNoEvents(axisProps())}
+                {...svgPropertiesNoEvents(axisLineProps())}
                 fill="none"
                 {...(typeof merged.axisLine === "object" && merged.axisLine != null
                   ? svgPropertiesNoEvents({ ...merged.axisLine })
@@ -389,7 +403,7 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
                       angle={merged.angle}
                       orientation={merged.orientation}
                       tick={merged.tick}
-                      axisProps={axisProps()}
+                      axisProps={tickAxisProps()}
                       stroke={propsWithTheme().stroke}
                       tickFormatter={merged.tickFormatter}
                       events={props}
