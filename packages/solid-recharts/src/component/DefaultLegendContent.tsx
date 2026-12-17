@@ -234,11 +234,11 @@ const LegendIcon = (props: {
   // The shape-based icons ("circle", "star", …) are rendered through <Symbols>.
   const symbolType = (): SymbolType => {
     const icon = preferredIcon();
-    return icon == null ||
-      icon === "none" ||
-      icon === "plainline" ||
-      icon === "line" ||
-      icon === "rect"
+    // recharts passes an unset type to <Symbols>, whose default type is "circle".
+    if (icon == null) {
+      return "circle";
+    }
+    return icon === "none" || icon === "plainline" || icon === "line" || icon === "rect"
       ? "square"
       : icon;
   };
