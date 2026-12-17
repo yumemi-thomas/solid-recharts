@@ -14,8 +14,5 @@ export function getSliced<T>(
   if (!isRuntimeArray(arr)) {
     return arr;
   }
-  if (arr && startIndex + endIndex !== 0) {
-    return arr.slice(startIndex, endIndex + 1);
-  }
-  return arr;
+  return arr.slice(startIndex, endIndex + 1);
 }

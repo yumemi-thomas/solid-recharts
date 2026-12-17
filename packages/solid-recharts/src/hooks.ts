@@ -23,7 +23,9 @@ import { combineConfiguredScale } from "./state/selectors/combiners/combineConfi
 import { createCategoricalInverse } from "./util/scale/createCategoricalInverse";
 import type { RechartsRootState } from "./state/store";
 import type { CustomScaleDefinition } from "./util/scale/CustomScaleDefinition";
+import { shallowEqual } from "./util/ShallowEqual";
 import { useAppSelector } from "./state/hooks";
+import { useActiveTooltipDataPointsSelector } from "./state/sharedSelectors";
 import { useIsPanorama } from "./context/PanoramaContext";
 import { selectChartOffset } from "./state/selectors/selectChartOffset";
 import { selectPlotArea, type PlotArea } from "./state/selectors/selectPlotArea";
@@ -287,9 +289,28 @@ export const useOffset = (): Accessor<ChartOffset | undefined> => useAppSelector
  */
 export const usePlotArea = (): Accessor<PlotArea | undefined> => useAppSelector(selectPlotArea);
 
-/** Data points currently visible in the tooltip. @since 3.1 */
-export const useActiveTooltipDataPoints = (): Accessor<ReadonlyArray<unknown> | undefined> =>
-  useAppSelector(selectActiveTooltipDataPoints);
+/**
+ * Data points currently visible in the tooltip. @since 3.1
+ *
+ * recharts types the points with a type parameter it does not check (`useActiveTooltipDataPoints<T>()`).
+ * Here the type comes from a type guard instead: `useActiveTooltipDataPoints(isRow)` returns the points
+ * that are rows. Without a guard the points are `unknown`.
+ */
+export function useActiveTooltipDataPoints(): Accessor<ReadonlyArray<unknown> | undefined>;
+export function useActiveTooltipDataPoints<T>(
+  isDataPoint: (entry: unknown) => entry is T,
+): Accessor<ReadonlyArray<T> | undefined>;
+export function useActiveTooltipDataPoints<T>(
+  isDataPoint?: (entry: unknown) => entry is T,
+): Accessor<ReadonlyArray<unknown> | undefined> {
+  if (isDataPoint == null) {
+    return useActiveTooltipDataPointsSelector();
+  }
+  return useAppSelector(
+    (state) => selectActiveTooltipDataPoints(state)?.filter(isDataPoint),
+    shallowEqual,
+  );
+}
 
 /**
  * The active tooltip label — one of the chart-data values, used as the tooltip
@@ -309,4 +330,11 @@ export const useIsTooltipActive = (): Accessor<boolean> => {
  * there is no active interaction (or used outside a chart context). @since 3.7
  */
 export const useActiveTooltipCoordinate = (): Accessor<Coordinate | undefined> =>
-  useAppSelector(selectActiveTooltipCoordinate);
+  // recharts returns `{ x, y }` only: a polar coordinate also carries cx, cy, radius, angle, ….
+  useAppSelector(
+    (state): Coordinate | undefined => {
+      const coordinate = selectActiveTooltipCoordinate(state);
+      return coordinate == null ? undefined : { x: coordinate.x, y: coordinate.y };
+    },
+    (a, b) => a === b || (a != null && b != null && a.x === b.x && a.y === b.y),
+  );

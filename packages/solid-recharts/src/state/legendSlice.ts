@@ -8,7 +8,7 @@
 // match by it (the same proxy-safe strategy as graphicalItemsSlice/tooltipSlice).
 // `selectLegendPayload` flattens `items` back to the reference's flat shape.
 import { createStore } from "solid-js";
-import { createCollectionActions } from "./createCollectionActions";
+import { createRegistry, followRegistry } from "./registry";
 import { patched } from "./patched";
 import { LayoutType, Size } from "../util/types";
 import {
@@ -54,10 +54,17 @@ export const initialLegendState: LegendState = {
 };
 
 export interface LegendActions {
+  /**
+   * Registers the size of a Legend that reports it, for as long as it does (see registry.ts): recharts'
+   * `LegendSizeDispatcher`. The size goes back to 0 once none is registered. Call it during setup.
+   */
+  registerLegendSize(read: () => Size | undefined): void;
   setLegendSize(payload: Size): void;
-  setLegendSettings(payload: LegendSettings): void;
+  /** Registers the settings of a mounted Legend (recharts' `LegendSettingsDispatcher`). */
+  registerLegendSettings(read: () => LegendSettings | undefined): void;
+  /** Registers the legend entries of a mounted graphical item (recharts' `SetLegendPayload`). */
+  registerLegendPayload(read: () => LegendPayloadEntry | undefined): void;
   addLegendPayload(payload: LegendPayloadEntry): void;
-  replaceLegendPayload(payload: { prev: LegendPayloadEntry; next: LegendPayloadEntry }): void;
   removeLegendPayload(payload: LegendPayloadEntry): void;
 }
 
@@ -66,45 +73,55 @@ export interface LegendSlice {
   readonly actions: LegendActions;
 }
 
-export function createLegendSlice(initialState: LegendState = initialLegendState): LegendSlice {
-  const [state, setState] = createStore<LegendState>({
-    settings: { ...initialState.settings },
-    size: { ...initialState.size },
-    payload: [...initialState.payload],
-  });
+// Slice immutability contract (ADR-0002): replace the nodes, not their leaves.
+function applySize(s: LegendState, size: Size): void {
+  s.size = patched(s.size, { width: size.width, height: size.height });
+}
 
-  const payload = createCollectionActions<LegendPayloadEntry>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.payload);
-        if (next !== s.payload) {
-          s.payload = next;
-        }
-      }),
-    (e) => e.id,
+function applySettings(s: LegendState, settings: LegendSettings): void {
+  s.settings = patched(s.settings, {
+    align: settings.align,
+    layout: settings.layout,
+    verticalAlign: settings.verticalAlign,
+    itemSorter: settings.itemSorter,
+    position: settings.position,
+    offset: settings.offset,
+  });
+}
+
+export function createLegendSlice(initialState: LegendState = initialLegendState): LegendSlice {
+  // What the mounted Legends and graphical items register (registry.ts).
+  const payload = createRegistry<LegendPayloadEntry>({
+    keyOf: (entry) => entry.id,
+    initial: initialState.payload,
+  });
+  const settings = createRegistry<LegendSettings>();
+  const sizes = createRegistry<Size>();
+  const followSettings = followRegistry(settings, applySettings);
+  const followSize = followRegistry(sizes, applySize, (s: LegendState) =>
+    applySize(s, { width: 0, height: 0 }),
+  );
+
+  const [state, setState] = createStore<LegendState>(
+    (s) => {
+      s.payload = payload.values();
+      followSettings(s);
+      followSize(s);
+    },
+    {
+      settings: { ...initialState.settings },
+      size: { ...initialState.size },
+      payload: [],
+    },
+    { shallow: true },
   );
 
   const actions: LegendActions = {
-    setLegendSize(payload) {
-      // Slice immutability contract (ADR-0002): replace the node, not leaves.
-      setState((s) => {
-        s.size = patched(s.size, { width: payload.width, height: payload.height });
-      });
-    },
-    setLegendSettings(payload) {
-      setState((s) => {
-        s.settings = patched(s.settings, {
-          align: payload.align,
-          layout: payload.layout,
-          verticalAlign: payload.verticalAlign,
-          itemSorter: payload.itemSorter,
-          position: payload.position,
-          offset: payload.offset,
-        });
-      });
-    },
+    registerLegendSize: sizes.register,
+    setLegendSize: (size) => setState((s) => applySize(s, size)),
+    registerLegendSettings: settings.register,
+    registerLegendPayload: payload.register,
     addLegendPayload: payload.add,
-    replaceLegendPayload: payload.replace,
     removeLegendPayload: payload.remove,
   };
 

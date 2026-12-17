@@ -1,13 +1,11 @@
 // Ported from recharts 3.8.1 src/state/tooltipSlice.ts (commit 7a23854).
 // FULL SOLID-NATIVE REWRITE (no Redux/immer): createStore + draft-first nested
-// setters. Deviations: `DataKey<any>` → `DataKey<unknown>`; the by-reference
-// matching of `replaceTooltipEntrySettings`/`removeTooltipEntrySettings`
-// (recharts `indexOf(prev)`) can't match Solid store proxies, so they match by
-// `settings.graphicalItemId` instead — the same proxy-safe strategy as
-// graphicalItemsSlice (SetTooltipEntrySettings is the sole caller and each
-// graphical item registers exactly one entry, so the id is unique).
+// setters. Deviations: `DataKey<any>` → `DataKey<unknown>`; the entries are what the
+// mounted graphical items register (registry.ts) instead of what recharts'
+// `addTooltipEntrySettings` / `replaceTooltipEntrySettings` / `removeTooltipEntrySettings`
+// write.
 import { createStore } from "solid-js";
-import { createCollectionActions } from "./createCollectionActions";
+import { createRegistry, followRegistry } from "./registry";
 import { toOpaqueArray } from "./opaque";
 import { patched } from "./patched";
 import { TooltipTrigger } from "../chart/types";
@@ -21,6 +19,11 @@ export type TooltipPayloadEntry = Payload<ValueType, NameType>;
 
 export type TooltipEntrySettings = Omit<TooltipPayloadEntry, "payload" | "value"> & {
   nameKey: DataKey<unknown> | undefined;
+  /**
+   * Line, Area and Radar draw one shape per series, so their Tooltip shows the series color
+   * instead of the colors of the active data entry.
+   */
+  ignoreDataEntryColors?: boolean;
 };
 
 /** What Tooltip renders. */
@@ -45,6 +48,12 @@ export type TooltipPayloadConfiguration = {
   dataDefinedOnItem: unknown;
   /** The item's preferred tooltip coordinates, instead of relying on the axes. */
   getPosition: (tooltipIndex: NonNullable<TooltipIndex>) => Coordinate | undefined;
+  /**
+   * The color the graphical item renders the active data entry with, for items that read styles
+   * from the data entries and resolve them in their own way. If undefined, the Tooltip uses the
+   * `color`, `fill` or `stroke` of the active data entry, and then the color from `settings`.
+   */
+  getEntryColor?: (entry: unknown) => string | undefined;
 };
 
 export type ActiveTooltipProps = {
@@ -74,7 +83,7 @@ export type TooltipInteractionState = {
 };
 
 export type TooltipSyncState = TooltipInteractionState & {
-  label: string | undefined;
+  label: string | Date | undefined;
   sourceViewBox: CartesianViewBoxRequired | undefined;
 };
 
@@ -144,13 +153,14 @@ export type KeyboardTooltipActionPayload = {
 };
 
 export interface TooltipActions {
+  /**
+   * Registers a mounted graphical item's tooltip entry (see registry.ts): recharts'
+   * `SetTooltipEntrySettings`. Call it during the item's setup.
+   */
+  registerTooltipEntrySettings(read: () => TooltipPayloadConfiguration | undefined): void;
   addTooltipEntrySettings(payload: TooltipPayloadConfiguration): void;
-  replaceTooltipEntrySettings(payload: {
-    prev: TooltipPayloadConfiguration;
-    next: TooltipPayloadConfiguration;
-  }): void;
-  removeTooltipEntrySettings(payload: TooltipPayloadConfiguration): void;
-  setTooltipSettingsState(payload: TooltipSettingsState): void;
+  /** Registers the settings of a mounted Tooltip (recharts' `SetTooltipSettings`). */
+  registerTooltipSettings(read: () => TooltipSettingsState | undefined): void;
   setActiveMouseOverItemIndex(payload: GraphicalItemTooltipActionPayload): void;
   mouseLeaveChart(): void;
   mouseLeaveItem(): void;
@@ -168,37 +178,15 @@ export interface TooltipSlice {
 
 const isReadonlyArray = (value: unknown): value is ReadonlyArray<unknown> => Array.isArray(value);
 
-export function createTooltipSlice(initialState: TooltipState = initialTooltipState): TooltipSlice {
-  const [state, setState] = createStore<TooltipState>({
-    itemInteraction: {
-      click: { ...initialState.itemInteraction.click },
-      hover: { ...initialState.itemInteraction.hover },
-    },
-    axisInteraction: {
-      click: { ...initialState.axisInteraction.click },
-      hover: { ...initialState.axisInteraction.hover },
-    },
-    keyboardInteraction: { ...initialState.keyboardInteraction },
-    syncInteraction: { ...initialState.syncInteraction },
-    tooltipItemPayloads: [...initialState.tooltipItemPayloads],
-    settings: { ...initialState.settings },
-  });
-
-  // Deviation: recharts matches `prev` by reference (`indexOf`), but a Solid store
-  // proxies stored objects so the raw `prev` never `===` the proxied element. The
-  // collection matches by `settings.graphicalItemId` instead — the same proxy-safe
-  // identity strategy as graphicalItemsSlice. Each graphical item registers exactly
-  // one entry, so the id is unique.
-  const entries = createCollectionActions<TooltipPayloadConfiguration>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.tooltipItemPayloads);
-        if (next !== s.tooltipItemPayloads) {
-          s.tooltipItemPayloads = next;
-        }
-      }),
-    (p) => p.settings.graphicalItemId,
-  );
+export function createTooltipSlice(
+  initialState: TooltipState = initialTooltipState,
+  isSynchronised: () => boolean = () => false,
+): TooltipSlice {
+  // Recharts sends each new pointer coordinate to custom sync methods, even when
+  // it snaps to the previous position. Keep the no-op shortcut for local charts.
+  function updateInteraction<T extends object>(current: T, patch: Partial<T>): T {
+    return isSynchronised() ? { ...current, ...patch } : patched(current, patch);
+  }
 
   // An entry's `dataDefinedOnItem` (the item's own data, or its per-point payloads) is
   // replaced wholesale with the entry, so it is stored opaque like the graphical item's
@@ -210,16 +198,45 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
       ? { ...entry, dataDefinedOnItem: toOpaqueArray(entry.dataDefinedOnItem) }
       : entry;
 
-  const actions: TooltipActions = {
-    addTooltipEntrySettings: (entry) => entries.add(withOpaqueData(entry)),
-    replaceTooltipEntrySettings: ({ prev, next }) =>
-      entries.replace({ prev, next: withOpaqueData(next) }),
-    removeTooltipEntrySettings: entries.remove,
-    setTooltipSettingsState(payload) {
-      setState((s) => {
-        s.settings = payload;
-      });
+  // What the mounted graphical items and Tooltips register (registry.ts).
+  const entries = createRegistry<TooltipPayloadConfiguration>({
+    normalize: withOpaqueData,
+    initial: initialState.tooltipItemPayloads,
+  });
+  const settings = createRegistry<TooltipSettingsState>();
+  const followSettings = followRegistry(
+    settings,
+    (s: TooltipState, value: TooltipSettingsState) => {
+      s.settings = value;
     },
+  );
+
+  const [state, setState] = createStore<TooltipState>(
+    (s) => {
+      s.tooltipItemPayloads = entries.values();
+      followSettings(s);
+    },
+    {
+      itemInteraction: {
+        click: { ...initialState.itemInteraction.click },
+        hover: { ...initialState.itemInteraction.hover },
+      },
+      axisInteraction: {
+        click: { ...initialState.axisInteraction.click },
+        hover: { ...initialState.axisInteraction.hover },
+      },
+      keyboardInteraction: { ...initialState.keyboardInteraction },
+      syncInteraction: { ...initialState.syncInteraction },
+      tooltipItemPayloads: [],
+      settings: { ...initialState.settings },
+    },
+    { shallow: true },
+  );
+
+  const actions: TooltipActions = {
+    registerTooltipEntrySettings: entries.register,
+    addTooltipEntrySettings: entries.add,
+    registerTooltipSettings: settings.register,
     setActiveMouseOverItemIndex(payload) {
       // Slice immutability contract (ADR-0002): replace each written interaction
       // node so `state.tooltip.<node>` yields a new reference and the selector
@@ -232,7 +249,7 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.itemInteraction = patched(s.itemInteraction, {
+        s.itemInteraction = updateInteraction(s.itemInteraction, {
           hover: {
             active: true,
             index: payload.activeIndex,
@@ -267,7 +284,7 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.itemInteraction = patched(s.itemInteraction, {
+        s.itemInteraction = updateInteraction(s.itemInteraction, {
           click: {
             active: true,
             index: payload.activeIndex,
@@ -285,8 +302,8 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.axisInteraction = patched(s.axisInteraction, {
-          hover: patched(s.axisInteraction.hover, {
+        s.axisInteraction = updateInteraction(s.axisInteraction, {
+          hover: updateInteraction(s.axisInteraction.hover, {
             active: true,
             index: payload.activeIndex,
             dataKey: payload.activeDataKey,
@@ -302,8 +319,8 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
           sourceViewBox: undefined,
         });
         s.keyboardInteraction = patched(s.keyboardInteraction, { active: false });
-        s.axisInteraction = patched(s.axisInteraction, {
-          click: patched(s.axisInteraction.click, {
+        s.axisInteraction = updateInteraction(s.axisInteraction, {
+          click: updateInteraction(s.axisInteraction.click, {
             active: true,
             index: payload.activeIndex,
             dataKey: payload.activeDataKey,
@@ -319,7 +336,7 @@ export function createTooltipSlice(initialState: TooltipState = initialTooltipSt
     },
     setKeyboardInteraction(payload) {
       setState((s) => {
-        s.keyboardInteraction = patched(s.keyboardInteraction, {
+        s.keyboardInteraction = updateInteraction(s.keyboardInteraction, {
           active: payload.active,
           index: payload.activeIndex,
           coordinate: payload.activeCoordinate,

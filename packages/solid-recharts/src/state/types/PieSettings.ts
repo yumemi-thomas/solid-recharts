@@ -1,10 +1,4 @@
-// Ported from recharts 3.8.1 src/state/types/PieSettings.ts (commit 7a23854).
-//
-// MINIMAL PORT. Deviation: recharts carries arbitrary path presentation props in
-// `presentationProps: PiePresentationProps | null` (the full SVG-prop passthrough
-// from `svgPropertiesNoEvents`). The minimal Pie reduces this to the two props the
-// sector actually needs — `fill` and `stroke` — and defers the general
-// passthrough (and per-data-row presentation via Cells) to a later step.
+// Ported from recharts 3.11.3 src/state/types/PieSettings.ts.
 import { BasePolarGraphicalItemSettings } from "../graphicalItemsSlice";
 import { DataKey, LegendType, TooltipType } from "../../util/types";
 
@@ -16,8 +10,6 @@ export interface PieSettings extends BasePolarGraphicalItemSettings {
 
   legendType: LegendType;
   fill: string;
-  /** DEVIATION: stands in for recharts' `presentationProps` (reduced to stroke). */
-  stroke: string | undefined;
 
   cx: number | string;
   cy: number | string;
@@ -29,4 +21,6 @@ export interface PieSettings extends BasePolarGraphicalItemSettings {
   outerRadius: number | string | ((element: unknown) => number | string);
   maxRadius: number | undefined;
   cornerRadius: number | string | undefined;
+  /** SVG presentation props of the Pie (camelCase keys, without `id`). Every sector starts from them. */
+  presentationProps: Record<string, unknown> | null;
 }

@@ -159,6 +159,14 @@ const selectAllVisibleRadialBars = (
 // is unsupported (recharts note).
 const selectPolarBarAxisSize = (): undefined => undefined;
 
+/** recharts `pickMaxBarSize` (radialBarSelectors.ts:180-186): the RadialBar's own `maxBarSize`. */
+export const pickMaxBarSize = (
+  _state: RechartsRootState,
+  _radiusAxisId: AxisId,
+  _angleAxisId: AxisId,
+  radialBarSettings: RadialBarSettings,
+): number | undefined => radialBarSettings.maxBarSize;
+
 export const selectPolarBarSizeList = (
   state: RechartsRootState,
   radiusAxisId: AxisId,
@@ -178,7 +186,7 @@ export const selectPolarBarBandSize = (
 ): number => {
   const layout = selectChartLayout(state);
   const globalMaxBarSize = selectRootMaxBarSize(state);
-  const childMaxBarSize = radialBarSettings.maxBarSize;
+  const childMaxBarSize = pickMaxBarSize(state, radiusAxisId, angleAxisId, radialBarSettings);
   const maxBarSize = isNullish(childMaxBarSize) ? globalMaxBarSize : childMaxBarSize;
   if (layout === "centric") {
     return (
@@ -215,7 +223,7 @@ export const selectAllPolarBarPositions = (
     selectBarCategoryGap(state),
     selectPolarBarBandSize(state, radiusAxisId, angleAxisId, radialBarSettings),
     selectBandSizeOfPolarAxis(state, radiusAxisId, angleAxisId),
-    radialBarSettings.maxBarSize,
+    pickMaxBarSize(state, radiusAxisId, angleAxisId, radialBarSettings),
   );
 
 export const selectPolarBarPosition = (
@@ -274,7 +282,7 @@ export const selectRadialBarSectors = (
   const stackedDomain: ReadonlyArray<unknown> | null =
     stackedData != null ? numericAxis.scale.domain() : null;
 
-  const { dataKey, minPointSize } = settings;
+  const { dataKey, minAngle, minPointSize } = settings;
   const { cx, cy, startAngle, endAngle } = polarViewBox;
   const displayedData: ChartData = chartData.slice(dataStartIndex, dataEndIndex + 1);
   return computeRadialBarDataItems({
@@ -289,6 +297,7 @@ export const selectRadialBarSectors = (
     displayedData,
     endAngle,
     layout,
+    minAngle,
     minPointSize,
     pos,
     radiusAxis,
@@ -301,8 +310,7 @@ export const selectRadialBarSectors = (
 };
 
 // One legend entry per displayed data row (recharts' selectRadialBarLegendPayload).
-// Faithful to reference: reads `name`/`fill` straight off each row — RadialBar's
-// legend does NOT merge <Cell> props (unlike the sectors / Pie legend).
+// The component adds the color: it depends on the Cells, the theme and the RadialBar props.
 export const selectRadialBarLegendPayload = (
   state: RechartsRootState,
   legendType: LegendType | undefined,
@@ -317,11 +325,9 @@ export const selectRadialBarLegendPayload = (
   }
   return displayedData.map((entry): LegendPayload => {
     const nameRaw: unknown = getValueByDataKey(entry, "name");
-    const fillRaw: unknown = getValueByDataKey(entry, "fill");
     return {
       type: legendType,
       value: isNumOrStr(nameRaw) ? String(nameRaw) : undefined,
-      color: typeof fillRaw === "string" ? fillRaw : undefined,
       payload: typeof entry === "object" && entry != null ? entry : undefined,
     };
   });

@@ -49,6 +49,16 @@ export interface ZIndexActions {
     isPanorama: boolean;
   }): void;
   unregisterZIndexPortalElement(payload: { zIndex: number; isPanorama: boolean }): void;
+  /**
+   * Not in recharts: registers a portal element only while its zIndex is registered. React renders a portal
+   * <g> only for an entry in the map; Solid can run the portal's effect in the update that removed the entry's
+   * last user, and `registerZIndexPortalElement` would then create the entry again and keep an empty layer.
+   */
+  attachZIndexPortalElement(payload: {
+    zIndex: number;
+    element: Element;
+    isPanorama: boolean;
+  }): void;
 }
 
 export interface ZIndexSlice {
@@ -107,6 +117,19 @@ export function createZIndexSlice(initialState: ZIndexState = initialZIndexState
             element: isPanorama ? undefined : element,
             panoramaElement: isPanorama ? element : undefined,
           };
+        }
+      });
+    },
+    attachZIndexPortalElement({ zIndex, element, isPanorama }) {
+      setState((s) => {
+        const entry = s.zIndexMap[zIndex];
+        if (entry == null) {
+          return;
+        }
+        if (isPanorama) {
+          entry.panoramaElement = element;
+        } else {
+          entry.element = element;
         }
       });
     },

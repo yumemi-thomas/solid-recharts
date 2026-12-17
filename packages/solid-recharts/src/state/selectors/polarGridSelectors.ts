@@ -2,7 +2,7 @@
 // reselect `createSelector` → plain functions.
 import { RechartsRootState } from "../store";
 import { AxisId } from "../cartesianAxisSlice";
-import { selectPolarAxisTicks } from "./polarScaleSelectors";
+import { selectPolarAngleAxisTicks, selectPolarAxisTicks } from "./polarScaleSelectors";
 
 export type PolarAngles = ReadonlyArray<number>;
 export type PolarRadius = ReadonlyArray<number>;
@@ -11,7 +11,8 @@ export const selectPolarGridAngles = (
   state: RechartsRootState,
   angleAxisId: AxisId,
 ): PolarAngles | undefined => {
-  const ticks = selectPolarAxisTicks(state, "angleAxis", angleAxisId, false);
+  // The angle axis is circular, so its first and last tick can land on the same angle.
+  const ticks = selectPolarAngleAxisTicks(state, "angleAxis", angleAxisId, false);
   return ticks?.map((tick) => tick.coordinate);
 };
 

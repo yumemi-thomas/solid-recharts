@@ -1,22 +1,17 @@
-// Ported from recharts 3.8.1 src/polar/PolarRadiusAxis.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/polar/PolarRadiusAxis.tsx.
 //
-// MINIMAL PORT — registers a RadiusAxisSettings into the polarAxis slice and
-// renders the axis line (a single <line> from the min to max tick radius along
-// `angle`) + one <Text> label per tick. Pure geometry helpers copied verbatim.
-//
-// Solid deviations: `resolveDefaultProps`→`merge`; SetRadiusAxisSettings effect
-// → `createEffect`/`onCleanup` (add overwrites by id); `clsx`→joined string.
-// The axis `label` (title) IS wired via PolarLabelContext + PolarLabelFromLabelProp,
-// and the per-tick mouse handlers ARE wired (props-first `(tickItem, index, event)`).
-// FUNCTION-form `tick` IS wired (called with recharts' renderTickItem content props).
-// Object-form `axisLine` presentation merge IS wired (extra props restyle the
-// line; geometry stays computed). ZIndexLayer wrap IS wired (reference default
-// DefaultZIndexes.axis).
-// DEFERRED (documented): ELEMENT-form `tick` (Solid can't clone-and-inject
-// computed props into an evaluated node — use the function form instead).
-import { For, merge, Show } from "solid-js";
+// Solid deviations: registration goes through `store.actions.*.register*` (state/registry.ts); a custom `tick` is a function, not an element.
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { shallowEqual } from "../util/ShallowEqual";
+import { createMemo, For, Show } from "solid-js";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { JSX } from "@solidjs/web";
-import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
+import {
+  svgPropertiesNoEvents,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+} from "../util/svgPropertiesNoEvents";
+import type { Styles1D } from "../theme/RechartsTheme";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { Layer } from "../container/Layer";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
@@ -31,6 +26,7 @@ import {
   AxisDomain,
   AxisDomainTypeInput,
   AxisTick,
+  CartesianTickSettings,
   Coordinate,
   DataKey,
   ScaleType,
@@ -46,13 +42,20 @@ import { selectPolarViewBox } from "../state/selectors/polarAxisSelectors";
 import { usePolarChartLayout } from "../context/chartLayoutContext";
 import { getAxisTypeBasedOnLayout } from "../util/getAxisTypeBasedOnLayout";
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
-import type { PolarAxisLineObjectProps, PolarTickEventHandler } from "./PolarAngleAxis";
-import { registerInStore } from "../state/registerInStore";
+import {
+  type PolarAxisLineObjectProps,
+  type PolarAxisSvgAttributes,
+  pickPolarAxisSvgProps,
+} from "./PolarAngleAxis";
+import { getClassFromUnknown } from "../util/getClassFromUnknown";
 
-type TickOrientation = "left" | "right" | "middle";
+export type TickOrientation = "left" | "right" | "middle";
 
-export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = unknown> {
+export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = unknown>
+  extends PolarAxisSvgAttributes, Styles1D, PolarRadiusAxisTickEvents {
   radiusAxisId?: string | number;
+  /** HTML id of the axis line and the tick texts. */
+  id?: string;
   /** Center x; defaults to the chart's polar center. */
   cx?: number;
   /** Center y; defaults to the chart's polar center. */
@@ -60,18 +63,6 @@ export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = u
   /** Axis title; rendered via the polar Label path. */
   label?: ImplicitLabelType;
   angle?: number;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
   type?: AxisDomainTypeInput;
   dataKey?: DataKey<DataPointType, DataValueType>;
   domain?: AxisDomain;
@@ -87,8 +78,9 @@ export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = u
    * Tick labels: boolean toggles the default `<Text>`; a function is called per
    * tick with {@link PolarRadiusTickContentProps} (recharts' renderTickItem props).
    * ELEMENT form is unsupported (Solid cannot clone-and-inject computed props).
+   * An object supplies props of the tick `<Text>`; its `class` goes on each tick group.
    */
-  tick?: TickProp<PolarRadiusTickContentProps>;
+  tick?: CartesianTickSettings | TickProp<PolarRadiusTickContentProps>;
   tickCount?: number;
   tickFormatter?: (value: unknown, index: number) => string;
   /** The axis line: boolean toggles it; an object supplies extra presentation
@@ -99,13 +91,18 @@ export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = u
   allowDataOverflow?: boolean;
   reversed?: boolean;
   includeHidden?: boolean;
+  /** Not used by the axis, as in recharts. */
+  unit?: string;
   niceTicks?: NiceTicksAlgorithm;
   name?: string;
-  stroke?: string;
+  /** Styles of the axis line and the tick texts. */
+  style?: JSX.CSSProperties;
   hide?: boolean;
   /** Z-index layering (reference default: DefaultZIndexes.axis). */
   zIndex?: number;
   class?: string;
+  /** Children, such as `<Label>`, rendered within the polar label context of the axis. */
+  children?: JSX.Element;
 }
 
 export const polarRadiusAxisDefaultProps = {
@@ -121,11 +118,15 @@ export const polarRadiusAxisDefaultProps = {
   radiusAxisId: 0,
   reversed: false,
   scale: "auto",
-  stroke: "#ccc",
   tick: true,
   tickCount: 5,
   type: "auto",
 } as const satisfies Partial<PolarRadiusAxisProps>;
+
+// The color without a theme.
+const defaultLegacyThemeProps: Styles1D = {
+  stroke: "#ccc",
+};
 
 // The polar label viewBox spans from the smallest to the largest tick radius
 // (matches recharts' getViewBox via maxBy/minBy on tick.coordinate).
@@ -165,25 +166,19 @@ export interface PolarRadiusTickContentProps {
   /** recharts rotates the tick text by `90 - angle` around (x, y). */
   transform: string;
   stroke: string;
+  strokeWidth?: number | string;
+  strokeOpacity?: number | string;
+  strokeDasharray?: string | number;
+  style?: JSX.CSSProperties;
   fill: string | undefined;
 }
 
-/** Per-tick mouse handlers PolarRadiusAxis forwards onto each tick `<Layer>`. */
-export interface PolarRadiusAxisTickEvents {
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
-}
+/** The handlers of the ticks, called with `(tickItem, index, event)`. */
+export type PolarRadiusAxisTickEvents = ItemEventHandlers<TickItem>;
 
-interface RadiusTickProps extends PolarRadiusAxisTickEvents {
+interface RadiusTickProps {
+  /** The axis props that hold the event handlers of the ticks. */
+  events: object;
   entry: TickItem;
   index: number;
   cx: number;
@@ -191,6 +186,8 @@ interface RadiusTickProps extends PolarRadiusAxisTickEvents {
   angle: number;
   orientation: TickOrientation;
   tick: TickProp<PolarRadiusTickContentProps>;
+  /** SVG props of the axis, theme included, in camelCase. */
+  axisProps: Record<string, unknown>;
   stroke: string | undefined;
   tickFormatter: ((value: unknown, index: number) => string) | undefined;
 }
@@ -206,20 +203,19 @@ const RadiusAxisTick = (props: RadiusTickProps): JSX.Element => {
     }
     return isNumOrStr(props.entry.value) ? props.entry.value : String(props.entry.value);
   };
+  const events = createMemo(() =>
+    adaptEventsOfChild(
+      props.events,
+      () => props.entry,
+      () => props.index,
+      [],
+    ),
+  );
   return (
-    <Layer
-      class="recharts-polar-radius-axis-tick"
-      onClick={(e) => props.onClick?.(props.entry, props.index, e)}
-      onMouseEnter={(e) => props.onMouseEnter?.(props.entry, props.index, e)}
-      onMouseLeave={(e) => props.onMouseLeave?.(props.entry, props.index, e)}
-      onMouseOver={(e) => props.onMouseOver?.(props.entry, props.index, e)}
-      onMouseOut={(e) => props.onMouseOut?.(props.entry, props.index, e)}
-      onMouseMove={(e) => props.onMouseMove?.(props.entry, props.index, e)}
-      onMouseDown={(e) => props.onMouseDown?.(props.entry, props.index, e)}
-      onMouseUp={(e) => props.onMouseUp?.(props.entry, props.index, e)}
-      onTouchStart={(e) => props.onTouchStart?.(props.entry, props.index, e)}
-      onTouchMove={(e) => props.onTouchMove?.(props.entry, props.index, e)}
-      onTouchEnd={(e) => props.onTouchEnd?.(props.entry, props.index, e)}
+    // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
+    <g
+      class={["recharts-layer recharts-polar-radius-axis-tick", getClassFromUnknown(props.tick)]}
+      {...events()}
     >
       {/* Function-form tick: call with recharts' tick-content props. Ternary (not
         <Show>) so the constant branch doesn't trip STRICT_READ. ELEMENT-form is
@@ -227,6 +223,7 @@ const RadiusAxisTick = (props: RadiusTickProps): JSX.Element => {
         node) — use the function form instead. */}
       {typeof props.tick === "function" ? (
         props.tick({
+          ...props.axisProps,
           x: coord().x,
           y: coord().y,
           cx: props.cx,
@@ -242,19 +239,21 @@ const RadiusAxisTick = (props: RadiusTickProps): JSX.Element => {
         })
       ) : (
         <Text
-          class="recharts-polar-radius-axis-tick-value"
+          textAnchor={getTickTextAnchor(props.orientation)}
+          {...props.axisProps}
           stroke="none"
           fill={props.stroke}
+          {...svgPropertiesNoEventsFromUnknownKeepCase(props.tick)}
+          class="recharts-polar-radius-axis-tick-value"
           x={coord().x}
           y={coord().y}
           // recharts rotates the tick text itself by `90 - angle` around (x, y).
           angle={90 - props.angle}
-          textAnchor={getTickTextAnchor(props.orientation)}
         >
           {value()}
         </Text>
       )}
-    </Layer>
+    </g>
   );
 };
 
@@ -263,45 +262,42 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
 ): JSX.Element {
   const store = useAppStore();
   const layout = usePolarChartLayout();
-  const merged = merge(polarRadiusAxisDefaultProps, props);
-
+  const merged = resolveDefaultProps(props, polarRadiusAxisDefaultProps);
+  const propsWithTheme = useBackwardsCompatibleTheme<Styles1D>(
+    (theme) => theme.axis,
+    () => props,
+    defaultLegacyThemeProps,
+  );
+  const axisProps = createMemo(() => pickPolarAxisSvgProps(propsWithTheme()));
   if (store != null) {
-    registerInStore<RadiusAxisSettings>(
-      (): RadiusAxisSettings | undefined => {
-        const evaluatedType = getAxisTypeBasedOnLayout(layout(), "radiusAxis", merged.type);
-        if (evaluatedType == null) {
-          return undefined;
-        }
-        return {
-          id: merged.radiusAxisId,
-          scale: merged.scale,
-          type: evaluatedType,
-          dataKey: merged.dataKey,
-          unit: undefined,
-          name: merged.name,
-          allowDuplicatedCategory: merged.allowDuplicatedCategory,
-          allowDataOverflow: merged.allowDataOverflow,
-          reversed: merged.reversed,
-          includeHidden: merged.includeHidden,
-          domain: merged.domain,
-          allowDecimals: merged.allowDecimals,
-          tickCount: merged.tickCount,
-          ticks: merged.ticks,
-          // DEVIATION: the settings slice shares the cartesian tick renderer type,
-          // so a polar function-form renderer is recorded as `true` (presence only —
-          // the renderer itself stays local to this component's render; no selector
-          // reads the function back out of the store).
-          tick: typeof merged.tick === "function" ? true : merged.tick,
-          niceTicks: merged.niceTicks,
-        };
-      },
-      {
-        // addRadiusAxis overwrites by id, so it doubles as replace-on-change.
-        add: (next) => store.actions.polarAxis.addRadiusAxis(next),
-        replace: (_prev, next) => store.actions.polarAxis.addRadiusAxis(next),
-        remove: (prev) => store.actions.polarAxis.removeRadiusAxis(prev),
-      },
-    );
+    store.actions.polarAxis.registerRadiusAxis((): RadiusAxisSettings | undefined => {
+      const evaluatedType = getAxisTypeBasedOnLayout(layout(), "radiusAxis", merged.type);
+      if (evaluatedType == null) {
+        return undefined;
+      }
+      return {
+        id: merged.radiusAxisId,
+        scale: merged.scale,
+        type: evaluatedType,
+        dataKey: merged.dataKey,
+        unit: undefined,
+        name: merged.name,
+        allowDuplicatedCategory: merged.allowDuplicatedCategory,
+        allowDataOverflow: merged.allowDataOverflow,
+        reversed: merged.reversed,
+        includeHidden: merged.includeHidden,
+        domain: merged.domain,
+        allowDecimals: merged.allowDecimals,
+        tickCount: merged.tickCount,
+        ticks: merged.ticks,
+        // DEVIATION: the settings slice shares the cartesian tick renderer type,
+        // so a polar function-form renderer is recorded as `true` (presence only —
+        // the renderer itself stays local to this component's render; no selector
+        // reads the function back out of the store).
+        tick: typeof merged.tick === "function" ? true : merged.tick,
+        niceTicks: merged.niceTicks,
+      };
+    });
   }
 
   const viewBox = useAppSelector(selectPolarViewBox);
@@ -312,10 +308,26 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
     selectPolarAxisTicks(state, "radiusAxis", merged.radiusAxisId, false),
   );
 
+  // recharts spreads the rest of its props, the view box included, on the axis line
+  // (`orientation`, PolarRadiusAxis.tsx:318-342) and on the tick texts (`cx`, `cy` and `orientation`,
+  // PolarRadiusAxis.tsx:361-378).
+  const axisLineProps = createMemo(() => ({ ...axisProps(), orientation: merged.orientation }), {
+    equals: shallowEqual,
+  });
+  const tickAxisProps = createMemo(
+    () => {
+      const vb = viewBox();
+      return { ...axisProps(), cx: vb?.cx, cy: vb?.cy, orientation: merged.orientation };
+    },
+    { equals: shallowEqual },
+  );
+
   const renderData = (): { cx: number; cy: number; ticks: ReadonlyArray<TickItem> } | null => {
     const vb = viewBox();
     const t = ticks();
-    if (vb == null || scale() == null || t == null || t.length === 0 || merged.hide) {
+    // recharts does not read `hide` here: a hidden polar axis is still drawn
+    // (PolarAngleAxis.tsx:476, PolarRadiusAxis.tsx:397-418).
+    if (vb == null || scale() == null || t == null || t.length === 0) {
       return null;
     }
     return { cx: vb.cx, cy: vb.cy, ticks: t };
@@ -357,8 +369,8 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
                 reposition). Kebab via the canonical helper (intrinsic <line>). */}
               <line
                 class="recharts-polar-radius-axis-line"
+                {...svgPropertiesNoEvents(axisLineProps())}
                 fill="none"
-                stroke={merged.stroke}
                 {...(typeof merged.axisLine === "object" && merged.axisLine != null
                   ? svgPropertiesNoEvents({ ...merged.axisLine })
                   : {})}
@@ -370,26 +382,22 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
             </Show>
             <Show when={merged.tick}>
               <Layer class="recharts-polar-radius-axis-ticks">
-                <For each={rd().ticks}>
+                {/* Keyed by coordinate, as recharts keys the ticks (`tick-${entry.coordinate}`,
+                    PolarRadiusAxis.tsx:386): the ticks are new objects on each computation. */}
+                <For each={rd().ticks} keyed={(entry) => entry.coordinate}>
                   {(entry, i) => (
                     <RadiusAxisTick
-                      entry={entry}
+                      entry={entry()}
                       index={i()}
                       cx={rd().cx}
                       cy={rd().cy}
                       angle={merged.angle}
                       orientation={merged.orientation}
                       tick={merged.tick}
-                      stroke={merged.stroke}
+                      axisProps={tickAxisProps()}
+                      stroke={propsWithTheme().stroke}
                       tickFormatter={merged.tickFormatter}
-                      onClick={props.onClick}
-                      onMouseEnter={props.onMouseEnter}
-                      onMouseLeave={props.onMouseLeave}
-                      onMouseOver={props.onMouseOver}
-                      onMouseOut={props.onMouseOut}
-                      onMouseMove={props.onMouseMove}
-                      onMouseDown={props.onMouseDown}
-                      onMouseUp={props.onMouseUp}
+                      events={props}
                     />
                   )}
                 </For>
@@ -405,6 +413,7 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
               clockWise={false}
             >
               <PolarLabelFromLabelProp label={merged.label} />
+              {props.children}
             </PolarLabelContextProvider>
           </Layer>
         </ZIndexLayer>

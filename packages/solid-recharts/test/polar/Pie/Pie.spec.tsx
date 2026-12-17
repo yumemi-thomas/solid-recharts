@@ -1,25 +1,74 @@
-import { describe, expect, it, test, vi } from "vitest";
-import { flush, Show, untrack } from "solid-js";
-import { Pie, PieChart, Sector, Tooltip, Label, type PieProps } from "../../../src";
-import type {
-  PieSectorDataItem,
-  PieLabelRenderProps,
-  PieSectorShapeProps,
-} from "../../../src/polar/Pie";
-import { PageData } from "../../_data";
-import { render, fireEvent } from "@solidjs/testing-library";
-import { expectPieSectors } from "../../helper/expectPieSectors";
-import { expectTooltipPayload } from "../../component/Tooltip/tooltipTestHelpers";
-import { assertNotNull } from "../../helper/assertNotNull";
+// Ported from recharts 3.11.3 test/polar/Pie/Pie.spec.tsx.
+// Harness changes: user-event becomes the events that it sends (test/helper/userActions), `rerender` is a signal,
+// and React elements in shape / label props are tested in their function form.
+// React render counts are dropped where Solid has fewer updates; the values stay.
+import { afterEach, beforeEach, describe, expect, it, test, vi, type Mock } from "vitest";
+import { createEffect, createSignal, flush, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { fireEvent, render, waitFor } from "@solidjs/testing-library";
+import {
+  type Coordinate,
+  Label,
+  Pie,
+  PieChart,
+  type PieLabel,
+  type PieLabelRenderProps,
+  type PieProps,
+  type PieSectorDataItem,
+  type PieSectorShapeProps,
+  RechartsThemeProvider,
+  Sector,
+  Tooltip,
+} from "../../../src";
+import { focusTestHelper } from "../../helper/focus";
+import { click, hover, pressKey, tab, unhover } from "../../helper/userActions";
+import {
+  expectTooltipCoordinate,
+  expectTooltipNotVisible,
+  expectTooltipPayload,
+  showTooltip,
+  showTooltipOnCoordinate,
+  showTooltipOnCoordinateTouch,
+} from "../../component/Tooltip/tooltipTestHelpers";
+import { pieChartMouseHoverTooltipSelector } from "../../component/Tooltip/tooltipMouseHoverSelectors";
+import { generateMockData, PageData } from "../../_data";
+import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
+import { rechartsTestRender } from "../../helper/rechartsTestRender";
+import { mockGetBoundingClientRect } from "../../helper/mockGetBoundingClientRect";
+import {
+  selectAllGraphicalItemsSettings,
+  selectAllUnfilteredGraphicalItems,
+  selectTooltipAxisDomain,
+  selectTooltipAxisDomainIncludingNiceTicks,
+  selectTooltipAxisScale,
+  selectTooltipAxisTicks,
+  selectTooltipDisplayedData,
+} from "../../../src/state/selectors/tooltipSelectors";
+import { expectLastCalledWithScale } from "../../helper/expectScale";
+import {
+  mockTouchingElement,
+  mockTouchingUnrelatedElement,
+} from "../../helper/mockTouchingElement";
 import {
   DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME,
   DATA_ITEM_INDEX_ATTRIBUTE_NAME,
 } from "../../../src/util/Constants";
+import {
+  selectActiveCoordinate,
+  selectActiveIndex,
+  selectTooltipPayload,
+  selectTooltipPayloadConfigurations,
+} from "../../../src/state/selectors/tooltipSelectors";
+import { useAppSelector } from "../../../src/state/hooks";
+import { selectTooltipAxisId } from "../../../src/state/selectors/selectTooltipAxisId";
+import { selectTooltipAxisType } from "../../../src/state/selectors/selectTooltipAxisType";
+import { expectPieSectors } from "../../helper/expectPieSectors";
+import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
+import type { PieSettings } from "../../../src/state/types/PieSettings";
+import { selectTooltipAxis } from "../../../src/state/selectors/axisSelectors";
+import { assertNotNull } from "../../helper/assertNotNull";
 
-/*
- * Ported from recharts 3.8.1 test/polar/Pie/Pie.spec.tsx.
- * Ported incrementally by describe block. Wrappers/`render` use the Solid helper.
- */
+type CustomizedLabelLineProps = { points?: ReadonlyArray<Coordinate> };
 
 const pageDataSectorPaths = [
   { d: "M 455,255 A 200,200,0, 0,0, 267.6184,55.3985 L 255,255 Z" },
@@ -29,6 +78,12 @@ const pageDataSectorPaths = [
   { d: "M 217.3458,451.4234 A 200,200,0, 0,0, 406.3627,385.7261 L 255,255 Z" },
   { d: "M 406.3627,385.7261 A 200,200,0, 0,0, 455,255.0003 L 255,255 Z" },
 ];
+
+const readField = (entry: unknown, key: string): string | undefined => {
+  const value: unknown =
+    typeof entry === "object" && entry != null ? Reflect.get(entry, key) : undefined;
+  return typeof value === "string" ? value : undefined;
+};
 
 const sectorsData = [
   {
@@ -41,7 +96,15 @@ const sectorsData = [
     name: "A",
     value: 40,
   },
-  { cx: 250, cy: 250, innerRadius: 50, outerRadius: 100, startAngle: 72, endAngle: 144, name: "B" },
+  {
+    cx: 250,
+    cy: 250,
+    innerRadius: 50,
+    outerRadius: 100,
+    startAngle: 72,
+    endAngle: 144,
+    name: "B",
+  },
   {
     cx: 250,
     cy: 250,
@@ -71,11 +134,13 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
+
       expectPieSectors(container, pageDataSectorPaths);
     });
 
     test("Render Pie in a custom component", () => {
-      const CustomPie = (props: PieProps): ReturnType<typeof Pie> => <Pie {...props} />;
+      const CustomPie = (props: PieProps): JSX.Element => <Pie {...props} />;
+
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <CustomPie
@@ -89,6 +154,7 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
+
       expectPieSectors(container, pageDataSectorPaths);
     });
 
@@ -107,10 +173,35 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
+
       expectPieSectors(container, []);
     });
 
-    test("Render customized active sector when shape is a function and isActive is used", () => {
+    test("Render customized active sector when activeShape is set to be an element", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={(props) => (
+              <Sector {...props} fill="#ff7300" class="customized-active-shape" />
+            )}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            data={PageData}
+            dataKey="uv"
+          />
+          <Tooltip />
+        </PieChart>
+      ));
+
+      showTooltip(container, pieChartMouseHoverTooltipSelector);
+
+      expect(container.querySelectorAll(".customized-active-shape")).toHaveLength(1);
+    });
+
+    test("Render customized active sector when shape is set to be a function and isActive is used", () => {
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -132,143 +223,10 @@ describe("<Pie />", () => {
           <Tooltip />
         </PieChart>
       ));
-      flush();
 
-      fireEvent.mouseEnter(container.querySelector(".recharts-pie-sector")!);
-      flush();
+      showTooltip(container, pieChartMouseHoverTooltipSelector);
 
       expect(container.querySelectorAll(".customized-active-shape")).toHaveLength(1);
-    });
-
-    test("Render customized active sector when activeShape is set to be an object", () => {
-      const { container } = render(() => (
-        <PieChart width={500} height={500}>
-          <Pie
-            isAnimationActive={false}
-            activeShape={{ fill: "#ff7300", class: "customized-active-shape" }}
-            cx={250}
-            cy={250}
-            innerRadius={0}
-            outerRadius={200}
-            data={PageData}
-            dataKey="uv"
-          />
-          <Tooltip />
-        </PieChart>
-      ));
-      flush();
-
-      fireEvent.mouseEnter(container.querySelector(".recharts-pie-sector")!);
-      flush();
-
-      expect(container.querySelectorAll(".customized-active-shape")).toHaveLength(1);
-    });
-
-    test("Render customized inactive sectors when inactiveShape is a function", () => {
-      const renderActiveShape = (props: PieSectorShapeProps): ReturnType<typeof Sector> => (
-        <Sector {...props} fill="#ff7300" class="customized-active-shape" />
-      );
-      const renderInactiveShape = (props: PieSectorShapeProps): ReturnType<typeof Sector> => (
-        <Sector {...props} fill="#ff7300" class="customized-inactive-shape" />
-      );
-      const { container } = render(() => (
-        <PieChart width={500} height={500}>
-          <Pie
-            isAnimationActive={false}
-            activeShape={renderActiveShape}
-            inactiveShape={renderInactiveShape}
-            cx={250}
-            cy={250}
-            innerRadius={0}
-            outerRadius={200}
-            data={PageData}
-            dataKey="uv"
-          />
-        </PieChart>
-      ));
-      flush();
-      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(0);
-
-      fireEvent.mouseEnter(container.querySelector(".recharts-pie-sector")!);
-      flush();
-
-      expect(container.querySelectorAll(".customized-active-shape")).toHaveLength(1);
-      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(
-        PageData.length - 1,
-      );
-    });
-
-    test("Render customized inactive sectors when inactiveShape is an object", () => {
-      const { container } = render(() => (
-        <PieChart width={500} height={500}>
-          <Pie
-            isAnimationActive={false}
-            fill="red"
-            activeShape={{ fill: "green" }}
-            inactiveShape={{ fill: "blue" }}
-            cx={250}
-            cy={250}
-            innerRadius={0}
-            outerRadius={200}
-            data={PageData}
-            dataKey="uv"
-          />
-          <Tooltip />
-        </PieChart>
-      ));
-      flush();
-      const renderedSectors = container.querySelectorAll(".recharts-sector");
-      expect(renderedSectors).toHaveLength(PageData.length);
-      renderedSectors.forEach((s) => {
-        expect(s.getAttribute("fill")).toBe("red");
-      });
-
-      fireEvent.mouseEnter(container.querySelector(".recharts-pie-sector")!);
-      flush();
-
-      const renderedSectors2 = container.querySelectorAll(".recharts-sector");
-      expect(renderedSectors2[0]).toHaveAttribute("fill", "green");
-      for (let i = 1; i < PageData.length; i += 1) {
-        expect(renderedSectors2[i]).toHaveAttribute("fill", "blue");
-      }
-    });
-
-    test("should not render customized inactive sectors if there is no active index", () => {
-      const renderActiveShape = (props: PieSectorShapeProps): ReturnType<typeof Sector> => (
-        <Sector {...props} fill="#ff7300" class="customized-active-shape" />
-      );
-      const renderInactiveShape = (props: PieSectorShapeProps): ReturnType<typeof Sector> => (
-        <Sector {...props} fill="#ff7300" class="customized-inactive-shape" />
-      );
-      const { container } = render(() => (
-        <PieChart width={500} height={500}>
-          <Pie
-            isAnimationActive={false}
-            activeShape={renderActiveShape}
-            inactiveShape={renderInactiveShape}
-            cx={250}
-            cy={250}
-            innerRadius={0}
-            outerRadius={200}
-            data={sectorsData}
-            dataKey="cy"
-          />
-        </PieChart>
-      ));
-      flush();
-      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(0);
-    });
-
-    test("Don't render any sector when data is empty", () => {
-      const { container } = render(() => (
-        <PieChart width={500} height={500}>
-          <Pie data={[]} dataKey="cy" />
-        </PieChart>
-      ));
-      flush();
-
-      expect(container.querySelectorAll(".recharts-pie")).toHaveLength(1);
-      expect(container.querySelectorAll(".recharts-pie-sector")).toHaveLength(0);
     });
 
     test("should use per-sector fill for tooltip item color when shape is customized", () => {
@@ -277,27 +235,9 @@ describe("<Pie />", () => {
         { name: "B", value: 100, fill: "#00ff00" },
       ];
 
-      const readFill = (payload: unknown): string | undefined => {
-        if (typeof payload === "object" && payload != null && "fill" in payload) {
-          const { fill } = payload;
-          return typeof fill === "string" ? fill : undefined;
-        }
-        return undefined;
-      };
-      const renderShape = (item: PieSectorDataItem): ReturnType<typeof Sector> => {
-        const payloadFill = readFill(item.payload);
-        return (
-          <Sector
-            cx={item.cx}
-            cy={item.cy}
-            innerRadius={item.innerRadius}
-            outerRadius={item.outerRadius}
-            startAngle={item.startAngle}
-            endAngle={item.endAngle}
-            fill={payloadFill}
-          />
-        );
-      };
+      const renderShape = (props: PieSectorShapeProps) => (
+        <Sector {...props} fill={readField(props.payload, "fill")} />
+      );
 
       const { container } = render(() => (
         <PieChart width={500} height={500}>
@@ -328,22 +268,577 @@ describe("<Pie />", () => {
       }
       expect(tooltipItem).toHaveStyle({ color: "rgb(255, 0, 0)" });
     });
-  });
 
+    test("should use active shape fill for tooltip item color when activeShape provides fill", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={{ fill: "#ff0000" }}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            data={[
+              { name: "Page A", uv: 590 },
+              { name: "Page B", uv: 590 },
+              { name: "Page C", uv: 868 },
+            ]}
+            dataKey="uv"
+          />
+          <Tooltip defaultIndex={2} />
+        </PieChart>
+      ));
+
+      expectTooltipPayload(container, "", ["Page C : 868"]);
+
+      const tooltipItem = container.querySelector(".recharts-tooltip-item");
+      assertNotNull(tooltipItem);
+      if (!(tooltipItem instanceof HTMLElement)) {
+        throw new Error(
+          `Expected instance of HTMLElement, instead received: [${tooltipItem.nodeName}]`,
+        );
+      }
+      expect(tooltipItem).toHaveStyle({ color: "rgb(255, 0, 0)" });
+    });
+
+    test("Render customized active sector when activeShape is set to be an object", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={{ fill: "#ff7300", class: "customized-active-shape" }}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            data={PageData}
+            dataKey="uv"
+          />
+          <Tooltip />
+        </PieChart>
+      ));
+
+      showTooltip(container, pieChartMouseHoverTooltipSelector);
+
+      expect(container.querySelectorAll(".customized-active-shape")).toHaveLength(1);
+    });
+
+    test("Render customized active sector when inactiveShape is set to be an element", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={(props) => (
+              <Sector {...props} fill="#ff7300" class="customized-active-shape" />
+            )}
+            inactiveShape={(props) => (
+              <Sector {...props} fill="#ff7300" class="customized-inactive-shape" />
+            )}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            data={PageData}
+            dataKey="uv"
+          />
+          <Tooltip />
+        </PieChart>
+      ));
+      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(0);
+
+      showTooltip(container, pieChartMouseHoverTooltipSelector);
+
+      expect(container.querySelectorAll(".customized-active-shape")).toHaveLength(1);
+      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(5);
+    });
+
+    test("Render customized inactive sector when inactiveShape is set to be a function", () => {
+      const renderActiveShape = (props: PieSectorShapeProps) => (
+        <Sector {...props} fill="#ff7300" class="customized-active-shape" />
+      );
+
+      const renderInactiveShape = (props: PieSectorShapeProps) => (
+        <Sector {...props} fill="#ff7300" class="customized-inactive-shape" />
+      );
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={renderActiveShape}
+            inactiveShape={renderInactiveShape}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            data={PageData}
+            dataKey="uv"
+          />
+        </PieChart>
+      ));
+      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(0);
+
+      showTooltip(container, pieChartMouseHoverTooltipSelector);
+
+      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(5);
+    });
+
+    test("Render customized inactive sector when inactiveShape is set to be an object", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            fill="red"
+            activeShape={{ fill: "green" }}
+            inactiveShape={{ fill: "blue" }}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            data={PageData}
+            dataKey="uv"
+          />
+          <Tooltip />
+        </PieChart>
+      ));
+      const renderedSectors = container.querySelectorAll(".recharts-sector");
+      expect(renderedSectors).toHaveLength(PageData.length);
+      renderedSectors.forEach((s) => {
+        expect(s.getAttribute("fill")).toBe("red");
+      });
+
+      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(0);
+
+      showTooltip(container, pieChartMouseHoverTooltipSelector);
+
+      const renderedSectors2 = container.querySelectorAll(".recharts-sector");
+      expect(renderedSectors2).toHaveLength(PageData.length);
+      // The order of the attributes is the framework's.
+      expect(renderedSectors2[0]!.getAttributeNames().toSorted()).toEqual(
+        [
+          "fill",
+          "cx",
+          "cy",
+          "stroke",
+          "name",
+          "tabindex",
+          DATA_ITEM_INDEX_ATTRIBUTE_NAME,
+          DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME,
+          "class",
+          "d",
+        ].toSorted(),
+      );
+      expect(renderedSectors2[0]).toHaveAttribute("fill", "green");
+      expect(renderedSectors2[1]).toHaveAttribute("fill", "blue");
+      expect(renderedSectors2[2]).toHaveAttribute("fill", "blue");
+      expect(renderedSectors2[3]).toHaveAttribute("fill", "blue");
+      expect(renderedSectors2[4]).toHaveAttribute("fill", "blue");
+      expect(renderedSectors2[5]).toHaveAttribute("fill", "blue");
+    });
+
+    test.each([{ data: undefined }, { data: [] }])(
+      "when data is $data then activeShape function does not receive payload",
+      ({ data }) => {
+        const activeShape = vi.fn();
+        render(() => (
+          <PieChart width={400} height={400}>
+            <Pie
+              isAnimationActive={false}
+              activeShape={activeShape}
+              inactiveShape={{ fill: "#ff7322" }}
+              cx={250}
+              cy={250}
+              innerRadius={0}
+              outerRadius={200}
+              dataKey="uv"
+              data={data}
+            />
+            <Tooltip />
+          </PieChart>
+        ));
+        expect(activeShape).toHaveBeenCalledTimes(0);
+      },
+    );
+
+    test("when data is defined and matching dataKey then activeShape receives payload prop", () => {
+      const activeShape: Mock<(props: PieSectorShapeProps) => JSX.Element> = vi.fn();
+      const { container } = render(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={activeShape}
+            inactiveShape={{ fill: "#ff7322" }}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            dataKey="y"
+            data={generateMockData(5, 0.603)}
+            id="pie-y"
+          />
+        </PieChart>
+      ));
+
+      expect(activeShape).toHaveBeenCalledTimes(0);
+
+      showTooltip(container, pieChartMouseHoverTooltipSelector);
+
+      expect(activeShape).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(
+        activeShape,
+        {
+          cornerRadius: undefined,
+          cx: 255,
+          cy: 255,
+          dataKey: "y",
+          endAngle: 77.1583,
+          [DATA_ITEM_INDEX_ATTRIBUTE_NAME]: 0,
+          [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: "pie-y",
+          fill: "#808080",
+          index: 0,
+          innerRadius: 0,
+          isActive: true,
+          isAnimating: false,
+          isEntrance: true,
+          label: "Iter: 0",
+          maxRadius: 275.77164466275354,
+          midAngle: 38.579169175195666,
+          middleRadius: 100,
+          name: 0,
+          outerRadius: 200,
+          paddingAngle: 0,
+          payload: {
+            label: "Iter: 0",
+            x: 199,
+            y: 712,
+            z: 1643,
+          },
+          percent: 0.2143287176399759,
+          startAngle: 0,
+          stroke: "#fff",
+          tabIndex: -1,
+          animationElapsedTime: 1,
+          tooltipPayload: [
+            {
+              color: "#808080",
+              dataKey: "y",
+              fill: "#808080",
+              name: 0,
+              payload: {
+                label: "Iter: 0",
+                x: 199,
+                y: 712,
+                z: 1643,
+              },
+              type: undefined,
+              value: 712,
+              graphicalItemId: "pie-y",
+            },
+          ],
+          tooltipPosition: {
+            x: 333.17472424710405,
+            y: 192.64045791629607,
+          },
+          value: 712,
+          x: 199,
+          y: 712,
+          z: 1643,
+        },
+        0,
+      );
+    });
+
+    test("when data is defined but dataKey does not match anything then activeShape is never called", () => {
+      const activeShape = vi.fn();
+      render(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={activeShape}
+            inactiveShape={{ fill: "#ff7322" }}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            dataKey="this-key-does-not-exist-in-data"
+            data={generateMockData(5, 0.603)}
+          />
+        </PieChart>
+      ));
+
+      expect(activeShape).toHaveBeenCalledTimes(0);
+    });
+
+    test("should not render customized inactive sectors if there is no active index", () => {
+      const renderActiveShape = (props: PieSectorShapeProps) => (
+        <Sector {...props} fill="#ff7300" class="customized-active-shape" />
+      );
+      const renderInactiveShape = (props: PieSectorShapeProps) => (
+        <Sector {...props} fill="#ff7300" class="customized-inactive-shape" />
+      );
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            activeShape={renderActiveShape}
+            inactiveShape={renderInactiveShape}
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            data={sectorsData}
+            dataKey="cy"
+          />
+        </PieChart>
+      ));
+      expect(container.querySelectorAll(".customized-inactive-shape")).toHaveLength(0);
+    });
+
+    test("Don't render any sector when data is empty", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie data={[]} dataKey="cy" />
+        </PieChart>
+      ));
+
+      expect(container.querySelectorAll(".recharts-pie")).toHaveLength(1);
+      expect(container.querySelectorAll(".recharts-pie-sector")).toHaveLength(0);
+    });
+  });
   describe("label", () => {
+    test("Render customized label when label is set to be a react element", () => {
+      const MyCustomLabel = (props: PieLabelRenderProps) => {
+        return (
+          <text x={props.x} y={props.y} class="customized-label">
+            test
+          </text>
+        );
+      };
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            cx={250}
+            cy={250}
+            label={(props) => <MyCustomLabel {...props} />}
+            innerRadius={0}
+            outerRadius={200}
+            data={sectorsData}
+            dataKey="cy"
+          />
+        </PieChart>
+      ));
+
+      expect(container.querySelectorAll(".customized-label")).toHaveLength(sectorsData.length);
+    });
+
+    it("should pass props to the label function", () => {
+      // https://github.com/recharts/recharts/discussions/6306
+      const spy = vi.fn();
+      render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            cx={250}
+            cy={250}
+            label={spy}
+            innerRadius={0}
+            outerRadius={200}
+            data={sectorsData}
+            dataKey="value"
+            id="pie-value"
+          />
+        </PieChart>
+      ));
+      const expectedProps: PieLabelRenderProps = {
+        cornerRadius: undefined,
+        cx: 255,
+        cy: 255,
+        dataKey: "value",
+        endAngle: 360,
+        fill: "#808080",
+        index: 0,
+        innerRadius: 0,
+        maxRadius: 346.4823227814083,
+        midAngle: 180,
+        middleRadius: 100,
+        name: "A",
+        outerRadius: 200,
+        paddingAngle: 0,
+        payload: {
+          cx: 250,
+          cy: 250,
+          endAngle: 72,
+          innerRadius: 50,
+          name: "A",
+          outerRadius: 100,
+          startAngle: 0,
+          value: 40,
+        },
+        percent: 1,
+        startAngle: 0,
+        stroke: "none",
+        textAnchor: "end",
+        tooltipPayload: [
+          {
+            color: "#808080",
+            dataKey: "value",
+            fill: "#808080",
+            name: "A",
+            payload: {
+              cx: 250,
+              cy: 250,
+              endAngle: 72,
+              innerRadius: 50,
+              name: "A",
+              outerRadius: 100,
+              startAngle: 0,
+              value: 40,
+            },
+            type: undefined,
+            value: 40,
+            graphicalItemId: "pie-value",
+          },
+        ],
+        tooltipPosition: {
+          x: 155,
+          y: 255,
+        },
+        value: 40,
+        x: 35,
+        y: 254.99999999999997,
+      };
+      expect(spy).toHaveBeenCalledTimes(sectorsData.length);
+      expect(spy).toHaveBeenNthCalledWith(1, expectedProps);
+    });
+
+    it("should pass props combined with theme", () => {
+      const spy = vi.fn();
+      render(() => (
+        <RechartsThemeProvider
+          value={{
+            graphicalItems: [{ fill: "blue", label: { background: { fill: "red", rx: "10" } } }],
+          }}
+        >
+          <PieChart width={500} height={500}>
+            <Pie
+              isAnimationActive={false}
+              cx={250}
+              cy={250}
+              label={spy}
+              innerRadius={0}
+              outerRadius={200}
+              data={sectorsData}
+              dataKey="value"
+              id="pie-value"
+            />
+          </PieChart>
+        </RechartsThemeProvider>
+      ));
+      const expectedProps: PieLabelRenderProps = {
+        background: { fill: "red", rx: "10" },
+        cornerRadius: undefined,
+        cx: 255,
+        cy: 255,
+        dataKey: "value",
+        endAngle: 360,
+        fill: "blue",
+        index: 0,
+        innerRadius: 0,
+        maxRadius: 346.4823227814083,
+        midAngle: 180,
+        middleRadius: 100,
+        name: "A",
+        outerRadius: 200,
+        paddingAngle: 0,
+        payload: {
+          cx: 250,
+          cy: 250,
+          endAngle: 72,
+          innerRadius: 50,
+          name: "A",
+          outerRadius: 100,
+          startAngle: 0,
+          value: 40,
+        },
+        percent: 1,
+        startAngle: 0,
+        stroke: "none",
+        textAnchor: "end",
+        tooltipPayload: [
+          {
+            color: "blue",
+            dataKey: "value",
+            fill: "blue",
+            name: "A",
+            payload: {
+              cx: 250,
+              cy: 250,
+              endAngle: 72,
+              innerRadius: 50,
+              name: "A",
+              outerRadius: 100,
+              startAngle: 0,
+              value: 40,
+            },
+            type: undefined,
+            value: 40,
+            graphicalItemId: "pie-value",
+          },
+        ],
+        tooltipPosition: {
+          x: 155,
+          y: 255,
+        },
+        value: 40,
+        x: 35,
+        y: 254.99999999999997,
+      };
+      expect(spy).toHaveBeenCalledTimes(sectorsData.length);
+      expect(spy).toHaveBeenNthCalledWith(1, expectedProps);
+    });
+
+    it("preserves inherited Pie label styles without a theme", () => {
+      const { container } = rechartsTestRender(() => (
+        <PieChart width={300} height={300}>
+          <Pie
+            data={sectorsData}
+            dataKey="value"
+            isAnimationActive={false}
+            style={{ "font-style": "italic", "font-weight": "bold" }}
+            label
+          />
+        </PieChart>
+      ));
+
+      const texts = container.querySelectorAll<SVGTextElement>("text.recharts-pie-label-text");
+      expect(texts).toHaveLength(sectorsData.length);
+      texts.forEach((text) => {
+        expect(text.style.fontStyle).toBe("italic");
+        expect(text.style.fontWeight).toBe("bold");
+      });
+    });
+
     test("Render customized label when label is a function", () => {
-      // The assertions inspect the values the chart hands to the label renderer.
-      const renderLabel = (props: PieLabelRenderProps): string =>
-        untrack(() => {
+      const renderLabel: PieLabel = (props: PieLabelRenderProps) => {
+        /*
+         * Sometimes these props can be typed as `unknown` because we spread the whole data object here
+         * so let's have a type assertion to detect it.
+         * https://github.com/recharts/recharts/discussions/6375
+         * https://github.com/recharts/recharts/issues/6380
+         */
+        return untrack(() => {
           const ir: number = props.innerRadius;
           expect(ir).toBe(0);
           const or: number = props.outerRadius;
           expect(or).toBe(200);
-          const p = props.percent;
+          const p: number | undefined = props.percent;
           expect(p).toBeGreaterThanOrEqual(0);
           expect(p).toBeLessThanOrEqual(1);
-          return `${props.name}: ${props.value}`;
+          const { name, value } = props;
+          return `${name}: ${value}`;
         });
+      };
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -358,19 +853,21 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
-      flush();
 
-      const labels = container.querySelectorAll(".recharts-pie-label-text");
-      expect(labels).toHaveLength(sectorsData.length);
-      expect(labels[0]!.textContent).toBe("A: 40");
+      expect(container.querySelectorAll(".recharts-pie-label-text")).toHaveLength(
+        sectorsData.length,
+      );
+      expect(container.querySelectorAll(".recharts-pie-label-text")[0]!.textContent).toBe("A: 40");
     });
 
-    test("Render customized label when label is a component returning a text element", () => {
-      const RenderLabel = (props: PieLabelRenderProps): ReturnType<typeof Sector> => (
-        <text x={props.x} y={props.y} class="customized-label">
-          test
-        </text>
-      );
+    test("Render customized label when label is a component", () => {
+      const RenderLabel = (props: PieLabelRenderProps) => {
+        return (
+          <text x={props.x} y={props.y} class="customized-label">
+            test
+          </text>
+        );
+      };
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -385,24 +882,55 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
-      flush();
 
       expect(container.querySelectorAll(".customized-label")).toHaveLength(sectorsData.length);
     });
 
-    test("Render customized label line when labelLine is a function", () => {
-      const renderLabelLine = (props: {
-        points?: ReadonlyArray<{ x: number; y: number }>;
-      }): ReturnType<typeof Sector> => (
-        <Show when={props.points}>
-          {(points) => (
-            <path
-              d={`M${points()[0]!.x},${points()[0]!.y}L${points()[1]!.x},${points()[1]!.y}`}
-              class="customized-label-line"
-            />
-          )}
-        </Show>
-      );
+    test("Render customized label line when labelLine is set to be a react element", () => {
+      const LabelLine = (props: CustomizedLabelLineProps) => {
+        return (
+          <Show when={props.points}>
+            {(points) => (
+              <path
+                d={`M${points()[0]!.x},${points()[0]!.y}L${points()[1]!.x},${points()[1]!.y}`}
+                class="customized-label-line"
+              />
+            )}
+          </Show>
+        );
+      };
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            cx={250}
+            cy={250}
+            label
+            labelLine={(props) => <LabelLine {...props} />}
+            innerRadius={0}
+            outerRadius={200}
+            data={sectorsData}
+            dataKey="cy"
+          />
+        </PieChart>
+      ));
+
+      expect(container.querySelectorAll(".customized-label-line")).toHaveLength(sectorsData.length);
+    });
+
+    test("Render customized label line when labelLine is set to be a function", () => {
+      const renderLabelLine = (props: CustomizedLabelLineProps) => {
+        return (
+          <Show when={props.points}>
+            {(points) => (
+              <path
+                d={`M${points()[0]!.x},${points()[0]!.y}L${points()[1]!.x},${points()[1]!.y}`}
+                class="customized-label-line"
+              />
+            )}
+          </Show>
+        );
+      };
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -418,34 +946,8 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
-      flush();
 
       expect(container.querySelectorAll(".customized-label-line")).toHaveLength(sectorsData.length);
-    });
-
-    test("Render default label text + label line when label is truthy", () => {
-      const { container } = render(() => (
-        <PieChart width={500} height={500}>
-          <Pie
-            isAnimationActive={false}
-            cx={250}
-            cy={250}
-            label
-            innerRadius={0}
-            outerRadius={200}
-            data={sectorsData}
-            dataKey="cy"
-          />
-        </PieChart>
-      ));
-      flush();
-
-      expect(container.querySelectorAll(".recharts-pie-label-text")).toHaveLength(
-        sectorsData.length,
-      );
-      expect(container.querySelectorAll(".recharts-pie-label-line")).toHaveLength(
-        sectorsData.length,
-      );
     });
 
     it("should render label with position=center", () => {
@@ -463,15 +965,59 @@ describe("<Pie />", () => {
           </Pie>
         </PieChart>
       ));
-      flush();
 
       const label = container.querySelector(".recharts-label");
-      expect(label).not.toBeNull();
+      expect(label).toBeInTheDocument();
       expect(label).toHaveAttribute("x", "250");
       expect(label).toHaveAttribute("y", "250");
     });
 
-    it("should shift the label with dx and dy", () => {
+    it("should render label with position=center in the center of the Pie when the Pie is not in the middle of the chart", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            isAnimationActive={false}
+            cx="30%"
+            cy="70%"
+            startAngle={180}
+            endAngle={0}
+            innerRadius={100}
+            outerRadius={140}
+            data={sectorsData}
+            dataKey="cy"
+          >
+            <Label position="center" value="My test label" />
+          </Pie>
+        </PieChart>
+      ));
+
+      const label = container.querySelector(".recharts-label");
+      expect(label).toBeInTheDocument();
+      // the chart has 5px margin, so cx is 5 + 490 * 0.3 = 152 and cy is 5 + 490 * 0.7 = 348
+      expect(label).toHaveAttribute("x", "152");
+      expect(label).toHaveAttribute("y", "348");
+    });
+
+    it("should render label with position=center in the center of each Pie", () => {
+      const { container } = render(() => (
+        <PieChart width={500} height={300}>
+          <Pie isAnimationActive={false} cx="25%" outerRadius={80} data={sectorsData} dataKey="cy">
+            <Label position="center" value="left" class="left" />
+          </Pie>
+          <Pie isAnimationActive={false} cx="75%" outerRadius={80} data={sectorsData} dataKey="cy">
+            <Label position="center" value="right" class="right" />
+          </Pie>
+        </PieChart>
+      ));
+
+      // 5px margin, so the centers are 5 + 490 * 0.25 = 127.5 and 5 + 490 * 0.75 = 372.5
+      expect(container.querySelector(".left")).toHaveAttribute("x", "127.5");
+      expect(container.querySelector(".left")).toHaveAttribute("y", "150");
+      expect(container.querySelector(".right")).toHaveAttribute("x", "372.5");
+      expect(container.querySelector(".right")).toHaveAttribute("y", "150");
+    });
+
+    it("should shift the label left and right with dx and dy", () => {
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -485,21 +1031,1210 @@ describe("<Pie />", () => {
           </Pie>
         </PieChart>
       ));
-      flush();
 
       const label = container.querySelector(".recharts-label");
-      expect(label).not.toBeNull();
+      expect(label).toBeInTheDocument();
       expect(label).toHaveAttribute("x", "300");
       expect(label).toHaveAttribute("y", "230");
     });
   });
 
-  describe("events", () => {
-    test("should call external onMouseEnter / onMouseLeave / onClick handlers", () => {
-      const onMouseEnter = vi.fn();
-      const onMouseLeave = vi.fn();
-      const onClick = vi.fn();
+  describe("Tooltip integration", () => {
+    describe("with default tooltip", () => {
+      const renderTestCase = createSelectorTestCase((props) => (
+        <PieChart width={400} height={400}>
+          <Pie isAnimationActive={false} data={sectorsData} dataKey="cy" id="cy-pie" />
+          <Tooltip isAnimationActive={false} />
+          {props.children}
+        </PieChart>
+      ));
+
+      it("should start with empty tooltip state", () => {
+        const { container, spy } = renderTestCase((state) => state.tooltip.itemInteraction);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expectLastCalledWith(spy, {
+          click: {
+            active: false,
+            index: null,
+            dataKey: undefined,
+            coordinate: undefined,
+            graphicalItemId: undefined,
+          },
+          hover: {
+            active: false,
+            index: null,
+            dataKey: undefined,
+            coordinate: undefined,
+            graphicalItemId: undefined,
+          },
+        });
+        expectTooltipNotVisible(container);
+      });
+
+      it("should update tooltip state after hovering over a sector", async () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        const { container, spy } = renderTestCase((state) => state.tooltip.itemInteraction);
+        showTooltipOnCoordinate(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+        expect(spy).toHaveBeenCalledTimes(2);
+        expectLastCalledWith(spy, {
+          click: {
+            active: false,
+            index: null,
+            dataKey: undefined,
+            coordinate: undefined,
+            graphicalItemId: undefined,
+          },
+          hover: {
+            active: true,
+            index: "0",
+            dataKey: "cy",
+            coordinate: {
+              x: 263.1033255612459,
+              y: 154.15275032118709,
+            },
+            graphicalItemId: "cy-pie",
+          },
+        });
+
+        expectTooltipPayload(container, "", ["A : 250"]);
+        expectTooltipCoordinate(container, { x: 273.1033255612459, y: 164.15275032118709 });
+      });
+
+      it("should not display tooltip when touchMove is triggered without touching an element", () => {
+        mockTouchingUnrelatedElement();
+
+        const { container } = renderTestCase();
+
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 200,
+          clientY: 200,
+        });
+
+        expectTooltipNotVisible(container);
+      });
+
+      it("should provide touch attributes on sectors", () => {
+        const { container } = renderTestCase();
+
+        const allSectors = container.querySelectorAll(".recharts-pie-sector .recharts-sector");
+        expect(allSectors).toHaveLength(sectorsData.length);
+        allSectors.forEach((sector, index) => {
+          expect(sector).toHaveAttribute(DATA_ITEM_INDEX_ATTRIBUTE_NAME, `${index}`);
+          expect(sector).toHaveAttribute(DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME, "cy-pie");
+        });
+      });
+
+      it("should select tooltip payload configuration", () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        mockTouchingElement("2", "cy-pie");
+
+        const { container, spy } = renderTestCase((state) =>
+          selectTooltipPayloadConfigurations(state, "item", "hover", undefined),
+        );
+
+        // Upstream counts 3: its Pie registers its tooltip entry once the sectors are computed from the
+        // registered Pie (src/polar/Pie.tsx:1397-1405, 1422), one commit after the Pie registered. Here the
+        // entry has the sectors when it is registered, so that render is not there.
+        expect(spy).toHaveBeenCalledTimes(2);
+        expectLastCalledWith(spy, []);
+
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 200,
+          clientY: 200,
+        });
+
+        expect(spy).toHaveBeenCalledTimes(3);
+        expectLastCalledWith(spy, [
+          {
+            dataDefinedOnItem: [
+              [
+                {
+                  color: "#808080",
+                  dataKey: "cy",
+                  fill: "#808080",
+                  graphicalItemId: "cy-pie",
+                  name: "A",
+                  payload: {
+                    cx: 250,
+                    cy: 250,
+                    endAngle: 72,
+                    innerRadius: 50,
+                    name: "A",
+                    outerRadius: 100,
+                    startAngle: 0,
+                    value: 40,
+                  },
+                  type: undefined,
+                  value: 250,
+                },
+              ],
+              [
+                {
+                  color: "#808080",
+                  dataKey: "cy",
+                  fill: "#808080",
+                  graphicalItemId: "cy-pie",
+                  name: "B",
+                  payload: {
+                    cx: 250,
+                    cy: 250,
+                    endAngle: 144,
+                    innerRadius: 50,
+                    name: "B",
+                    outerRadius: 100,
+                    startAngle: 72,
+                  },
+                  type: undefined,
+                  value: 250,
+                },
+              ],
+              [
+                {
+                  color: "#808080",
+                  dataKey: "cy",
+                  fill: "#808080",
+                  graphicalItemId: "cy-pie",
+                  name: "C",
+                  payload: {
+                    cx: 250,
+                    cy: 250,
+                    endAngle: 216,
+                    innerRadius: 50,
+                    name: "C",
+                    outerRadius: 100,
+                    startAngle: 144,
+                  },
+                  type: undefined,
+                  value: 250,
+                },
+              ],
+              [
+                {
+                  color: "#808080",
+                  dataKey: "cy",
+                  fill: "#808080",
+                  graphicalItemId: "cy-pie",
+                  name: 3,
+                  payload: {
+                    cx: 250,
+                    cy: 250,
+                    endAngle: 288,
+                    innerRadius: 50,
+                    outerRadius: 100,
+                    startAngle: 216,
+                  },
+                  type: undefined,
+                  value: 250,
+                },
+              ],
+              [
+                {
+                  color: "#808080",
+                  dataKey: "cy",
+                  fill: "#808080",
+                  graphicalItemId: "cy-pie",
+                  name: 4,
+                  payload: {
+                    cx: 250,
+                    cy: 250,
+                    endAngle: 360,
+                    innerRadius: 50,
+                    outerRadius: 100,
+                    startAngle: 288,
+                  },
+                  type: undefined,
+                  value: 250,
+                },
+              ],
+            ],
+            getPosition: expect.functionReturning([
+              ["0", { x: 263.1033255612459, y: 154.15275032118709 }],
+              ["1", { x: 175.8966744387541, y: 125.81759172897802 }],
+              ["2", { x: 122, y: 200 }],
+              ["3", { x: 175.89667443875408, y: 274.182408271022 }],
+              ["4", { x: 263.1033255612459, y: 245.84724967881291 }],
+            ]),
+            settings: {
+              color: "#808080",
+              dataKey: "cy",
+              fill: "#808080",
+              hide: false,
+              name: "cy",
+              nameKey: "name",
+              stroke: "#fff",
+              strokeWidth: undefined,
+              type: undefined,
+              unit: "",
+              graphicalItemId: "cy-pie",
+            },
+          },
+        ]);
+      });
+
+      it("should show tooltip after touchMove", () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        mockTouchingElement("2", "cy-pie");
+
+        const { container } = renderTestCase();
+
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        expectTooltipCoordinate(container, { x: 132, y: 210 });
+        expectTooltipPayload(container, "", ["C : 250"]);
+      });
+
+      it("should set active index after touchMove", () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        mockTouchingElement("2", "cy-pie");
+
+        const { container, spy } = renderTestCase((state) => state.tooltip.itemInteraction);
+
+        expect(spy).toHaveBeenCalledTimes(1);
+        expectLastCalledWith(spy, {
+          click: {
+            active: false,
+            coordinate: undefined,
+            dataKey: undefined,
+            index: null,
+            graphicalItemId: undefined,
+          },
+          hover: {
+            active: false,
+            coordinate: undefined,
+            dataKey: undefined,
+            index: null,
+            graphicalItemId: undefined,
+          },
+        });
+
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        expect(spy).toHaveBeenCalledTimes(2);
+        expectLastCalledWith(spy, {
+          click: {
+            active: false,
+            coordinate: undefined,
+            dataKey: undefined,
+            index: null,
+            graphicalItemId: undefined,
+          },
+          hover: {
+            active: true,
+            coordinate: { x: 122, y: 200 },
+            dataKey: "cy",
+            index: "2",
+            graphicalItemId: "cy-pie",
+          },
+        });
+      });
+
+      it("should select active index after touch", () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        mockTouchingElement("2", "cy-pie");
+
+        const { container, spy } = renderTestCase((state) =>
+          selectActiveIndex(state, "item", "hover", undefined),
+        );
+
+        expect(spy).toHaveBeenCalledTimes(1);
+        expectLastCalledWith(spy, null);
+
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        expect(spy).toHaveBeenCalledTimes(2);
+        expectLastCalledWith(spy, "2");
+      });
+
+      it("should select coordinate after touch", () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        mockTouchingElement("2", "cy-pie");
+
+        const { container, spy } = renderTestCase((state) =>
+          selectActiveCoordinate(state, "item", "hover", undefined),
+        );
+
+        expect(spy).toHaveBeenCalledTimes(1);
+        expectLastCalledWith(spy, undefined);
+
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        expect(spy).toHaveBeenCalledTimes(2);
+        expectLastCalledWith(spy, { x: 122, y: 200 });
+      });
+
+      it("should select tooltip data", () => {
+        const { container, spy } = renderTestCase(selectTooltipDisplayedData);
+        expectLastCalledWith(spy, [
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 72,
+            innerRadius: 50,
+            name: "A",
+            outerRadius: 100,
+            startAngle: 0,
+            value: 40,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 144,
+            innerRadius: 50,
+            name: "B",
+            outerRadius: 100,
+            startAngle: 72,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 216,
+            innerRadius: 50,
+            name: "C",
+            outerRadius: 100,
+            startAngle: 144,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 288,
+            innerRadius: 50,
+            outerRadius: 100,
+            startAngle: 216,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 360,
+            innerRadius: 50,
+            outerRadius: 100,
+            startAngle: 288,
+          },
+        ]);
+        expectTooltipNotVisible(container);
+      });
+
+      it("should select payload after touching a sector", () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        mockTouchingElement("2", "cy-pie");
+
+        const { container, spy } = renderTestCase((state) =>
+          selectTooltipPayload(state, "item", "hover", undefined),
+        );
+
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        expectLastCalledWith(spy, [
+          {
+            color: "#808080",
+            dataKey: "cy",
+            fill: "#808080",
+            graphicalItemId: "cy-pie",
+            hide: false,
+            name: "C",
+            nameKey: "name",
+            payload: {
+              cx: 250,
+              cy: 250,
+              endAngle: 216,
+              innerRadius: 50,
+              name: "C",
+              outerRadius: 100,
+              startAngle: 144,
+            },
+            stroke: "#fff",
+            strokeWidth: undefined,
+            type: undefined,
+            unit: undefined,
+            value: 250,
+          },
+        ]);
+
+        expectTooltipPayload(container, "", ["C : 250"]);
+      });
+    });
+
+    describe("with a numeric throttleDelay", () => {
+      beforeEach(() => {
+        vi.useFakeTimers();
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.useFakeTimers({
+          toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+        });
+      });
+
+      it("should keep showing touch tooltips after a throttled touchMove missed every sector", () => {
+        const { container } = render(() => (
+          <PieChart width={400} height={400} throttleDelay={100}>
+            <Pie isAnimationActive={false} data={sectorsData} dataKey="cy" id="cy-pie" />
+            <Tooltip isAnimationActive={false} />
+          </PieChart>
+        ));
+        const sector = container.querySelector(pieChartMouseHoverTooltipSelector);
+        assertNotNull(sector);
+
+        mockTouchingElement("0", "cy-pie");
+        fireEvent.touchMove(sector, { touches: [{ clientX: 10, clientY: 10 }] });
+        flush();
+        expectTooltipPayload(container, "", ["A : 250"]);
+
+        // the trailing touchMove of this throttle window is not over any sector
+        mockTouchingUnrelatedElement();
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        mockTouchingElement("2", "cy-pie");
+        showTooltipOnCoordinateTouch(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        expectTooltipPayload(container, "", ["C : 250"]);
+      });
+
+      it("should keep showing touch tooltips in another chart after a throttled touchMove missed every sector", () => {
+        const { container } = render(() => (
+          <>
+            <div id="first">
+              <PieChart width={400} height={400} throttleDelay={100}>
+                <Pie isAnimationActive={false} data={sectorsData} dataKey="cy" id="first-pie" />
+                <Tooltip isAnimationActive={false} />
+              </PieChart>
+            </div>
+            <div id="second">
+              <PieChart width={400} height={400} throttleDelay={100}>
+                <Pie isAnimationActive={false} data={sectorsData} dataKey="cy" id="second-pie" />
+                <Tooltip isAnimationActive={false} />
+              </PieChart>
+            </div>
+          </>
+        ));
+        const first = container.querySelector("#first");
+        const second = container.querySelector("#second");
+        assertNotNull(first);
+        assertNotNull(second);
+        const firstSector = first.querySelector(pieChartMouseHoverTooltipSelector);
+        assertNotNull(firstSector);
+
+        mockTouchingElement("0", "first-pie");
+        fireEvent.touchMove(firstSector, { touches: [{ clientX: 10, clientY: 10 }] });
+        flush();
+        mockTouchingUnrelatedElement();
+        showTooltipOnCoordinateTouch(first, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        mockTouchingElement("1", "second-pie");
+        showTooltipOnCoordinateTouch(second, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+
+        expectTooltipPayload(second, "", ["B : 250"]);
+      });
+    });
+
+    describe("with defaultIndex=number", () => {
+      const renderTestCase = createSelectorTestCase((props) => (
+        <PieChart width={400} height={400}>
+          <Pie isAnimationActive={false} data={sectorsData} dataKey="cy" />
+          <Tooltip isAnimationActive={false} defaultIndex={0} />
+          {props.children}
+        </PieChart>
+      ));
+
+      it("should select tooltip axis", () => {
+        const { spy } = renderTestCase(selectTooltipAxis);
+        expectLastCalledWith(spy, {
+          allowDataOverflow: false,
+          allowDecimals: false,
+          allowDuplicatedCategory: false,
+          dataKey: undefined,
+          domain: undefined,
+          id: 0,
+          includeHidden: false,
+          name: undefined,
+          reversed: false,
+          niceTicks: "auto",
+          scale: "auto",
+          tick: true,
+          tickCount: undefined,
+          ticks: undefined,
+          type: "category",
+          unit: undefined,
+        });
+      });
+
+      it("should select tooltip axis type", () => {
+        const { spy } = renderTestCase(selectTooltipAxisType);
+        expectLastCalledWith(spy, "angleAxis");
+      });
+
+      it("should select tooltip axis ID", () => {
+        const { spy } = renderTestCase(selectTooltipAxisId);
+        expectLastCalledWith(spy, 0);
+      });
+
+      it("should select unfiltered graphical items", () => {
+        const { spy } = renderTestCase(selectAllUnfilteredGraphicalItems);
+        const expectedPie: PieSettings = {
+          maxRadius: undefined,
+          angleAxisId: 0,
+          cornerRadius: undefined,
+          cx: "50%",
+          cy: "50%",
+          data: sectorsData,
+          dataKey: "cy",
+          endAngle: 360,
+          fill: "#808080",
+          hide: false,
+          id: expect.stringMatching(/^recharts-pie-[:a-z0-9]+$/),
+          innerRadius: 0,
+          legendType: "rect",
+          minAngle: 0,
+          name: undefined,
+          nameKey: "name",
+          outerRadius: "80%",
+          paddingAngle: 0,
+          presentationProps: {
+            cx: "50%",
+            cy: "50%",
+            fill: "#808080",
+            stroke: "#fff",
+          },
+          radiusAxisId: 0,
+          startAngle: 0,
+          tooltipType: undefined,
+          type: "pie",
+        };
+        expectLastCalledWith(spy, [expectedPie]);
+      });
+
+      it("should select filtered graphical items", () => {
+        const { spy } = renderTestCase(selectAllGraphicalItemsSettings);
+        const expectedPie: PieSettings = {
+          maxRadius: undefined,
+          angleAxisId: 0,
+          cornerRadius: undefined,
+          cx: "50%",
+          cy: "50%",
+          data: sectorsData,
+          dataKey: "cy",
+          endAngle: 360,
+          fill: "#808080",
+          hide: false,
+          id: expect.stringMatching(/^recharts-pie-[:a-z0-9]+$/),
+          innerRadius: 0,
+          legendType: "rect",
+          minAngle: 0,
+          name: undefined,
+          nameKey: "name",
+          outerRadius: "80%",
+          paddingAngle: 0,
+          presentationProps: {
+            cx: "50%",
+            cy: "50%",
+            fill: "#808080",
+            stroke: "#fff",
+          },
+          radiusAxisId: 0,
+          startAngle: 0,
+          tooltipType: undefined,
+          type: "pie",
+        };
+        expectLastCalledWith(spy, [expectedPie]);
+      });
+
+      it("should select displayed data", () => {
+        const { spy } = renderTestCase(selectTooltipDisplayedData);
+        expectLastCalledWith(spy, [
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 72,
+            innerRadius: 50,
+            name: "A",
+            outerRadius: 100,
+            startAngle: 0,
+            value: 40,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 144,
+            innerRadius: 50,
+            name: "B",
+            outerRadius: 100,
+            startAngle: 72,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 216,
+            name: "C",
+            innerRadius: 50,
+            outerRadius: 100,
+            startAngle: 144,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 288,
+            innerRadius: 50,
+            outerRadius: 100,
+            startAngle: 216,
+          },
+          {
+            cx: 250,
+            cy: 250,
+            endAngle: 360,
+            innerRadius: 50,
+            outerRadius: 100,
+            startAngle: 288,
+          },
+        ]);
+      });
+
+      it("should select tooltip axis domain", () => {
+        const { spy } = renderTestCase(selectTooltipAxisDomain);
+        expectLastCalledWith(spy, [0, 1, 2, 3, 4]);
+      });
+
+      it("should select tooltip axis domain with nice ticks", () => {
+        const { spy } = renderTestCase(selectTooltipAxisDomainIncludingNiceTicks);
+        expectLastCalledWith(spy, [0, 1, 2, 3, 4]);
+      });
+
+      it("should select tooltip axis scale", () => {
+        const { spy } = renderTestCase(selectTooltipAxisScale);
+        expectLastCalledWithScale(spy, { domain: [0, 1, 2, 3, 4], range: [0, 360] });
+      });
+
+      it("should select tooltip ticks", () => {
+        const { spy } = renderTestCase(selectTooltipAxisTicks);
+        expectLastCalledWith(spy, [
+          {
+            coordinate: 0,
+            value: 0,
+            index: 0,
+            offset: 0,
+          },
+          {
+            coordinate: 72,
+            value: 1,
+            index: 1,
+            offset: 0,
+          },
+          {
+            coordinate: 144,
+            value: 2,
+            index: 2,
+            offset: 0,
+          },
+          {
+            coordinate: 216,
+            value: 3,
+            index: 3,
+            offset: 0,
+          },
+          {
+            coordinate: 288,
+            value: 4,
+            index: 4,
+            offset: 0,
+          },
+        ]);
+        expect(spy).toHaveBeenCalledTimes(2);
+      });
+
+      it("should start with tooltip visible", () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        const { container, spy } = renderTestCase((state) => state.tooltip.itemInteraction);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expectLastCalledWith(spy, {
+          click: {
+            active: false,
+            index: null,
+            dataKey: undefined,
+            coordinate: undefined,
+            graphicalItemId: undefined,
+          },
+          hover: {
+            active: false,
+            index: null,
+            dataKey: undefined,
+            coordinate: undefined,
+            graphicalItemId: undefined,
+          },
+        });
+        expectTooltipPayload(container, "", ["A : 250"]);
+        expectTooltipCoordinate(container, { x: 273.1033255612459, y: 164.15275032118709 });
+      });
+
+      it("should update tooltip state after hovering over a sector", async () => {
+        mockGetBoundingClientRect({
+          width: 10,
+          height: 10,
+        });
+        const { container, spy } = renderTestCase((state) => state.tooltip.itemInteraction);
+        showTooltipOnCoordinate(container, pieChartMouseHoverTooltipSelector, {
+          clientX: 10,
+          clientY: 10,
+        });
+        expect(spy).toHaveBeenCalledTimes(2);
+        expectLastCalledWith(spy, {
+          click: {
+            active: false,
+            index: null,
+            dataKey: undefined,
+            coordinate: undefined,
+            graphicalItemId: undefined,
+          },
+          hover: {
+            active: true,
+            index: "0",
+            dataKey: "cy",
+            coordinate: {
+              x: 263.1033255612459,
+              y: 154.15275032118709,
+            },
+            graphicalItemId: expect.stringMatching(/^recharts-pie-[:a-z0-9]+$/),
+          },
+        });
+
+        expectTooltipPayload(container, "", ["A : 250"]);
+        expectTooltipCoordinate(container, { x: 273.1033255612459, y: 164.15275032118709 });
+      });
+    });
+  });
+
+  describe("keyboard interaction", () => {
+    test("Tab can focus in and out of the pie chart", async () => {
+      expect.assertions(3);
+      const timeout = 2000;
       const { container } = render(() => (
+        <div role="button" tabindex={0} class="container">
+          <PieChart width={500} height={500}>
+            <Pie
+              isAnimationActive={false}
+              cx={250}
+              cy={250}
+              label
+              innerRadius={0}
+              outerRadius={200}
+              data={sectorsData}
+              dataKey="cy"
+            />
+          </PieChart>
+        </div>
+      ));
+      const pie = container.getElementsByClassName("recharts-pie")[0];
+      const pieContainer = document.getElementsByClassName("container")[0] as HTMLElement;
+
+      pieContainer.focus();
+      await waitFor(
+        () => {
+          expect(document.activeElement).toBe(pieContainer);
+        },
+        { timeout },
+      );
+
+      // recharts-surface also has a default tabIndex of 0 so tab has to be pressed twice
+      tab();
+      // Pressing tab another time goes into pie
+      tab();
+      await waitFor(
+        () => {
+          expect(document.activeElement).toBe(pie);
+        },
+        { timeout },
+      );
+
+      // Testing that pressing tab goes out of pie chart
+      tab();
+      await waitFor(
+        () => {
+          expect(document.activeElement).toBe(document.body);
+        },
+        { timeout },
+      );
+    });
+
+    test("Tab can not focus in and out of the pie chart", async () => {
+      expect.assertions(3);
+      const timeout = 2000;
+      const { container } = render(() => (
+        <div role="button" tabindex={0} class="container">
+          <PieChart width={500} height={500}>
+            <Pie
+              isAnimationActive={false}
+              cx={250}
+              cy={250}
+              label
+              innerRadius={0}
+              outerRadius={200}
+              data={sectorsData}
+              dataKey="cy"
+              rootTabIndex={-1}
+            />
+          </PieChart>
+        </div>
+      ));
+      const pie = container.getElementsByClassName("recharts-pie")[0];
+      const pieContainer = document.getElementsByClassName("container")[0] as HTMLElement;
+
+      pieContainer.focus();
+      await waitFor(
+        () => {
+          expect(document.activeElement).toBe(pieContainer);
+        },
+        { timeout },
+      );
+
+      // Testing that pressing tab goes into pie chart
+      tab();
+      await waitFor(
+        () => {
+          expect(document.activeElement).not.toBe(pie);
+        },
+        { timeout },
+      );
+
+      // Testing that pressing tab goes out of pie chart
+      tab();
+      await waitFor(
+        () => {
+          expect(document.activeElement).toBe(document.body);
+        },
+        { timeout },
+      );
+    });
+
+    test("Arrows move between sectors, and show tooltip information with accessibilityLayer", async () => {
+      // but only when defaultIndex is set? I can't get this to work without it
+      const { container } = render(() => (
+        <div role="button" tabindex={0} class="container">
+          <PieChart width={500} height={500} accessibilityLayer>
+            <Pie
+              isAnimationActive={false}
+              cx={250}
+              cy={250}
+              label
+              innerRadius={0}
+              outerRadius={200}
+              dataKey="cy"
+              data={sectorsData}
+            />
+
+            <Tooltip defaultIndex={1} />
+          </PieChart>
+        </div>
+      ));
+
+      expect(document.activeElement).toBe(document.body);
+      // indeed on first render, the tooltip shows info for "B"
+      expectTooltipPayload(container, "", ["B : 250"]);
+
+      const pie = focusTestHelper(container, ".recharts-pie");
+      expect(document.activeElement).toBe(pie);
+
+      const allSectors = pie.querySelectorAll(".recharts-pie-sector");
+      expect(allSectors).toHaveLength(5);
+
+      // now after focus we start iterating from the first sector "A"
+      expectTooltipPayload(container, "", ["A : 250"]);
+
+      // ArrowRight goes forwards
+      pressKey("ArrowRight");
+      expectTooltipPayload(container, "", ["B : 250"]);
+
+      pressKey("ArrowRight");
+      expectTooltipPayload(container, "", ["C : 250"]);
+
+      // ArrowLeft goes back
+      pressKey("ArrowLeft");
+      expectTooltipPayload(container, "", ["B : 250"]);
+
+      pressKey("ArrowLeft");
+      expectTooltipPayload(container, "", ["A : 250"]);
+    });
+
+    test.fails("Arrows move between sectors, wrap around, and escape blurs", async () => {
+      const { container } = render(() => (
+        <div role="button" tabindex={0} class="container">
+          <PieChart width={500} height={500}>
+            <Pie
+              isAnimationActive={false}
+              cx={250}
+              cy={250}
+              label
+              innerRadius={0}
+              outerRadius={200}
+              dataKey="cy"
+              data={sectorsData}
+            />
+          </PieChart>
+        </div>
+      ));
+
+      expect(document.activeElement).toBe(document.body);
+      const pie = focusTestHelper(container, ".recharts-pie");
+      expect(document.activeElement).toBe(pie);
+
+      const allSectors = pie.querySelectorAll(".recharts-pie-sector");
+      expect(allSectors).toHaveLength(5);
+
+      pressKey("ArrowRight");
+
+      expect(document.activeElement).toBe(allSectors[4]);
+      pressKey("ArrowRight");
+      expect(document.activeElement).toBe(allSectors[3]);
+      pressKey("ArrowRight");
+      expect(document.activeElement).toBe(allSectors[2]);
+      pressKey("ArrowRight");
+      expect(document.activeElement).toBe(allSectors[1]);
+      pressKey("ArrowRight");
+      expect(document.activeElement).toBe(allSectors[0]);
+      pressKey("ArrowRight");
+      expect(document.activeElement).toBe(allSectors[4]);
+      pressKey("ArrowLeft");
+      expect(document.activeElement).toBe(allSectors[0]);
+      pressKey("ArrowLeft");
+      expect(document.activeElement).toBe(allSectors[1]);
+      pressKey("ArrowLeft");
+      expect(document.activeElement).toBe(allSectors[2]);
+      pressKey("ArrowLeft");
+      expect(document.activeElement).toBe(allSectors[3]);
+      pressKey("ArrowLeft");
+      expect(document.activeElement).toBe(allSectors[4]);
+      pressKey("ArrowLeft");
+      expect(document.activeElement).toBe(allSectors[0]);
+      pressKey("Escape");
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  test("when data.length <= 1 set force paddingAngle to zero", async () => {
+    const { container } = render(() => (
+      <PieChart width={500} height={500}>
+        <Pie isAnimationActive={false} data={[{ uv: 1 }]} dataKey="uv" paddingAngle={360} />
+      </PieChart>
+    ));
+
+    await waitFor(() => expect(container.querySelector("path")).not.toBeNull());
+  });
+
+  describe("state integration", () => {
+    it("should publish graphical item settings to the state, and update once props change", () => {
+      const spy = vi.fn();
+      const Comp = (): JSX.Element => {
+        const settings = useAppSelector(selectAllGraphicalItemsSettings);
+        createEffect(
+          () => settings(),
+          (value) => {
+            spy(value);
+          },
+        );
+        return null;
+      };
+      const [isNext, setIsNext] = createSignal(false);
+      render(() => (
+        <PieChart width={500} height={500}>
+          <Pie
+            data={PageData}
+            dataKey={isNext() ? "cx" : "cy"}
+            innerRadius={isNext() ? 200 : 100}
+            id="my-pie"
+            outerRadius={isNext() ? 200 : undefined}
+          />
+          <Comp />
+        </PieChart>
+      ));
+
+      expect(spy).toHaveBeenCalledTimes(2);
+      const expectedPie1: PieSettings = {
+        maxRadius: undefined,
+        angleAxisId: 0,
+        cornerRadius: undefined,
+        cx: "50%",
+        cy: "50%",
+        data: PageData,
+        dataKey: "cy",
+        endAngle: 360,
+        fill: "#808080",
+        hide: false,
+        id: "my-pie",
+        innerRadius: 100,
+        legendType: "rect",
+        minAngle: 0,
+        name: undefined,
+        nameKey: "name",
+        outerRadius: "80%",
+        paddingAngle: 0,
+        presentationProps: {
+          cx: "50%",
+          cy: "50%",
+          fill: "#808080",
+          stroke: "#fff",
+        },
+        radiusAxisId: 0,
+        startAngle: 0,
+        tooltipType: undefined,
+        type: "pie",
+      };
+      expectLastCalledWith(spy, [expectedPie1]);
+
+      setIsNext(true);
+      flush();
+
+      const expectedPie2: PieSettings = {
+        maxRadius: undefined,
+        angleAxisId: 0,
+        cornerRadius: undefined,
+        cx: "50%",
+        cy: "50%",
+        data: PageData,
+        dataKey: "cx",
+        endAngle: 360,
+        fill: "#808080",
+        hide: false,
+        id: "my-pie",
+        innerRadius: 200,
+        legendType: "rect",
+        minAngle: 0,
+        name: undefined,
+        nameKey: "name",
+        outerRadius: 200,
+        paddingAngle: 0,
+        presentationProps: {
+          cx: "50%",
+          cy: "50%",
+          fill: "#808080",
+          stroke: "#fff",
+        },
+        radiusAxisId: 0,
+        startAngle: 0,
+        tooltipType: undefined,
+        type: "pie",
+      };
+      expectLastCalledWith(spy, [expectedPie2]);
+    });
+
+    it("should report default props with autogenerated ID", () => {
+      const spy = vi.fn();
+      const Comp = (): JSX.Element => {
+        const settings = useAppSelector(selectAllGraphicalItemsSettings);
+        createEffect(
+          () => settings(),
+          (value) => {
+            spy(value);
+          },
+        );
+        return null;
+      };
+      render(() => (
+        <PieChart width={500} height={500}>
+          <Pie data={PageData} dataKey="cy" innerRadius={100} />
+          <Comp />
+        </PieChart>
+      ));
+
+      expect(spy).toHaveBeenCalledTimes(2);
+      const expectedPie: PieSettings = {
+        maxRadius: undefined,
+        angleAxisId: 0,
+        cornerRadius: undefined,
+        cx: "50%",
+        cy: "50%",
+        data: PageData,
+        dataKey: "cy",
+        endAngle: 360,
+        fill: "#808080",
+        hide: false,
+        id: expect.stringMatching(/^recharts-pie-[:a-z0-9]+$/),
+        innerRadius: 100,
+        legendType: "rect",
+        minAngle: 0,
+        name: undefined,
+        nameKey: "name",
+        outerRadius: "80%",
+        paddingAngle: 0,
+        presentationProps: {
+          cx: "50%",
+          cy: "50%",
+          fill: "#808080",
+          stroke: "#fff",
+        },
+        radiusAxisId: 0,
+        startAngle: 0,
+        tooltipType: undefined,
+        type: "pie",
+      };
+      expectLastCalledWith(spy, [expectedPie]);
+    });
+  });
+
+  describe("events", () => {
+    describe("Pie event handlers", () => {
+      const onMouseEnter: Mock<(data: PieSectorDataItem, index: number, e: MouseEvent) => void> =
+        vi.fn();
+      const onMouseLeave: Mock<(data: PieSectorDataItem, index: number, e: MouseEvent) => void> =
+        vi.fn();
+      const onClick: Mock<(data: PieSectorDataItem, index: number, e: MouseEvent) => void> =
+        vi.fn();
+
+      const renderTestCase = createSelectorTestCase((props) => (
         <PieChart width={400} height={400}>
           <Pie
             isAnimationActive={false}
@@ -508,32 +2243,110 @@ describe("<Pie />", () => {
             onMouseEnter={onMouseEnter}
             onMouseLeave={onMouseLeave}
             onClick={onClick}
-          />
+          >
+            {props.children}
+          </Pie>
         </PieChart>
       ));
-      flush();
 
-      const sector = container.querySelectorAll(".recharts-pie-sector")[1];
-      assertNotNull(sector);
+      beforeEach(() => {
+        onMouseEnter.mockClear();
+        onMouseLeave.mockClear();
+        onClick.mockClear();
+      });
 
-      fireEvent.mouseEnter(sector);
-      expect(onMouseEnter).toHaveBeenCalledTimes(1);
-      const enterArgs = onMouseEnter.mock.lastCall;
-      assertNotNull(enterArgs);
-      expect(enterArgs[0]).toMatchObject({ name: "B", value: 250, dataKey: "cy" });
-      expect(enterArgs[1]).toBe(1);
+      test("should call external handlers", async () => {
+        const { container } = renderTestCase();
 
-      fireEvent.mouseLeave(sector);
-      expect(onMouseLeave).toHaveBeenCalledTimes(1);
-      expect(onMouseLeave.mock.lastCall?.[1]).toBe(1);
+        expect(onMouseEnter).toHaveBeenCalledTimes(0);
+        expect(onMouseLeave).toHaveBeenCalledTimes(0);
+        expect(onClick).toHaveBeenCalledTimes(0);
 
-      fireEvent.click(sector);
-      expect(onClick).toHaveBeenCalledTimes(1);
-      expect(onClick.mock.lastCall?.[1]).toBe(1);
+        const sector = container.querySelectorAll(".recharts-layer")[4]!;
+
+        hover(sector);
+        expect(onMouseEnter).toHaveBeenCalledTimes(1);
+        const expectedSector: PieSectorDataItem = {
+          cornerRadius: undefined,
+          cx: 200,
+          cy: 200,
+          dataKey: "cy",
+          endAngle: 144,
+          fill: "#808080",
+          innerRadius: 0,
+          maxRadius: 275.77164466275354,
+          midAngle: 108,
+          middleRadius: 78,
+          name: "B",
+          outerRadius: 156,
+          paddingAngle: 0,
+          payload: {
+            cx: 250,
+            cy: 250,
+            endAngle: 144,
+            innerRadius: 50,
+            name: "B",
+            outerRadius: 100,
+            startAngle: 72,
+          },
+          percent: 0.2,
+          startAngle: 72,
+          stroke: "#fff",
+          tooltipPayload: [
+            {
+              color: "#808080",
+              dataKey: "cy",
+              fill: "#808080",
+              graphicalItemId: expect.stringMatching(/^recharts-pie-.+/),
+              name: "B",
+              payload: {
+                cx: 250,
+                cy: 250,
+                endAngle: 144,
+                innerRadius: 50,
+                name: "B",
+                outerRadius: 100,
+                startAngle: 72,
+              },
+              type: undefined,
+              value: 250,
+            },
+          ],
+          tooltipPosition: {
+            x: 175.8966744387541,
+            y: 125.81759172897802,
+          },
+          value: 250,
+        };
+        const lastMouseEnterCallArgs = onMouseEnter.mock.lastCall;
+        assertNotNull(lastMouseEnterCallArgs);
+        expect(lastMouseEnterCallArgs[0]).toEqual(expectedSector);
+        expect(lastMouseEnterCallArgs[1]).toEqual(1);
+
+        unhover(sector);
+        expect(onMouseLeave).toHaveBeenCalledTimes(1);
+        const lastMouseLeaveCallArgs = onMouseLeave.mock.lastCall;
+        assertNotNull(lastMouseLeaveCallArgs);
+        expect(lastMouseLeaveCallArgs[0]).toEqual(expectedSector);
+        expect(lastMouseLeaveCallArgs[1]).toEqual(1);
+
+        click(sector);
+        expect(onClick).toHaveBeenCalledTimes(1);
+        const lastClickCallArgs = onClick.mock.lastCall;
+        assertNotNull(lastClickCallArgs);
+        expect(lastClickCallArgs[0]).toEqual(expectedSector);
+        expect(lastClickCallArgs[1]).toEqual(1);
+
+        // click also includes enter in it? ok
+        expect(onMouseEnter).toHaveBeenCalledTimes(2);
+
+        expect(onMouseLeave).toHaveBeenCalledTimes(1);
+      }, 1000);
     });
 
-    it("should fire onClick with the full sector data when clicking a sector", () => {
-      const handleClick = vi.fn();
+    it("should fire onClick event when clicking on a pie sector", async () => {
+      const handleClick: Mock<(data: PieSectorDataItem, index: number, e: MouseEvent) => void> =
+        vi.fn();
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -549,28 +2362,72 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
-      flush();
 
       const sectors = container.querySelectorAll(".recharts-pie-sector");
-      fireEvent.click(sectors[0]!);
+      click(sectors[0]!);
       expect(handleClick).toHaveBeenCalledTimes(1);
-      const arg = handleClick.mock.lastCall?.[0];
-      expect(arg).toMatchObject({
-        amt: 2400,
-        cx: 255,
-        cy: 255,
-        dataKey: "uv",
-        name: "Page A",
-        outerRadius: 200,
-        uv: 400,
-        value: 400,
-      });
-      expect(handleClick.mock.lastCall?.[1]).toBe(0);
+      expectLastCalledWith(
+        handleClick,
+        {
+          amt: 2400,
+          cornerRadius: undefined,
+          cx: 255,
+          cy: 255,
+          dataKey: "uv",
+          endAngle: 86.3827,
+          fill: "#808080",
+          innerRadius: 0,
+          maxRadius: 346.4823227814083,
+          midAngle: 43.19136172765447,
+          middleRadius: 100,
+          name: "Page A",
+          outerRadius: 200,
+          paddingAngle: 0,
+          payload: {
+            amt: 2400,
+            name: "Page A",
+            pv: 2400,
+            uv: 400,
+          },
+          percent: 0.23995200959808038,
+          pv: 2400,
+          startAngle: 0,
+          stroke: "#fff",
+          tooltipPayload: [
+            {
+              color: "#808080",
+              dataKey: "uv",
+              fill: "#808080",
+              name: "Page A",
+              payload: {
+                amt: 2400,
+                name: "Page A",
+                pv: 2400,
+                uv: 400,
+              },
+              type: undefined,
+              value: 400,
+              graphicalItemId: "pie-uv",
+            },
+          ],
+          tooltipPosition: {
+            x: 327.9071825766426,
+            y: 186.5562805749417,
+          },
+          uv: 400,
+          value: 400,
+        },
+        0,
+        expect.any(Object),
+      );
     });
 
-    it("should fire onMouseOver and onMouseOut handlers", () => {
-      const handleMouseOver = vi.fn();
-      const handleMouseOut = vi.fn();
+    it("should fire onMouseOver and onMouseOut events when hovering over a pie sector", async () => {
+      const handleMouseOver: Mock<(data: PieSectorDataItem, index: number, e: MouseEvent) => void> =
+        vi.fn();
+      const handleMouseOut: Mock<(data: PieSectorDataItem, index: number, e: MouseEvent) => void> =
+        vi.fn();
+
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -587,21 +2444,129 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
-      flush();
 
       const sectors = container.querySelectorAll(".recharts-pie-sector");
-      fireEvent.mouseOver(sectors[0]!);
+      hover(sectors[0]!);
       expect(handleMouseOver).toHaveBeenCalledTimes(1);
-      expect(handleMouseOver.mock.lastCall?.[0]).toMatchObject({ name: "Page A", value: 400 });
+      expectLastCalledWith(
+        handleMouseOver,
+        {
+          amt: 2400,
+          cornerRadius: undefined,
+          cx: 255,
+          cy: 255,
+          dataKey: "uv",
+          endAngle: 86.3827,
+          fill: "#808080",
+          innerRadius: 0,
+          maxRadius: 346.4823227814083,
+          midAngle: 43.19136172765447,
+          middleRadius: 100,
+          name: "Page A",
+          outerRadius: 200,
+          paddingAngle: 0,
+          payload: {
+            amt: 2400,
+            name: "Page A",
+            pv: 2400,
+            uv: 400,
+          },
+          percent: 0.23995200959808038,
+          pv: 2400,
+          startAngle: 0,
+          stroke: "#fff",
+          tooltipPayload: [
+            {
+              color: "#808080",
+              dataKey: "uv",
+              fill: "#808080",
+              name: "Page A",
+              payload: {
+                amt: 2400,
+                name: "Page A",
+                pv: 2400,
+                uv: 400,
+              },
+              type: undefined,
+              value: 400,
+              graphicalItemId: "pie-uv",
+            },
+          ],
+          tooltipPosition: {
+            x: 327.9071825766426,
+            y: 186.5562805749417,
+          },
+          uv: 400,
+          value: 400,
+        },
+        0,
+        expect.any(Object),
+      );
 
-      fireEvent.mouseOut(sectors[0]!);
+      unhover(sectors[0]!);
       expect(handleMouseOut).toHaveBeenCalledTimes(1);
-      expect(handleMouseOut.mock.lastCall?.[0]).toMatchObject({ name: "Page A", value: 400 });
+      expectLastCalledWith(
+        handleMouseOut,
+        {
+          amt: 2400,
+          cornerRadius: undefined,
+          cx: 255,
+          cy: 255,
+          dataKey: "uv",
+          endAngle: 86.3827,
+          fill: "#808080",
+          innerRadius: 0,
+          maxRadius: 346.4823227814083,
+          midAngle: 43.19136172765447,
+          middleRadius: 100,
+          name: "Page A",
+          outerRadius: 200,
+          paddingAngle: 0,
+          payload: {
+            amt: 2400,
+            name: "Page A",
+            pv: 2400,
+            uv: 400,
+          },
+          percent: 0.23995200959808038,
+          pv: 2400,
+          startAngle: 0,
+          stroke: "#fff",
+          tooltipPayload: [
+            {
+              color: "#808080",
+              dataKey: "uv",
+              fill: "#808080",
+              name: "Page A",
+              payload: {
+                amt: 2400,
+                name: "Page A",
+                pv: 2400,
+                uv: 400,
+              },
+              type: undefined,
+              value: 400,
+              graphicalItemId: "pie-uv",
+            },
+          ],
+          tooltipPosition: {
+            x: 327.9071825766426,
+            y: 186.5562805749417,
+          },
+          uv: 400,
+          value: 400,
+        },
+        0,
+        expect.any(Object),
+      );
     });
 
-    it("should fire onTouchMove and onTouchEnd handlers", () => {
-      const handleTouchMove = vi.fn();
-      const handleTouchEnd = vi.fn();
+    it("should fire onTouchMove and onTouchEnd events when touching a pie sector", async () => {
+      const handleTouchMove: Mock<(data: PieSectorDataItem, index: number, e: TouchEvent) => void> =
+        vi.fn();
+      const handleTouchEnd: Mock<(data: PieSectorDataItem, index: number, e: TouchEvent) => void> =
+        vi.fn();
+
       const { container } = render(() => (
         <PieChart width={500} height={500}>
           <Pie
@@ -618,42 +2583,65 @@ describe("<Pie />", () => {
           />
         </PieChart>
       ));
-      flush();
 
       const sectors = container.querySelectorAll(".recharts-pie-sector");
       fireEvent.touchMove(sectors[0]!, { touches: [{ clientX: 200, clientY: 200 }] });
       expect(handleTouchMove).toHaveBeenCalledTimes(1);
-      expect(handleTouchMove.mock.lastCall?.[0]).toMatchObject({ name: "Page A", value: 400 });
-      expect(handleTouchMove.mock.lastCall?.[1]).toBe(0);
+      expectLastCalledWith(
+        handleTouchMove,
+        {
+          amt: 2400,
+          cornerRadius: undefined,
+          cx: 255,
+          cy: 255,
+          dataKey: "uv",
+          endAngle: 86.3827,
+          fill: "#808080",
+          innerRadius: 0,
+          maxRadius: 346.4823227814083,
+          midAngle: 43.19136172765447,
+          middleRadius: 100,
+          name: "Page A",
+          outerRadius: 200,
+          paddingAngle: 0,
+          payload: {
+            amt: 2400,
+            name: "Page A",
+            pv: 2400,
+            uv: 400,
+          },
+          percent: 0.23995200959808038,
+          pv: 2400,
+          startAngle: 0,
+          stroke: "#fff",
+          tooltipPayload: [
+            {
+              color: "#808080",
+              dataKey: "uv",
+              fill: "#808080",
+              name: "Page A",
+              payload: {
+                amt: 2400,
+                name: "Page A",
+                pv: 2400,
+                uv: 400,
+              },
+              type: undefined,
+              value: 400,
+              graphicalItemId: "pie-uv",
+            },
+          ],
+          tooltipPosition: {
+            x: 327.9071825766426,
+            y: 186.5562805749417,
+          },
+          uv: 400,
+          value: 400,
+        },
+        0,
+        expect.any(Object),
+      );
     });
-  });
-
-  describe("Tooltip integration", () => {
-    test("should provide touch attributes on sectors", () => {
-      const { container } = render(() => (
-        <PieChart width={400} height={400}>
-          <Pie isAnimationActive={false} data={sectorsData} dataKey="cy" id="cy-pie" />
-          <Tooltip isAnimationActive={false} />
-        </PieChart>
-      ));
-
-      const allSectors = container.querySelectorAll(".recharts-pie-sector .recharts-sector");
-      expect(allSectors).toHaveLength(sectorsData.length);
-      allSectors.forEach((sector, index) => {
-        expect(sector).toHaveAttribute(DATA_ITEM_INDEX_ATTRIBUTE_NAME, `${index}`);
-        expect(sector).toHaveAttribute(DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME, "cy-pie");
-      });
-    });
-  });
-
-  test("when data.length <= 1 set force paddingAngle to zero", () => {
-    const { container } = render(() => (
-      <PieChart width={500} height={500}>
-        <Pie isAnimationActive={false} data={[{ uv: 1 }]} dataKey="uv" paddingAngle={360} />
-      </PieChart>
-    ));
-
-    expect(container.querySelector("path")).not.toBeNull();
   });
 
   describe("Coordinates", () => {
@@ -664,14 +2652,10 @@ describe("<Pie />", () => {
         { name: "C", value: 20 },
       ];
 
-      const readName = (dataPoint: unknown): unknown =>
-        typeof dataPoint === "object" && dataPoint != null && "name" in dataPoint
-          ? dataPoint.name
-          : undefined;
-      const outerRadiusCallback = (dataPoint: unknown): string => {
-        const name = readName(dataPoint);
-        if (name === "A") return "60%";
-        if (name === "B") return "80%";
+      const outerRadiusCallback = (dataPoint: unknown) => {
+        // Return different string values based on data point
+        if (readField(dataPoint, "name") === "A") return "60%";
+        if (readField(dataPoint, "name") === "B") return "80%";
         return "100%";
       };
 
@@ -689,9 +2673,11 @@ describe("<Pie />", () => {
         </PieChart>
       ));
 
+      // Verify that sectors are rendered with different outer radius values
       const sectors = container.querySelectorAll(".recharts-sector");
       expect(sectors).toHaveLength(3);
 
+      // Check that sectors have different sizes due to different outer radius values
       const sectorPaths = Array.from(sectors).map((sector) => sector.getAttribute("d"));
       expect(sectorPaths[0]).not.toBe(sectorPaths[1]);
       expect(sectorPaths[1]).not.toBe(sectorPaths[2]);
@@ -705,14 +2691,10 @@ describe("<Pie />", () => {
         { name: "C", value: 20 },
       ];
 
-      const readName = (dataPoint: unknown): unknown =>
-        typeof dataPoint === "object" && dataPoint != null && "name" in dataPoint
-          ? dataPoint.name
-          : undefined;
-      const outerRadiusCallback = (dataPoint: unknown): number => {
-        const name = readName(dataPoint);
-        if (name === "A") return 100;
-        if (name === "B") return 150;
+      const outerRadiusCallback = (dataPoint: unknown) => {
+        // Return different number values based on data point
+        if (readField(dataPoint, "name") === "A") return 100;
+        if (readField(dataPoint, "name") === "B") return 150;
         return 200;
       };
 
@@ -730,9 +2712,11 @@ describe("<Pie />", () => {
         </PieChart>
       ));
 
+      // Verify that sectors are rendered
       const sectors = container.querySelectorAll(".recharts-sector");
       expect(sectors).toHaveLength(3);
 
+      // Check that sectors have different sizes due to different outer radius values
       const sectorPaths = Array.from(sectors).map((sector) => sector.getAttribute("d"));
       expect(sectorPaths[0]).not.toBe(sectorPaths[1]);
       expect(sectorPaths[1]).not.toBe(sectorPaths[2]);
@@ -741,8 +2725,31 @@ describe("<Pie />", () => {
   });
 });
 
-// Not in the recharts reference spec: covers the `strokeWidth` prop the reference
+// Not in the recharts reference spec: the default labels, and the `strokeWidth` prop the reference
 // forwards to every sector via its svg-props spread (Pie.tsx presentationProps).
+describe("default labels", () => {
+  test("Render default label text + label line when label is truthy", () => {
+    const { container } = render(() => (
+      <PieChart width={500} height={500}>
+        <Pie
+          isAnimationActive={false}
+          cx={250}
+          cy={250}
+          label
+          innerRadius={0}
+          outerRadius={200}
+          data={sectorsData}
+          dataKey="cy"
+        />
+      </PieChart>
+    ));
+    flush();
+
+    expect(container.querySelectorAll(".recharts-pie-label-text")).toHaveLength(sectorsData.length);
+    expect(container.querySelectorAll(".recharts-pie-label-line")).toHaveLength(sectorsData.length);
+  });
+});
+
 describe("strokeWidth", () => {
   it("should forward the component-level strokeWidth to every sector path", () => {
     const { container } = render(() => (

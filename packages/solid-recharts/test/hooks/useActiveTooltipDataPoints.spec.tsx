@@ -355,4 +355,35 @@ describe("useActiveTooltipDataPoints", () => {
       expect(container).toBeDefined();
     });
   });
+
+  // recharts types the points with an unchecked type parameter (hooks.ts:441); here a type guard
+  // gives them their type, and keeps only the points that pass it.
+  describe("with a type guard", () => {
+    type Row = { name: string; pv: number };
+    const isRow = (entry: unknown): entry is Row =>
+      typeof entry === "object" && entry != null && "name" in entry && "pv" in entry;
+    const isNothing = (entry: unknown): entry is never => entry == null;
+    const renderTestCase = createSelectorTestCase((props) => (
+      <AreaChart width={400} height={400} data={PageData}>
+        <Area dataKey="pv" />
+        {props.children}
+      </AreaChart>
+    ));
+
+    it("returns the points that pass the guard, typed", () => {
+      const { container, spy } = renderTestCase(() => {
+        const points = useActiveTooltipDataPoints(isRow);
+        return () => points()?.map((row) => row.name);
+      });
+      expectLastCalledWith(spy, undefined);
+      showTooltip(container, areaChartMouseHoverTooltipSelector);
+      expectLastCalledWith(spy, ["Page C"]);
+    });
+
+    it("drops the points that fail the guard", () => {
+      const { container, spy } = renderTestCase(() => useActiveTooltipDataPoints(isNothing));
+      showTooltip(container, areaChartMouseHoverTooltipSelector);
+      expectLastCalledWith(spy, []);
+    });
+  });
 });

@@ -58,7 +58,7 @@ describe("PolarGrid background fill", () => {
 });
 
 describe("CartesianGrid object-form horizontal/vertical", () => {
-  it("spreads object-form svg props onto the grid lines", () => {
+  it("draws the lines without the svg props of the object, as recharts does", () => {
     const { container } = render(() => (
       <LineChart width={300} height={300} data={data}>
         <XAxis dataKey="name" />
@@ -70,7 +70,7 @@ describe("CartesianGrid object-form horizontal/vertical", () => {
     flush();
     const hLines = container.querySelectorAll(".recharts-cartesian-grid-horizontal line");
     expect(hLines.length).toBeGreaterThan(0);
-    hLines.forEach((l) => expect(l.getAttribute("stroke-width")).toBe("4"));
+    hLines.forEach((l) => expect(l.getAttribute("stroke-width")).toBeNull());
   });
 });
 

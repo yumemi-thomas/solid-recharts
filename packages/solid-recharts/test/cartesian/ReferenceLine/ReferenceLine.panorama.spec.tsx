@@ -1,10 +1,7 @@
-// Port of the recharts 3.8.1 test/cartesian/ReferenceLine/ReferenceLine.spec.tsx
-// `describe('panorama')` block — kept in a SEPARATE file (the main
-// ReferenceLine.spec.tsx is owned by another agent and its header still lists this
-// case as "blocked on source work"; that note predates the panorama-transparent
-// chart-root and is now stale — the case passes unchanged).
+// Port of the recharts 3.11.3 test/cartesian/ReferenceLine/ReferenceLine.spec.tsx
+// `describe('panorama')` block, kept in its own file.
 //
-// Why it works now: a nested `<LineChart>` inside `<Brush>` renders inside a
+// A nested `<LineChart>` inside `<Brush>` renders inside a
 // PanoramaContext, so CartesianChart short-circuits to its children (no own store).
 // The nested `<ReferenceLine>`/`<Line>` therefore register into the OUTER store and
 // draw into the brush's panorama surface, reading the isPanorama=true axis range —

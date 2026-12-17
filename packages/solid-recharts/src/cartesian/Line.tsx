@@ -1,28 +1,14 @@
-// Ported from recharts 3.9.0 src/cartesian/Line.tsx.
-//
-// FULLY WIRED: graphical-item registration, points selection, drawing (the
-// default <LineDrawShape>), dots + activeDot, labels, legend/tooltip payload
-// registration, ErrorBar context, clip paths, and animation on the v3.9 engine —
-// the entrance stroke-dasharray draw-in (via useAnimatedLineLength + LineDrawShape)
-// AND the data-change point morph (via <AnimatedItems> + defaultLineAnimateItems,
-// replacing the legacy <JavascriptAnimate> + manual prevPoints tracking).
-// zIndex relayering IS wired: the whole `.recharts-line` Layer is wrapped in
-// <ZIndexLayer> (default DefaultZIndexes.line = 400), matching recharts.
+// Ported from recharts 3.11.3 src/cartesian/Line.tsx.
 //
 // Deviations:
-//   - `resolveDefaultProps` → `merge` (default props).
 //   - `RegisterGraphicalItemId` + `SetCartesianGraphicalItem` (effect-dispatch
-//     components) → a single `createEffect` add/replace + `onCleanup` remove,
-//     matching the XAxis/YAxis registration idiom.
-//   - `ReactUtils.isClipDot` (React-divergent) is not ported; clip-dot handling is
-//     part of the deferred dot rendering.
+//     components) → a registration (state/registry.ts), the XAxis/YAxis idiom.
 //   - `LinePointItem.value` is typed `unknown` (recharts types it `number` via
 //     `any`); the value comes from `getValueByDataKey`, which is genuinely
 //     untyped, and only x/y are needed to draw. It flows through `scale.map`
 //     (which accepts `unknown`) unchanged.
-import { createEffect, createMemo, createSignal, merge, Show, untrack } from "solid-js";
-import { useActiveTooltipDataPoints } from "../hooks";
-import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
+import { shallowEqual } from "../util/ShallowEqual";
+import { createEffect, createMemo, createSignal, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import {
@@ -43,16 +29,35 @@ import type { Formatter } from "../component/DefaultTooltipContent";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useCartesianChartLayout } from "../context/chartLayoutContext";
 import { useUniqueId } from "../util/useUniqueId";
+import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
 import { Layer } from "../container/Layer";
 import type { CurveType, CurveProps } from "../shape/Curve";
-import { Dots, isClipDot } from "../component/Dots";
+import { Dots, type DotsDotProps, isClipDot } from "../component/Dots";
+import { getLegendPayloadDot, getNoDotsLegendType } from "../shape/DotSymbol";
+import { Shape } from "../util/ActiveShapeUtils";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { pickSvgPropertiesKeepCase } from "../util/svgPropertiesNoEvents";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { splitFill } from "../fill/fillDefinitions";
+import type { ColorStyles2D } from "../theme/themeFill";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import { useUnthemedColors } from "../theme/dataEntryStyles";
+import { useThemedActiveStyles } from "../theme/activeStyles";
+import { useGraphicalItemIdentity } from "../theme/useGraphicalItemIdentity";
 import {
-  type CartesianLabelListEntry,
+  DataLabelColorsContextProvider,
+  DataLabelThemeContextProvider,
+  useSeriesDataLabelColors,
+  useSeriesLabelThemeResolver,
+} from "../theme/labelTheme";
+import {
   CartesianLabelListContextProvider,
+  getPointLabelListEntries,
   type ImplicitLabelListType,
   LabelListFromLabelProp,
+  SetLabelListClipArea,
 } from "../component/LabelList";
-import type { TrapezoidViewBox } from "../util/types";
 import { getRadiusAndStrokeWidthFromDot } from "../util/getRadiusAndStrokeWidthFromDot";
 import { pickEventHandlers } from "../util/adaptEventHandlers";
 import { usePlotArea } from "../hooks";
@@ -60,7 +65,6 @@ import { RegisterGraphicalItemId } from "../context/RegisterGraphicalItemId";
 import { SetErrorBarContext } from "../context/ErrorBarContext";
 import type { ErrorBarDataItem, ErrorBarDataPointFormatter } from "./ErrorBar";
 import { selectLinePoints } from "../state/selectors/lineSelectors";
-import { LineSettings } from "../state/types/LineSettings";
 import { AxisId } from "../state/cartesianAxisSlice";
 import { ChartData } from "../state/chartDataSlice";
 import {
@@ -74,17 +78,13 @@ import {
   TickItem,
   TooltipType,
 } from "../util/types";
-import {
-  computeActivePointState,
-  renderActivePointsLayerFromState,
-} from "../component/ActivePoints";
+import { ActivePoints } from "../component/ActivePoints";
 import { getCateCoordinateOfLine, getTooltipNameProp, getValueByDataKey } from "../util/ChartUtils";
-import { interpolate, isNotNil, isNullish, noop } from "../util/DataUtils";
+import { interpolate, isNullish, noop } from "../util/DataUtils";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 
 export interface LinePointItem {
@@ -117,40 +117,35 @@ export function computeLinePoints({
   bandSize: number;
   displayedData: ChartData;
 }): ReadonlyArray<LinePointItem> {
-  return displayedData
-    .map((entry, index): LinePointItem | null => {
-      const value = getValueByDataKey(entry, dataKey);
+  return displayedData.map((entry, index): LinePointItem => {
+    const value = getValueByDataKey(entry, dataKey);
 
-      if (layout === "horizontal") {
-        const x = getCateCoordinateOfLine({
-          axis: xAxis,
-          ticks: xAxisTicks,
-          bandSize,
-          entry,
-          index,
-        });
-        const y = isNullish(value) ? null : yAxis.scale.map(value);
-        return {
-          x,
-          y: y ?? null,
-          value,
-          payload: entry,
-        };
-      }
-
-      const x = isNullish(value) ? null : xAxis.scale.map(value);
-      const y = getCateCoordinateOfLine({ axis: yAxis, ticks: yAxisTicks, bandSize, entry, index });
-      if (x == null || y == null) {
-        return null;
-      }
+    if (layout === "horizontal") {
+      const x = getCateCoordinateOfLine({
+        axis: xAxis,
+        ticks: xAxisTicks,
+        bandSize,
+        entry,
+        index,
+      });
+      const y = isNullish(value) ? null : yAxis.scale.map(value);
       return {
         x,
-        y,
+        y: y ?? null,
         value,
         payload: entry,
       };
-    })
-    .filter(isNotNil);
+    }
+
+    const x = isNullish(value) ? null : xAxis.scale.map(value);
+    const y = getCateCoordinateOfLine({ axis: yAxis, ticks: yAxisTicks, bandSize, entry, index });
+    return {
+      x: x ?? null,
+      y,
+      value,
+      payload: entry,
+    };
+  });
 }
 
 // SVG props (including event handlers) that Line forwards onto its <Curve>, minus
@@ -176,11 +171,14 @@ type LineSvgProps = Omit<
   | "children"
 >;
 
-export interface LineProps extends LineSvgProps {
+export interface LineProps<
+  DataPointType = Record<string, unknown>,
+  DataValueType = unknown,
+> extends LineSvgProps {
   xAxisId?: AxisId;
   yAxisId?: AxisId;
-  dataKey?: DataKey<unknown>;
-  data?: ChartData;
+  dataKey?: DataKey<DataPointType, DataValueType>;
+  data?: ChartData<DataPointType>;
   /** Tooltip/legend display name; falls back to the dataKey. */
   name?: string | number;
   /** Unit appended in the tooltip (recharts `unit` prop). */
@@ -190,13 +188,43 @@ export interface LineProps extends LineSvgProps {
   /** Formats this Line's tooltip value; takes precedence over the Tooltip-level `formatter`. */
   formatter?: Formatter;
   type?: CurveType;
+  /** The stroke color. If `"none"`, no line will be drawn. */
   stroke?: string;
-  strokeWidth?: number;
+  /** The width of the stroke */
+  strokeWidth?: string | number;
   strokeDasharray?: string | number;
-  fill?: string;
+  /**
+   * The fill color of the dots. A Line draws no area, so a fill object counts by its `color`.
+   * That lets you spread a theme entry, whose `fill` can be a fill object, onto a Line.
+   */
+  fill?: string | RechartsFill;
+  /** The radius of the dots. */
+  r?: string | number;
   connectNulls?: boolean;
   hide?: boolean;
+  /**
+   * Renders a dot at each data point. Options:
+   *
+   * - `false`: no dots are drawn;
+   * - `true`: renders the dots with default settings;
+   * - `object`: the props of the dot. This will be merged with the internal calculated props of each dot.
+   *   Set `symbol` to draw a predefined symbol instead of a circle;
+   * - `function`: a render function of the custom dot.
+   *   The legend cannot know what a custom function draws, so set a matching `legendType`;
+   * - `string`: name of a predefined symbol, such as `'diamond'` or `'star'`, the same as in `legendType`.
+   *   Use different symbols to tell series apart without relying on color.
+   *   The legend icon shows the same symbol.
+   *   To change the size of the symbol, use the object form with `symbol` and `r`.
+   *
+   * @defaultValue true
+   */
   dot?: DotType;
+  /**
+   * The active dot is rendered on the closest data point when user interacts with the chart.
+   * Takes the same options as `dot`.
+   *
+   * @defaultValue true
+   */
   activeDot?: ActiveDotType;
   animateNewValues?: boolean;
   isAnimationActive?: boolean | "auto";
@@ -210,6 +238,16 @@ export interface LineProps extends LineSvgProps {
   /** How prev/next points are matched across data updates (v3.9). @defaultValue matchByIndex */
   animationMatchBy?: AnimationMatchByProp<LinePointItem>;
   label?: ImplicitLabelListType;
+  /**
+   * The type of icon in legend.
+   * If set to 'none', no legend item will be rendered.
+   *
+   * By default, the legend icon shows the same predefined symbol as the data points, if they use one.
+   * The `line` icon draws it in the middle of the line.
+   * With a theme, it draws the default dots too, and a plain line when there are no dots.
+   *
+   * @defaultValue line
+   */
   legendType?: LegendType;
   /** Custom line shape (function render-prop or props object). @defaultValue LineDrawShape */
   shape?: ActiveShape<LineDrawShapeProps, SVGPathElement>;
@@ -288,17 +326,6 @@ const defaultLineAnimateItems: AnimationInterpolateFn<LinePointItem, CartesianLa
   return result;
 };
 
-const coerceErrorVal = (value: unknown): number[] | number | undefined => {
-  if (typeof value === "number") {
-    return value;
-  }
-  if (value != null && Array.isArray(value)) {
-    const nums = value.filter((v): v is number => typeof v === "number");
-    return nums.length === value.length ? nums : undefined;
-  }
-  return undefined;
-};
-
 // Maps a LinePointItem (erased to `unknown` by the ErrorBar context) to the
 // {x, y, value, errorVal} an ErrorBar needs.
 const lineErrorBarFormatter: ErrorBarDataPointFormatter = (entry, dataKey): ErrorBarDataItem => {
@@ -306,25 +333,41 @@ const lineErrorBarFormatter: ErrorBarDataPointFormatter = (entry, dataKey): Erro
   // via getValueByDataKey (accepts unknown) to stay cast-free.
   const x = getValueByDataKey(entry, "x");
   const y = getValueByDataKey(entry, "y");
-  const value = getValueByDataKey(entry, "value");
   const payload = getValueByDataKey(entry, "payload");
   return {
     x: typeof x === "number" ? x : undefined,
     y: typeof y === "number" ? y : undefined,
-    value: typeof value === "number" ? value : 0,
-    errorVal: coerceErrorVal(getValueByDataKey(payload, dataKey)),
+    value: getValueByDataKey(entry, "value"),
+    errorVal: getValueByDataKey(payload, dataKey),
   };
 };
+
+const defaultLegacyThemeProps: ColorStyles2D = {
+  fill: "#fff",
+  stroke: "#3182bd",
+  strokeWidth: 1,
+};
+
+/**
+ * The default dot fill follows the resolved line stroke so that dots read against the curve.
+ * A stroke of `none` carries no color, so fall back to the themed fill instead.
+ */
+function getDotFillFromTheme(
+  stroke: string | undefined,
+  fill: string | undefined,
+): string | undefined {
+  return stroke && stroke !== "none" ? stroke : fill;
+}
+
+// Typed so the `as const` defaults object carries `shape` as `ActiveShape`.
+const defaultLineShape: ActiveShape<LineDrawShapeProps, SVGPathElement> = LineDrawShape;
 
 export const lineDefaultProps = {
   activeDot: true,
   animateNewValues: true,
   connectNulls: false,
   dot: true,
-  fill: "#fff",
   hide: false,
-  stroke: "#3182bd",
-  strokeWidth: 1,
   xAxisId: 0,
   yAxisId: 0,
   type: "linear",
@@ -336,19 +379,93 @@ export const lineDefaultProps = {
   animationMatchBy: matchByIndex,
   label: false,
   legendType: "line",
-  shape: LineDrawShape,
+  shape: defaultLineShape,
   zIndex: DefaultZIndexes.line,
 } as const;
 
-export const Line = (props: LineProps): JSX.Element => {
+interface LineComponent {
+  <DataPointType = Record<string, unknown>, DataValueType = unknown>(
+    props: LineProps<DataPointType, DataValueType>,
+  ): JSX.Element;
+  (props: LineProps<unknown>): JSX.Element;
+}
+
+export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
   const store = useAppStore();
-  const merged = merge(lineDefaultProps, props);
+  // The props as the user wrote them. From here on, `fill` is a color.
+  const outsideProps = merge(omit(props, "fill"), {
+    get fill(): string | undefined {
+      return splitFill(props.fill).color;
+    },
+  });
+  const rechartsTheme = useRechartsTheme();
+  // What decides the effective dataKey, from the props alone (GraphicalItemsState.dataKeySources).
+  const dataKeySource = {
+    get dataKey() {
+      return outsideProps.dataKey;
+    },
+    get xAxisId() {
+      return outsideProps.xAxisId ?? lineDefaultProps.xAxisId;
+    },
+    get yAxisId() {
+      return outsideProps.yAxisId ?? lineDefaultProps.yAxisId;
+    },
+  };
+  const effectiveDataKey = useEffectiveDataKey(dataKeySource);
+  const themeSelector = useGraphicalItemIdentity(effectiveDataKey, outsideProps);
+  const resolveLabelTheme = useSeriesLabelThemeResolver(themeSelector);
+  const themedStyles = useBackwardsCompatibleTheme<ColorStyles2D>(
+    themeSelector,
+    () => outsideProps,
+    defaultLegacyThemeProps,
+  );
+  const unthemedColors = useUnthemedColors(outsideProps);
+  const themedActiveStyles = useThemedActiveStyles(themeSelector, outsideProps);
+  const merged = resolveDefaultProps(
+    merge(outsideProps, {
+      get dataKey() {
+        return effectiveDataKey();
+      },
+      // with a theme, a line without dots has no dot in its legend icon either
+      get legendType() {
+        return (
+          outsideProps.legendType ??
+          getNoDotsLegendType(outsideProps.dot ?? lineDefaultProps.dot, rechartsTheme() != null)
+        );
+      },
+      get fill() {
+        return themedStyles().fill;
+      },
+      get fillOpacity() {
+        return themedStyles().fillOpacity;
+      },
+      get stroke() {
+        return themedStyles().stroke;
+      },
+      get strokeOpacity() {
+        return themedStyles().strokeOpacity;
+      },
+      get strokeWidth() {
+        return themedStyles().strokeWidth;
+      },
+      get strokeDasharray() {
+        return themedStyles().strokeDasharray;
+      },
+    }),
+    lineDefaultProps,
+  );
+  const dotFill = (): string | undefined =>
+    outsideProps.fill ??
+    (rechartsTheme() == null
+      ? merged.fill
+      : getDotFillFromTheme(merged.stroke, themedStyles().fill));
+  const labelColors = useSeriesDataLabelColors(() => merged.stroke);
   const isPanorama = useIsPanorama();
   const layout = useCartesianChartLayout();
   const id = useUniqueId("recharts-line", () => props.id);
 
   if (store != null) {
-    registerInStore<LineSettings>(
+    store.actions.graphicalItems.registerCartesianGraphicalItem(
       () => ({
         id,
         type: "line",
@@ -360,12 +477,7 @@ export const Line = (props: LineProps): JSX.Element => {
         zAxisId: 0,
         hide: merged.hide,
       }),
-      {
-        add: (next) => store.actions.graphicalItems.addCartesianGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replaceCartesianGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removeCartesianGraphicalItem(prev),
-      },
+      merge(dataKeySource, { id }),
     );
   }
 
@@ -389,41 +501,27 @@ export const Line = (props: LineProps): JSX.Element => {
       unit: merged.unit,
       formatter: merged.formatter,
       graphicalItemId: id,
+      ignoreDataEntryColors: true,
     },
   }));
 
   // Legend payload entry for this line.
+  // Without the children: reading them would render them.
+  const legendProps = omit(merged, "children");
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
       dataKey: merged.dataKey,
       type: merged.legendType,
+      // the same colors as the dots get
+      dot: getLegendPayloadDot(
+        merged.dot,
+        { fill: dotFill(), stroke: merged.stroke },
+        rechartsTheme() != null,
+      ),
       color: merged.stroke,
       value: getTooltipNameProp(merged.name, merged.dataKey),
-      payload: {
-        activeDot: merged.activeDot,
-        animateNewValues: merged.animateNewValues,
-        animationBegin: merged.animationBegin,
-        animationDuration: merged.animationDuration,
-        animationEasing: merged.animationEasing,
-        connectNulls: merged.connectNulls,
-        dataKey: merged.dataKey,
-        dot: merged.dot,
-        fill: merged.fill,
-        hide: merged.hide,
-        id: merged.id,
-        isAnimationActive: merged.isAnimationActive,
-        label: merged.label,
-        legendType: merged.legendType,
-        name: merged.name,
-        shape: merged.shape,
-        stroke: merged.stroke,
-        strokeWidth: merged.strokeWidth,
-        type: merged.type,
-        xAxisId: merged.xAxisId,
-        yAxisId: merged.yAxisId,
-        zIndex: merged.zIndex,
-      },
+      payload: { ...legendProps },
     },
   ]);
 
@@ -444,13 +542,6 @@ export const Line = (props: LineProps): JSX.Element => {
   const forwardPathRef = (el: SVGPathElement): void => {
     curveEl = el;
   };
-  const previousPointsRef: MutableRef<ReadonlyArray<LinePointItem> | null | undefined> = {
-    current: null,
-  };
-  const animatedLineLength = useAnimatedLineLength();
-
-  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
-  const activeDataPoints = useActiveTooltipDataPoints();
 
   const { needClip } = useNeedsClip(
     () => merged.xAxisId,
@@ -464,37 +555,15 @@ export const Line = (props: LineProps): JSX.Element => {
 
   // One LabelList entry per data point: a zero-size viewBox at the point's (x, y).
   // recharts does not pass parentViewBox here (labels can escape) — mirrored.
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(() => {
-    const pts = points();
-    if (pts == null) {
-      return [];
-    }
-    return pts.map((point): CartesianLabelListEntry => {
-      const viewBox: TrapezoidViewBox = {
-        x: point.x ?? 0,
-        y: point.y ?? 0,
-        width: 0,
-        lowerWidth: 0,
-        upperWidth: 0,
-        height: 0,
-      };
-      return {
-        ...viewBox,
-        value: point.value,
-        payload: point.payload,
-        viewBox,
-        parentViewBox: undefined,
-        fill: undefined,
-      };
-    });
-  });
+  // Lazy: without a LabelList nothing reads the data points.
+  const labelListEntries = createMemo(() => getPointLabelListEntries(points()), { lazy: true });
   // Labels are hidden while the entrance animation runs and shown once it ends
   // (matching recharts: showLabels = !isAnimating).
   const { isAnimating, handleAnimationStart, handleAnimationEnd } = useAnimationCallbacks(
     () => props.onAnimationStart?.(),
     () => props.onAnimationEnd?.(),
   );
-  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()));
+  const labelContextEntries = () => (isAnimating() ? undefined : labelListEntries());
 
   // Measure on data change AND on animation start/end (showLabels flips): a
   // data-change morph alters the path geometry per frame, so the length taken
@@ -503,7 +572,7 @@ export const Line = (props: LineProps): JSX.Element => {
   // settled dasharray the new curve's true length — mirroring recharts, which
   // recomputes totalLength on the post-animation re-render.
   createEffect(
-    () => ({ points: points(), showLabels: !isAnimating() }),
+    () => ({ points: points(), hide: merged.hide, showLabels: !isAnimating() }),
     () => {
       if (curveEl?.getTotalLength == null) {
         return;
@@ -521,7 +590,7 @@ export const Line = (props: LineProps): JSX.Element => {
   // Raw user event handlers forwarded to the curve. recharts' StaticCurve spreads
   // `svgPropertiesAndEvents(others)` onto the curve and Curve rewraps them props-first
   // via `adaptEventHandlers`; we forward the raw handlers and let Curve do the wrap.
-  const eventHandlers = (): Record<string, unknown> => pickEventHandlers(props);
+  const eventHandlers = createMemo(() => pickEventHandlers(props));
 
   // When the dots are NOT clipped to the dot bounding box (clipDot false), recharts
   // emits a wider `clipPath-dots-` rect (plot area expanded by the dot size) and the
@@ -530,21 +599,21 @@ export const Line = (props: LineProps): JSX.Element => {
     const { r, strokeWidth } = getRadiusAndStrokeWidthFromDot(merged.dot);
     return { clipDot: isClipDot(merged.dot), dotSize: r * 2 + strokeWidth };
   };
-  const tooltipActive = createMemo(() => ({
-    index: activeTooltipIndex(),
-    dataPoints: activeDataPoints(),
-  }));
   const curveClipPath = createMemo(() => (needClip() ? `url(#clipPath-${id})` : undefined));
-  // recharts emits the plot-area width/height as raw DOM attributes on the curve
-  // path (the "Render 1 line" attr-set spec asserts them). SVG <path> has no typed
-  // width/height, so spread them as a plain object rather than typed JSX props.
-  const curveSizeAttrs = (): Record<string, number> => {
-    const area = plotArea();
-    if (area == null) {
-      return {};
-    }
-    return { width: area.width, height: area.height };
-  };
+  const activePointsClipPath = (): string | undefined =>
+    needClip() ? `url(#clipPath-${dotsClip().clipDot ? "" : "dots-"}${id})` : undefined;
+  // recharts emits the plot-area width/height as raw DOM attributes on the curve path and the dots.
+  // Without the id: it would be repeated on every dot.
+  const propsWithoutId = omit(merged, "id");
+  const svgProps = createMemo(() => ({
+    ...pickSvgPropertiesKeepCase(propsWithoutId),
+    width: plotArea()?.width,
+    height: plotArea()?.height,
+  }));
+  const dotBaseProps = createMemo<DotsDotProps>(() => ({
+    ...svgProps(),
+    fill: dotFill(),
+  }));
   // Guard for shouldUpdatePreviousRef: don't commit the previous-points ref before
   // the SVG path length has been measured (recharts gates on `t > 0 && totalLength
   // > 0`). totalLength() is read untracked — this is called from the animation
@@ -552,178 +621,173 @@ export const Line = (props: LineProps): JSX.Element => {
   const shouldUpdatePreviousRef = (animationElapsedTime: number): boolean =>
     animationElapsedTime > 0 && untrack(totalLength) > 0;
 
-  // Whether to apply the entrance/draw shape (skip when a custom shape is supplied,
-  // mirroring recharts: a custom shape opts out of the built-in dasharray reveal).
-  const hasCustomShape = (): boolean => merged.shape !== LineDrawShape;
-
   return (
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
       <SetLegendPayload id={id} legendPayload={legendPayload()} />
-      <Show when={!merged.hide && points()}>
-        {(pts) => (
-          // The line group carries "recharts-line" plus the user's `class`
-          // (recharts: clsx('recharts-line', className)). Wrapped in <ZIndexLayer>
-          // (default 400) so a `zIndex` prop relayers the whole line into its portal
-          // — recharts wraps the entire `.recharts-line` Layer in ZIndexLayer.
-          <ZIndexLayer zIndex={merged.zIndex}>
-            <Layer class={merged.class == null ? "recharts-line" : `recharts-line ${merged.class}`}>
-              <Show when={needClip()}>
-                <defs>
-                  <GraphicalItemClipPath
-                    clipPathId={id}
-                    xAxisId={merged.xAxisId}
-                    yAxisId={merged.yAxisId}
-                  />
-                  <Show when={!dotsClip().clipDot && plotArea()}>
-                    {(area) => (
-                      <clipPath id={`clipPath-dots-${id}`}>
-                        <rect
-                          x={area().x - dotsClip().dotSize / 2}
-                          y={area().y - dotsClip().dotSize / 2}
-                          width={area().width + dotsClip().dotSize}
-                          height={area().height + dotsClip().dotSize}
-                        />
-                      </clipPath>
-                    )}
-                  </Show>
-                </defs>
-              </Show>
-              <CartesianLabelListContextProvider value={labelContextEntries}>
-                <AnimatedItems
-                  animationInput={pts()}
-                  animationIdPrefix="recharts-line-"
-                  items={pts()}
-                  previousItemsRef={previousPointsRef}
-                  isAnimationActive={merged.isAnimationActive}
-                  animationBegin={merged.animationBegin}
-                  animationDuration={merged.animationDuration}
-                  animationEasing={merged.animationEasing}
-                  onAnimationStart={handleAnimationStart}
-                  onAnimationEnd={handleAnimationEnd}
-                  animationInterpolateFn={merged.animationInterpolateFn}
-                  animationMatchBy={merged.animationMatchBy}
-                  shouldUpdatePreviousRef={shouldUpdatePreviousRef}
-                  layout={cartesianLayout()}
-                >
-                  {(frame, animationElapsedTime, isEntrance) => {
-                    // Detect a data change (ref-compare) before measuring the visible
-                    // length, so a mid-animation data swap resumes the dash from the
-                    // furthest length already drawn — recharts does this in render via
-                    // useAnimatedLineLength's prevPointsRef compare.
-                    animatedLineLength.markDataChange(untrack(pts));
-                    // recharts: visibleLength is computed only while the animation is
-                    // active; once settled it is null so no entrance dasharray remains.
-                    const len = untrack(totalLength);
-                    const animationActive = untrack(isAnimating) || animationElapsedTime < 1;
-                    const visibleLength = animationActive
-                      ? animatedLineLength.getVisibleLength(animationElapsedTime, len)
-                      : null;
-                    // recharts only draws the curve path when there is more than one
-                    // point (a single point is a lone dot, no line).
-                    const shapeProps = (): LineDrawShapeProps => ({
-                      class: "recharts-line-curve",
-                      id,
-                      points: frame,
-                      type: merged.type,
-                      layout: layout(),
-                      connectNulls: merged.connectNulls,
-                      fill: "none",
-                      stroke: merged.stroke,
-                      strokeWidth: merged.strokeWidth,
-                      strokeDasharray: merged.strokeDasharray,
-                      animationElapsedTime,
-                      isAnimating: animationActive,
-                      isEntrance: merged.animateNewValues ? isEntrance : false,
-                      visibleLength,
-                      forwardPathRef,
-                      ...eventHandlers(),
-                      ...curveSizeAttrs(),
-                      ...(curveClipPath() != null ? { clipPath: curveClipPath() } : {}),
-                    });
-                    const customShape = merged.shape;
-                    return (
-                      <>
-                        <Show when={frame.length > 1}>
-                          {hasCustomShape() && typeof customShape === "function" ? (
-                            customShape(shapeProps())
-                          ) : (
-                            <LineDrawShape {...shapeProps()} />
+      <DataLabelThemeContextProvider value={resolveLabelTheme}>
+        <DataLabelColorsContextProvider value={labelColors}>
+          <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
+            <Show when={!merged.hide && points()}>
+              {(pts) => {
+                // Created here, so that a Line that was hidden starts with an entrance animation.
+                const previousPointsRef: MutableRef<
+                  ReadonlyArray<LinePointItem> | null | undefined
+                > = { current: null };
+                const animatedLineLength = useAnimatedLineLength();
+                return (
+                  <ZIndexLayer zIndex={merged.zIndex}>
+                    <Layer
+                      class={
+                        merged.class == null ? "recharts-line" : `recharts-line ${merged.class}`
+                      }
+                    >
+                      <Show when={needClip()}>
+                        <defs>
+                          <GraphicalItemClipPath
+                            clipPathId={id}
+                            xAxisId={merged.xAxisId}
+                            yAxisId={merged.yAxisId}
+                          />
+                          <Show when={!dotsClip().clipDot && plotArea()}>
+                            {(area) => (
+                              <clipPath id={`clipPath-dots-${id}`}>
+                                <rect
+                                  x={area().x - dotsClip().dotSize / 2}
+                                  y={area().y - dotsClip().dotSize / 2}
+                                  width={area().width + dotsClip().dotSize}
+                                  height={area().height + dotsClip().dotSize}
+                                />
+                              </clipPath>
+                            )}
+                          </Show>
+                        </defs>
+                      </Show>
+                      <CartesianLabelListContextProvider value={labelContextEntries}>
+                        {/* The children (ErrorBar, LabelList) are inside the line's layer, before the curve, as in
+                            recharts (Line.tsx:765-768): they mount once there are points, and an ErrorBar then
+                            extends the domain. */}
+                        <RegisterGraphicalItemId type="line" id={id}>
+                          {() => (
+                            <SetErrorBarContext
+                              xAxisId={merged.xAxisId}
+                              yAxisId={merged.yAxisId}
+                              data={pts()}
+                              dataPointFormatter={lineErrorBarFormatter}
+                              errorBarOffset={0}
+                              clipPath={curveClipPath()}
+                            >
+                              {props.children}
+                            </SetErrorBarContext>
                           )}
-                        </Show>
-                        {/* Dots live inside the animation frame (recharts StaticCurve
-                            renders them from stepData), so a data-change morph moves
-                            the dots with the curve. */}
-                        <Dots
-                          points={frame}
-                          dot={merged.dot}
-                          class="recharts-line-dots"
-                          dotClass="recharts-line-dot"
-                          dataKey={merged.dataKey}
-                          needClip={needClip()}
-                          clipPathId={id}
-                          baseProps={{
-                            stroke: merged.stroke,
-                            strokeWidth: merged.strokeWidth,
-                            fill: merged.fill,
+                        </RegisterGraphicalItemId>
+                        <AnimatedItems
+                          animationInput={pts()}
+                          animationIdPrefix="recharts-line-"
+                          items={pts()}
+                          previousItemsRef={previousPointsRef}
+                          isAnimationActive={merged.isAnimationActive}
+                          animationBegin={merged.animationBegin}
+                          animationDuration={merged.animationDuration}
+                          animationEasing={merged.animationEasing}
+                          onAnimationStart={handleAnimationStart}
+                          onAnimationEnd={handleAnimationEnd}
+                          animationInterpolateFn={merged.animationInterpolateFn}
+                          animationMatchBy={merged.animationMatchBy}
+                          shouldUpdatePreviousRef={shouldUpdatePreviousRef}
+                          layout={cartesianLayout()}
+                          renderFrame={(frame) => {
+                            const drawing = createMemo(
+                              () => {
+                                const { animationElapsedTime } = frame();
+                                // Detect a data change (ref-compare) before measuring the visible
+                                // length, so a mid-animation data swap resumes the dash from the
+                                // furthest length already drawn.
+                                animatedLineLength.markDataChange(untrack(pts));
+                                const animationActive = isAnimating() || animationElapsedTime < 1;
+                                /*
+                                 * The final frame (animationElapsedTime=1) renders in the same batch as onAnimationEnd,
+                                 * so isAnimating is already false. It must still reach getVisibleLength, or the hook never
+                                 * learns that the line is fully drawn and the next data update draws it in again.
+                                 */
+                                const lineLength =
+                                  animationActive || animationElapsedTime >= 1
+                                    ? animatedLineLength.getVisibleLength(
+                                        animationElapsedTime,
+                                        untrack(totalLength),
+                                      )
+                                    : null;
+                                return {
+                                  animationActive,
+                                  visibleLength: animationActive ? lineLength : null,
+                                };
+                              },
+                              { equals: shallowEqual },
+                            );
+                            const shapeProps = (): LineDrawShapeProps => ({
+                              ...svgProps(),
+                              ...eventHandlers(),
+                              fill: "none",
+                              class: "recharts-line-curve",
+                              id,
+                              clipPath: curveClipPath(),
+                              points: frame().items,
+                              type: merged.type,
+                              layout: layout(),
+                              connectNulls: merged.connectNulls,
+                              strokeDasharray: merged.strokeDasharray,
+                              animationElapsedTime: frame().animationElapsedTime,
+                              isAnimating: drawing().animationActive,
+                              isEntrance: merged.animateNewValues ? frame().isEntrance : false,
+                              visibleLength: drawing().visibleLength,
+                              forwardPathRef,
+                            });
+                            return (
+                              <>
+                                {/* a single point is a lone dot, no line */}
+                                <Show when={frame().items.length > 1}>
+                                  <Shape<LineDrawShapeProps, SVGPathElement>
+                                    option={merged.shape}
+                                    DefaultShape={LineDrawShape}
+                                    shapeProps={shapeProps()}
+                                  />
+                                </Show>
+                                {/* Dots live inside the animation frame (recharts StaticCurve
+                                renders them from stepData), so a data-change morph moves
+                                the dots with the curve. */}
+                                <Dots
+                                  points={frame().items}
+                                  dot={merged.dot}
+                                  class="recharts-line-dots"
+                                  dotClass="recharts-line-dot"
+                                  dataKey={merged.dataKey}
+                                  needClip={needClip()}
+                                  clipPathId={id}
+                                  baseProps={dotBaseProps()}
+                                  unthemedColors={unthemedColors()}
+                                />
+                              </>
+                            );
                           }}
                         />
-                      </>
-                    );
-                  }}
-                </AnimatedItems>
-                <LabelListFromLabelProp label={merged.label} />
-              </CartesianLabelListContextProvider>
-            </Layer>
-          </ZIndexLayer>
-        )}
-      </Show>
-      <>
-        {(() => {
-          const pts = points();
-          if (pts == null) {
-            return null;
-          }
-          const t = tooltipActive();
-          const state = computeActivePointState({
-            points: pts,
-            activeTooltipIndex: t.index,
-            activeDataPoints: t.dataPoints,
-            activeDot: merged.activeDot,
-            mainColor: merged.stroke,
-            itemDataKey: merged.dataKey,
-            clipPath: needClip() ? `url(#clipPath-${id})` : undefined,
-          });
-          if (state == null) {
-            return null;
-          }
-          return renderActivePointsLayerFromState(state, {
-            points: pts,
-            activeDot: merged.activeDot,
-            mainColor: merged.stroke,
-            itemDataKey: merged.dataKey,
-            clipPath: needClip() ? `url(#clipPath-${id})` : undefined,
-          });
-        })()}
-      </>
-      {/* Provide the item's id + data/axes to children (ErrorBar/LabelList).
-          Rendered unconditionally so ErrorBar registers and can extend the axis
-          domain even before/independent of the curve drawing. */}
-      <RegisterGraphicalItemId type="line" id={id}>
-        {() => (
-          <SetErrorBarContext
-            xAxisId={merged.xAxisId}
-            yAxisId={merged.yAxisId}
-            data={points() ?? []}
-            dataPointFormatter={lineErrorBarFormatter}
-            errorBarOffset={0}
-          >
-            <CartesianLabelListContextProvider value={labelContextEntries}>
-              {props.children}
-            </CartesianLabelListContextProvider>
-          </SetErrorBarContext>
-        )}
-      </RegisterGraphicalItemId>
+                        <LabelListFromLabelProp label={merged.label} />
+                      </CartesianLabelListContextProvider>
+                    </Layer>
+                    <ActivePoints
+                      activeDot={merged.activeDot}
+                      points={pts()}
+                      mainColor={merged.stroke}
+                      itemDataKey={merged.dataKey}
+                      clipPath={activePointsClipPath()}
+                      themedActiveStyles={themedActiveStyles()}
+                    />
+                  </ZIndexLayer>
+                );
+              }}
+            </Show>
+          </SetLabelListClipArea>
+        </DataLabelColorsContextProvider>
+      </DataLabelThemeContextProvider>
     </>
   );
 };

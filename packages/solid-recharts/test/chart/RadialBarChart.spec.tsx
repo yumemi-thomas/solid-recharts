@@ -1,32 +1,13 @@
-// Ported from recharts 3.8.1 test/chart/RadialBarChart.spec.tsx (commit 7a23854).
-//
-// The reference `expectRadialBars` helper is inlined here (not in the ported
-// test/helper set). `flush()` is needed because RadialBar registers via an effect
-// and sectors compute from the store.
-//
-// The `expectRadialBarLabels` exact arc-path assertions ARE ported: the ported
-// polar `Label` arc-path generation (Label.tsx polar `renderRadialLabel` branch)
-// now matches recharts' curved `recharts-radial-bar-label` `d` byte-for-byte (both
-// render the same `M…A…` textPath geometry). Helper inlined below (not in the
-// shared ported test/helper set).
-//
-// PERMANENT-N/A in this spec:
-//  - `re-renders when barSize prop changes`: render-count (toHaveBeenCalledTimes)
-//    coupling on a Customized selector spy. The barSize-change geometry it asserts
-//    is identical to the static `Renders bigger sectors` case already ported.
-//  - The element-form `shape` case (React.cloneElement); the FUNCTION form IS ported.
-//
-// The `activeShape` (function/object/boolean) hover cases ARE ported: they assert via
-// `assertActiveShapeInteractions`, which drives the active sector by hover
-// (`mockGetBoundingClientRect` gives the wrapper a non-zero rect) and asserts the
-// `.recharts-active-shape` WRAPPER class emitted by <Shape>. The element-form
-// activeShape case (`activeShape={<Sector/>}`) is PERMANENT-N/A (no cloneElement).
-import { createEffect, flush, For } from "solid-js";
+// The element forms of `shape` and `activeShape` clone a React element; the function forms are tested.
+import { createEffect, createSignal, flush, For } from "solid-js";
 import { describe, expect, it, test, vi } from "vitest";
 import { Cell, Legend, RadialBar, RadialBarChart, Sector, Tooltip } from "../../src";
 import type { SectorProps } from "../../src/shape/Sector";
 import { render, fireEvent } from "@solidjs/testing-library";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
+import { useAppSelector } from "../../src/state/hooks";
+import { selectRootBarSize } from "../../src/state/selectors/rootPropsSelectors";
 import { trim } from "../helper/trim";
 import { assertNotNull } from "../helper/assertNotNull";
 import { useChartHeight, useChartWidth, useViewBox } from "../../src/context/chartLayoutContext";
@@ -259,6 +240,93 @@ describe("<RadialBarChart />", () => {
       {
         d: "M281.0707595632139,138.5327944184867 A131.57142857142856,131.57142857142856,0,1,0, 281.25092718418546,140.8220410973801",
         textContent: "6.67",
+      },
+    ]);
+  });
+
+  test("re-renders when barSize prop changes", () => {
+    const barSizeSpy = vi.fn();
+    const [barSize, setBarSize] = createSignal(20);
+    const Comp = (): null => {
+      createEffect(
+        useAppSelector((state) => selectRootBarSize(state)),
+        (value) => barSizeSpy(value),
+      );
+      return null;
+    };
+    const { container } = rechartsTestRender(() => (
+      <RadialBarChart
+        width={500}
+        height={300}
+        cx={150}
+        cy={150}
+        innerRadius={20}
+        outerRadius={140}
+        barSize={barSize()}
+        data={data}
+      >
+        <RadialBar
+          label={{ position: "insideStart" }}
+          background
+          dataKey="uv"
+          isAnimationActive={false}
+        />
+        <Comp />
+      </RadialBarChart>
+    ));
+    expect(barSizeSpy).toHaveBeenLastCalledWith(20);
+    expect(barSizeSpy).toHaveBeenCalledTimes(1);
+
+    expectRadialBars(container, [
+      {
+        d: "M 186.4286,150 A 36.4286,36.4286,0, 1,0, 186.4286,150.0006 L 171,150.0004 A 21,21,0, 1,1, 171,150 Z",
+      },
+      {
+        d: "M 203.5714,150 A 53.5714,53.5714,0, 1,0, 180.9714,193.7112 L 172.0517,181.1224 A 38.1429,38.1429,0, 1,1, 188.1429,150 Z",
+      },
+      {
+        d: "M 220.7143,150 A 70.7143,70.7143,0, 0,0, 79.2886,149.3647 L 94.7165,149.5033 A 55.2857,55.2857,0, 0,1, 205.2857,150 Z",
+      },
+      {
+        d: "M 237.8571,150 A 87.8571,87.8571,0, 0,0, 143.8218,62.3604 L 144.9068,77.7507 A 72.4286,72.4286,0, 0,1, 222.4286,150 Z",
+      },
+      {
+        d: "M 255,150 A 105,105,0, 0,0, 134.0767,46.2144 L 136.4164,61.4645 A 89.5714,89.5714,0, 0,1, 239.5714,150 Z",
+      },
+      {
+        d: "M 272.1429,150 A 122.1429,122.1429,0, 0,0, 255.6872,88.7702 L 242.3373,96.5045 A 106.7143,106.7143,0, 0,1, 256.7143,150 Z",
+      },
+      {
+        d: "M 289.2857,150 A 139.2857,139.2857,0, 0,0, 182.9852,14.6764 L 179.3315,29.6661 A 123.8571,123.8571,0, 0,1, 273.8571,150 Z",
+      },
+    ]);
+
+    setBarSize(3);
+    flush();
+    expect(barSizeSpy).toHaveBeenLastCalledWith(3);
+    expect(barSizeSpy).toHaveBeenCalledTimes(2);
+
+    expectRadialBars(container, [
+      {
+        d: "M 180,150 A 30,30,0, 1,0, 180,150.0005 L 177,150.0005 A 27,27,0, 1,1, 177,150 Z",
+      },
+      {
+        d: "M 197.1429,150 A 47.1429,47.1429,0, 1,0, 177.2549,188.4659 L 175.5205,186.018 A 44.1429,44.1429,0, 1,1, 194.1429,150 Z",
+      },
+      {
+        d: "M 214.2857,150 A 64.2857,64.2857,0, 0,0, 85.7169,149.4224 L 88.7168,149.4494 A 61.2857,61.2857,0, 0,1, 211.2857,150 Z",
+      },
+      {
+        d: "M 231.4286,150 A 81.4286,81.4286,0, 0,0, 144.2739,68.773 L 144.4848,71.7656 A 78.4286,78.4286,0, 0,1, 228.4286,150 Z",
+      },
+      {
+        d: "M 248.5714,150 A 98.5714,98.5714,0, 0,0, 135.0516,52.5686 L 135.5065,55.5339 A 95.5714,95.5714,0, 0,1, 245.5714,150 Z",
+      },
+      {
+        d: "M 265.7143,150 A 115.7143,115.7143,0, 0,0, 250.1248,91.9929 L 247.5289,93.4968 A 112.7143,112.7143,0, 0,1, 262.7143,150 Z",
+      },
+      {
+        d: "M 282.8571,150 A 132.8571,132.8571,0, 0,0, 181.4628,20.9221 L 180.7524,23.8367 A 129.8571,129.8571,0, 0,1, 279.8571,150 Z",
       },
     ]);
   });

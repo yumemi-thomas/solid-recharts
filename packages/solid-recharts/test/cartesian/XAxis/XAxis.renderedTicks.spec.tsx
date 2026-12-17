@@ -4,7 +4,7 @@
 // (vendor/recharts-reference/src/cartesian/CartesianAxis.tsx:348-360, next to the dispatching
 // effect at :329-346; commit ccdd02a, #7565). A removal that only runs on unmount for the last
 // reported id would leave the ticks of every earlier id in the store.
-import { createSignal, flush } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { render } from "@solidjs/testing-library";
 import { BarChart, XAxis, YAxis } from "../../../src";
@@ -62,10 +62,13 @@ describe("renderedTicks of an axis", () => {
       return null;
     };
     const [axisId, setAxisId] = createSignal("a");
-    const { unmount } = render(() => (
+    const [showAxes, setShowAxes] = createSignal(true);
+    render(() => (
       <BarChart width={100} height={100} data={data}>
-        <XAxis xAxisId={axisId()} dataKey="x" />
-        <YAxis yAxisId={axisId()} />
+        <Show when={showAxes()}>
+          <XAxis xAxisId={axisId()} dataKey="x" />
+          <YAxis yAxisId={axisId()} />
+        </Show>
         <StoreProbe />
       </BarChart>
     ));
@@ -80,7 +83,7 @@ describe("renderedTicks of an axis", () => {
     expect(Object.keys(store?.state.renderedTicks.xAxis ?? {})).toEqual(["b"]);
     expect(Object.keys(store?.state.renderedTicks.yAxis ?? {})).toEqual(["b"]);
 
-    unmount();
+    setShowAxes(false);
     flush();
     expect(Object.keys(store?.state.renderedTicks.xAxis ?? {})).toEqual([]);
     expect(Object.keys(store?.state.renderedTicks.yAxis ?? {})).toEqual([]);

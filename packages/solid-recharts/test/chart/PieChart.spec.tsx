@@ -4,12 +4,7 @@
 // helper is the Solid one; `flush()` after render because the Pie registers via
 // an effect and computes sectors from the store. Active-shape interactions use
 // `fireEvent.mouseEnter`/`mouseLeave` + `flush()` (recharts uses mouseOver/mouseOut).
-//
-// PERMANENT-N/A (omitted): render-count assertions (`toHaveBeenCalledTimes` tied to
-// React's render model); the `recharts-active-shape` default-class probe combined
-// with `.recharts-active-shape` click bubbling (chart-level onClick payload depends
-// on the unported PieChart-level mouse-state forwarding); reselect reference checks.
-import { describe, expect, it, test, vi } from "vitest";
+import { describe, expect, it, test, vi, type Mock } from "vitest";
 import { flush, For } from "solid-js";
 import { Cell, Label, Legend, Pie, PieChart, Sector, Tooltip } from "../../src";
 import type { Props as LabelProps } from "../../src/component/Label";
@@ -22,10 +17,14 @@ import {
   expectPieSectorAngles,
   selectPieSectors,
 } from "../helper/expectPieSectors";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { selectDisplayedData, selectPieLegend } from "../../src/state/selectors/pieSelectors";
 import { render, fireEvent } from "@solidjs/testing-library";
 import { PageData } from "../_data";
+import { click, hover, unhover } from "../helper/userActions";
+import { assertNotNull } from "../helper/assertNotNull";
+import type { JSX } from "@solidjs/web";
 
 const SECTOR_SELECTOR = ".recharts-pie-sector path.recharts-sector";
 
@@ -220,6 +219,138 @@ describe("<PieChart />", () => {
       { startAngle: 330, endAngle: 350 },
       { startAngle: 350, endAngle: 0 },
     ]);
+  });
+
+  describe("missing values with a function dataKey", () => {
+    type Datum = { name: string; value?: number };
+    const sparseData: Array<Datum> = [
+      { name: "A", value: 1 },
+      { name: "Missing" },
+      { name: "B", value: 1 },
+    ];
+    const getValue = (entry: Datum): number | undefined => entry.value;
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate a minimum-angle slice for dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={sparseData} dataKey={dataKey} minAngle={10} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 180 },
+          { startAngle: 180, endAngle: 0 },
+        ]);
+      },
+    );
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate padding for missing data with dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={sparseData} dataKey={dataKey} paddingAngle={5} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 175 },
+          { startAngle: 180, endAngle: 355 },
+        ]);
+      },
+    );
+  });
+
+  describe("null values", () => {
+    type Datum = { name: string; value: number | null };
+    const nullData: Array<Datum> = [
+      { name: "A", value: 1 },
+      { name: "Missing", value: null },
+      { name: "B", value: 1 },
+    ];
+    const getValue = (entry: Datum): number | null => entry.value;
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate a minimum-angle slice to a null value with dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={nullData} dataKey={dataKey} minAngle={10} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 180 },
+          { startAngle: 180, endAngle: 0 },
+        ]);
+      },
+    );
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate padding to a null value with dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={nullData} dataKey={dataKey} paddingAngle={5} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 175 },
+          { startAngle: 180, endAngle: 355 },
+        ]);
+      },
+    );
+  });
+
+  describe("zero values at the start with paddingAngle", () => {
+    const dataStartingWithZero = [
+      { name: "Zero", value: 0 },
+      { name: "A", value: 1 },
+      { name: "B", value: 1 },
+    ];
+
+    test("keeps a half pie between startAngle and endAngle", () => {
+      const { container } = rechartsTestRender(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            data={dataStartingWithZero}
+            dataKey="value"
+            startAngle={180}
+            endAngle={0}
+            paddingAngle={10}
+            isAnimationActive={false}
+          />
+        </PieChart>
+      ));
+      expectPieSectorAngles(container, [
+        { startAngle: 180, endAngle: 95 },
+        { startAngle: 85, endAngle: 0 },
+      ]);
+    });
+
+    test("starts a full pie at startAngle", () => {
+      const { container } = rechartsTestRender(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            data={dataStartingWithZero}
+            dataKey="value"
+            paddingAngle={10}
+            isAnimationActive={false}
+          />
+        </PieChart>
+      ));
+      expectPieSectorAngles(container, [
+        { startAngle: 0, endAngle: 170 },
+        { startAngle: 180, endAngle: 350 },
+      ]);
+    });
   });
 
   test("Renders 6 sectors in simple PieChart", () => {
@@ -586,6 +717,17 @@ describe("<PieChart />", () => {
         ]);
       });
 
+      test("Legend payload dataKey matches the Pie dataKey prop", () => {
+        const { spy } = renderIssueTestCase((state) =>
+          selectPieLegend(state, "issue-pie", undefined),
+        );
+        const payload = spy.mock.lastCall?.[0];
+        expect(payload).toBeDefined();
+        payload?.forEach((entry: { dataKey: unknown }) => {
+          expect(entry.dataKey).toBe("visits");
+        });
+      });
+
       test("Legend payload should contain dataKey even when dataKey is a function", () => {
         const dataKeyFn = (d: { browser: string; visits: number }): number => d.visits;
         const renderFnTestCase = createSelectorTestCase((props) => (
@@ -651,6 +793,126 @@ describe("<PieChart />", () => {
 
     expect(container.querySelectorAll(".recharts-tooltip-wrapper")).toHaveLength(1);
     expect(container.querySelectorAll(".recharts-default-tooltip")).toHaveLength(1);
+  });
+
+  describe("mouse events", () => {
+    const getPieChart =
+      (eventProps: { onClick?: Mock; onMouseEnter?: Mock; onMouseLeave?: Mock }) =>
+      (): JSX.Element => {
+        return (
+          <PieChart width={800} height={400} {...eventProps} throttledEvents={["mouseenter"]}>
+            <Pie
+              dataKey="value"
+              isAnimationActive={false}
+              data={data}
+              cx={200}
+              cy={200}
+              outerRadius={80}
+              fill="#ff7300"
+              label
+            />
+          </PieChart>
+        );
+      };
+
+    test("click on Sector should invoke onClick callback", () => {
+      const onClick = vi.fn();
+
+      const { container } = rechartsTestRender(getPieChart({ onClick }));
+      const sectors = container.querySelectorAll(".recharts-sector");
+      const sector = sectors[2];
+      assertNotNull(sector);
+
+      expect(onClick).toHaveBeenCalledTimes(0);
+      hover(sector);
+      const activeShape = container.querySelector(".recharts-layer .recharts-active-shape");
+      assertNotNull(activeShape);
+      click(activeShape);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onClick).toHaveBeenCalledTimes(1);
+      expect(onClick).toHaveBeenLastCalledWith(
+        {
+          activeCoordinate: {
+            x: 165.08751071020006,
+            y: 207.64446567223055,
+          },
+          activeDataKey: "value",
+          activeIndex: "2",
+          activeLabel: 2,
+          activeTooltipIndex: "2",
+          isTooltipActive: true,
+        },
+        // second argument is the event
+        expect.any(Object),
+      );
+    });
+
+    test("onMouseEnter Sector should invoke onMouseEnter callback", () => {
+      const onMouseEnter = vi.fn();
+
+      const { container } = rechartsTestRender(getPieChart({ onMouseEnter }));
+      const sectors = container.querySelectorAll(".recharts-sector");
+      const sector = sectors[2];
+      assertNotNull(sector);
+
+      expect(onMouseEnter).toHaveBeenCalledTimes(0);
+      hover(sector);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onMouseEnter).toHaveBeenCalledTimes(1);
+      const firstArg = onMouseEnter.mock.calls[0]?.[0];
+      expect(firstArg).toEqual({
+        activeCoordinate: {
+          x: 165.08751071020006,
+          y: 207.64446567223055,
+        },
+        activeDataKey: "value",
+        activeIndex: "2",
+        activeLabel: 2,
+        activeTooltipIndex: "2",
+        isTooltipActive: true,
+      });
+    });
+
+    test("onMouseLeave Sector should invoke onMouseLeave callback", () => {
+      const onMouseLeave = vi.fn();
+
+      const { container } = rechartsTestRender(getPieChart({ onMouseLeave }));
+      const sectors = container.querySelectorAll(".recharts-sector");
+      const sector = sectors[2];
+      assertNotNull(sector);
+
+      hover(sector);
+      expect(onMouseLeave).toHaveBeenCalledTimes(0);
+      const activeShape = container.querySelector(".recharts-layer .recharts-active-shape");
+      assertNotNull(activeShape);
+      unhover(activeShape);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onMouseLeave).toHaveBeenCalledTimes(1);
+      hover(activeShape);
+      unhover(activeShape);
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(onMouseLeave).toHaveBeenCalledTimes(2);
+      expect(onMouseLeave).toHaveBeenLastCalledWith(
+        {
+          activeCoordinate: { x: 165.08751071020006, y: 207.64446567223055 },
+          activeDataKey: undefined,
+          activeIndex: null,
+          activeLabel: undefined,
+          activeTooltipIndex: null,
+          isTooltipActive: false,
+        },
+        // second argument is the event
+        expect.any(Object),
+      );
+    });
   });
 
   describe("PieChart layout context", () => {
@@ -848,6 +1110,39 @@ describe("<PieChart />", () => {
       expect(labelProps?.viewBox).toMatchObject({ innerRadius: 0 });
     });
 
+    test("should pass the Pie center to custom Label content with position=center", () => {
+      const labelSpy = vi.fn().mockReturnValue(null);
+
+      rechartsTestRender(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            dataKey="value"
+            isAnimationActive={false}
+            data={[
+              { name: "Group A", value: 400 },
+              { name: "Group B", value: 300 },
+            ]}
+            cx={100}
+            cy={300}
+            innerRadius={60}
+            outerRadius={90}
+          >
+            <Label position="center" content={labelSpy} />
+          </Pie>
+        </PieChart>
+      ));
+
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(labelSpy).toHaveBeenCalled();
+      const props = labelSpy.mock.lastCall?.[0];
+      expect(props.viewBox.cx).toBe(105);
+      expect(props.viewBox.cy).toBe(305);
+      expect(props.x).toBe(105);
+      expect(props.y).toBe(305);
+    });
+
     test("should render children directly when Pie has no sectors", () => {
       const labelSpy = vi.fn((_props: LabelProps) => null);
       render(() => (
@@ -868,5 +1163,33 @@ describe("<PieChart />", () => {
 
       expect(labelSpy).not.toHaveBeenCalled();
     });
+  });
+});
+
+// recharts resolves the polar defaults before CategoricalChart, whose svgPropertiesNoEvents
+// forwards cx/cy onto the root <svg> (PolarChart.tsx:72-115, CategoricalChart.tsx:12).
+describe("PieChart root svg", () => {
+  it("carries the default cx/cy attributes", () => {
+    const { container } = render(() => (
+      <PieChart width={300} height={200}>
+        <Pie data={[{ name: "a", value: 1 }]} dataKey="value" isAnimationActive={false} />
+      </PieChart>
+    ));
+    flush();
+    const svg = container.querySelector("svg.recharts-surface");
+    expect(svg?.getAttribute("cx")).toBe("50%");
+    expect(svg?.getAttribute("cy")).toBe("50%");
+  });
+
+  it("carries explicit cx/cy attributes", () => {
+    const { container } = render(() => (
+      <PieChart width={300} height={200} cx={100} cy="40%">
+        <Pie data={[{ name: "a", value: 1 }]} dataKey="value" isAnimationActive={false} />
+      </PieChart>
+    ));
+    flush();
+    const svg = container.querySelector("svg.recharts-surface");
+    expect(svg?.getAttribute("cx")).toBe("100");
+    expect(svg?.getAttribute("cy")).toBe("40%");
   });
 });

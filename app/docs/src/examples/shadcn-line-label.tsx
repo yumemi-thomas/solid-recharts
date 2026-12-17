@@ -85,7 +85,7 @@ export default function ShadcnLineLabel() {
                 r: 6,
               }}
             >
-              <LabelList position="top" offset={12} class="fill-foreground" fontSize={12} />
+              <LabelList position="top" offset={12} class="fill-foreground!" fontSize={12} />
             </Line>
           </LineChart>
         </ChartContainer>

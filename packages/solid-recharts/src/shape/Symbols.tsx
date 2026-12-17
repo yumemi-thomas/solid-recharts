@@ -8,8 +8,11 @@
  * `registerSymbol` static is attached via `Object.assign` (no `as`).
  */
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { Show, omit } from "solid-js";
+import { Show, omit, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
+import type { SymbolType as D3SymbolType } from "d3-shape";
 import {
   symbol as shapeSymbol,
   symbolCircle,
@@ -19,13 +22,12 @@ import {
   symbolStar,
   symbolTriangle,
   symbolWye,
-  type SymbolType as D3SymbolType,
-} from "d3-shape";
+} from "../vendor/d3-shape";
 import { SymbolType } from "../util/types";
 import { isNumber, upperFirst } from "../util/DataUtils";
 import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
 
-type SizeType = "area" | "diameter";
+export type SizeType = "area" | "diameter";
 
 interface SymbolFactory {
   [type: string]: D3SymbolType;
@@ -74,7 +76,49 @@ const calculateAreaSize = (size: number, sizeType: SizeType, type: SymbolType): 
   }
 };
 
+/**
+ * Returns how far a symbol reaches horizontally from its center, in pixels.
+ * Useful to connect a line to the edge of a symbol, because most symbols are narrower than their size.
+ *
+ * @param type symbol type
+ * @param size symbol size, interpreted according to `sizeType`
+ * @param sizeType how to interpret `size`
+ * @returns the largest horizontal distance of the symbol outline from its center
+ */
+export function getSymbolHalfWidth(type: SymbolType, size: number, sizeType: SizeType): number {
+  let halfWidth = 0;
+  const track = (x: number) => {
+    halfWidth = Math.max(halfWidth, Math.abs(x));
+  };
+  // d3 symbols draw themselves through a canvas-like path context; we only need the x coordinates
+  const context = {
+    moveTo: track,
+    lineTo: track,
+    closePath: () => {},
+    arc: (x: number, _y: number, r: number) => track(Math.abs(x) + r),
+    bezierCurveTo: (_x1: number, _y1: number, _x2: number, _y2: number, x: number) => track(x),
+    quadraticCurveTo: (_x1: number, _y1: number, x: number) => track(x),
+    arcTo: (_x1: number, _y1: number, x2: number) => track(x2),
+    rect: (x: number, _y: number, w: number) => {
+      track(x);
+      track(x + w);
+    },
+    ellipse: (x: number, _y: number, radiusX: number) => track(Math.abs(x) + radiusX),
+  };
+  getSymbolFactory(type).draw(context, calculateAreaSize(size, sizeType, type));
+  return halfWidth;
+}
+
 export interface InnerSymbolsProp {
+  /**
+   * The fill of the symbol. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * Set the `color` of the fill object: there is no theme color to fall back to.
+   *
+   * @since 3.11
+   * @example <Symbols fill={{ color: "blue", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
   class?: string;
   type?: SymbolType;
   cx?: number;
@@ -89,7 +133,7 @@ export interface InnerSymbolsProp {
 
 export type SymbolsProps = Omit<
   CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
-  "type" | "class"
+  "type" | "class" | "fill"
 > &
   InnerSymbolsProp;
 
@@ -98,9 +142,23 @@ const registerSymbol = (key: string, factory: D3SymbolType): void => {
 };
 
 /**
- * Renders a symbol from a set of predefined shapes.
+ * The approximate size of a symbol, for the definition of its fill object.
+ * @param size the `size` prop
+ * @param sizeType the `sizeType` prop
  */
-const SymbolsComponent = (props: SymbolsProps): JSX.Element => {
+function getSymbolBounds(size: number | undefined, sizeType: SizeType | undefined) {
+  const actualSize = size ?? 64;
+  // an area of `size` fits roughly in a square of its square root
+  const side = sizeType === "diameter" ? actualSize : Math.sqrt(actualSize);
+  return getShapeBounds(side, side);
+}
+
+/** True if Symbols with these props draws its path: its center and size are numbers (recharts Symbols.tsx). */
+export const isSymbolDrawn = (symbol: Pick<SymbolsProps, "cx" | "cy" | "size">): boolean =>
+  isNumber(symbol.cx) && isNumber(symbol.cy) && isNumber(symbol.size ?? 64);
+
+/** The fill of a symbol, and the path it draws. */
+const createSymbol = (props: SymbolsProps) => {
   const type = (): SymbolType => props.type ?? "circle";
   const size = (): number => props.size ?? 64;
   const sizeType = (): SizeType => props.sizeType ?? "area";
@@ -122,23 +180,59 @@ const SymbolsComponent = (props: SymbolsProps): JSX.Element => {
     return s;
   };
 
+  const fill = useShapeFill(
+    () => props.fill,
+    () => getSymbolBounds(props.size, props.sizeType),
+  );
   const rest = omit(props, "class", "type", "size", "sizeType");
   const passthrough = (): Record<string, unknown> => ({
     ...rest,
+    fill: fill.paint(),
     type: type(),
     size: size(),
     sizeType: sizeType(),
   });
 
+  const Path = (): JSX.Element => (
+    <path
+      {...svgPropertiesAndEvents(passthrough())}
+      class={["recharts-symbols", props.class]}
+      transform={`translate(${props.cx}, ${props.cy})`}
+      d={getPath()}
+    />
+  );
+
+  return { fill, Path };
+};
+
+/**
+ * Renders a symbol from a set of predefined shapes.
+ */
+const SymbolsComponent = (props: SymbolsProps): JSX.Element => {
+  const symbol = createSymbol(props);
   return (
-    <Show when={isNumber(props.cx) && isNumber(props.cy) && isNumber(size())}>
-      <path
-        {...svgPropertiesAndEvents(passthrough())}
-        class={["recharts-symbols", props.class]}
-        transform={`translate(${props.cx}, ${props.cy})`}
-        d={getPath()}
-      />
-    </Show>
+    <>
+      {symbol.fill.renderDefinition()}
+      <Show when={isSymbolDrawn(props)}>
+        <symbol.Path />
+      </Show>
+    </>
+  );
+};
+
+/**
+ * Symbols that the caller has checked with `isSymbolDrawn`. It draws the same elements as `Symbols`,
+ * fixed when it mounts: the path, after the `<defs>` of its fill if the fill is a fill object then. The
+ * caller mounts a new one when the fill changes between a color and a fill object.
+ */
+export const DrawnSymbols = (props: SymbolsProps): JSX.Element => {
+  const symbol = createSymbol(props);
+  const definition = untrack(symbol.fill.hasDefinition) ? <symbol.fill.Definition /> : undefined;
+  return (
+    <>
+      {definition}
+      <symbol.Path />
+    </>
   );
 };
 

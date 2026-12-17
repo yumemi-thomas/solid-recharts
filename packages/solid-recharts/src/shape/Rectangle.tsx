@@ -7,18 +7,21 @@
  * `clsx` → `class={[...]}`; `return null` → `<Show>`; the radius is rendered as
  * a number-or-undefined attribute (overriding the spread).
  *
- * The update-animation path (`isUpdateAnimationActive`) is WIRED: it drives
- * `JavascriptAnimate` with `getTotalLength` + `interpolate` + prev-value closures
- * (Solid's render-prop child is invoked in a tracking JSX scope, so reads inside
- * it track). `isUpdateAnimationActive` defaults to false, so the common path
- * (e.g. Bar's rectangles) stays static — wiring is regression-safe.
+ * The update animation (`isUpdateAnimationActive`) keeps one <path> element for a whole animation,
+ * so hover and focus survive its frames.
  */
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { createEffect, createSignal, Show, omit, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, Show, omit, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
 import type { AnimationDuration } from "../util/types";
 import type { EasingInput } from "../animation/easing";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsOfProps,
+} from "../util/svgPropertiesAndEvents";
 import { round, roundTemplateLiteral } from "../util/round";
 import { interpolate } from "../util/DataUtils";
 import { useAnimationId } from "../util/useAnimationId";
@@ -97,7 +100,17 @@ const getRectanglePath = (
 };
 
 interface RectangleOwnProps {
-  class?: string;
+  /**
+   * The fill of the rectangle. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * Set the `color` of the fill object: there is no theme color to fall back to.
+   *
+   * @since 3.11
+   * @example <Rectangle fill={{ color: "blue", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
+  /** A string, or Solid's structured class value (array / object). */
+  class?: JSX.ClassValue;
   /** The x-coordinate of top left point of the rectangle. @defaultValue 0 */
   x?: number;
   /** The y-coordinate of top left point of the rectangle. @defaultValue 0 */
@@ -120,15 +133,23 @@ interface RectangleOwnProps {
   animationEasing?: EasingInput;
 }
 
+interface RectangleGeometry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: RectRadius;
+}
+
 export type RectangleProps = Omit<
   CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
-  "radius" | "class"
+  "radius" | "class" | "fill"
 > &
   RectangleOwnProps;
 
 /**
  * Renders a rectangle element. Unlike the rect SVG element, this supports rounded
- * corners (and, once the update-animation path lands, animation). Accepts X/Y in
+ * corners and animation. Accepts X/Y in
  * pixels; for data-positioned rectangles use ReferenceArea.
  */
 export const Rectangle = (props: RectangleProps): JSX.Element => {
@@ -138,15 +159,13 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
   const height = (): number => props.height ?? 0;
   const radius = (): RectRadius => props.radius ?? 0;
 
-  const valid = (): boolean =>
-    !(
-      x() !== +x() ||
-      y() !== +y() ||
-      width() !== +width() ||
-      height() !== +height() ||
-      width() === 0 ||
-      height() === 0
-    );
+  const geometry = (): RectangleGeometry => ({
+    x: x(),
+    y: y(),
+    width: width(),
+    height: height(),
+    radius: radius(),
+  });
 
   const isUpdateAnimationActive = (): boolean => props.isUpdateAnimationActive ?? false;
   const isAnimationActive = (): boolean => props.isAnimationActive ?? false;
@@ -154,32 +173,45 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
   const animationEasing = (): EasingInput => props.animationEasing ?? "ease";
   const animationBegin = (): number => props.animationBegin ?? 0;
 
-  const layerClass = (): Array<string | undefined> => ["recharts-rectangle", props.class];
+  const layerClass = (): JSX.ClassValue => ["recharts-rectangle", props.class];
 
   // recharts renders x/y/width/height/radius on the <path> (React allows extra
   // attrs). Solid's PathSVGAttributes is stricter, so route them through the
   // (loosely-typed) svgPropertiesAndEvents spread rather than explicit attrs.
   // `radius` is rendered only when it's a number (array radius → undefined).
-  const rest = omit(props, "class", "style");
-  const basePathProps = (): Record<string, unknown> => ({
-    ...rest,
-    radius: typeof radius() === "number" ? radius() : undefined,
+  const fill = useShapeFill(
+    () => props.fill,
+    () => getShapeBounds(Math.abs(width()), Math.abs(height())),
+  );
+  const rest = omit(props, "class");
+  // The attributes of the props, read once per change: only their SVG, data and event keys, so a
+  // bar's payload and tooltip payload are not copied through the props proxies (F3).
+  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest), {
+    equals: shallowEqual,
+  });
+  const baseAttributes = (): Record<string, unknown> => ({
+    ...restAttributes(),
+    ...svgPropertiesAndEvents({
+      fill: fill.paint(),
+      radius: typeof radius() === "number" ? radius() : undefined,
+    }),
   });
 
   // Animation (update path) state: a ref to read the path length + prev-value
   // closures the animation interpolates from.
   //
   // The ref only captures the element — refs fire before the dynamic `d`
-  // attribute is applied, where getTotalLength() is 0/throws. The measuring
-  // effect below runs after attributes land and re-measures when the geometry
-  // changes.
+  // attribute is applied, where getTotalLength() is 0/throws. The measurement
+  // below runs once the attributes are in place.
   let pathEl: SVGPathElement | undefined;
   const [totalLength, setTotalLength] = createSignal(-1);
   const measurePath = (el: SVGPathElement): void => {
     pathEl = el;
   };
+  // Measured once, after mount, as recharts does (a mount-only effect): a later change of the geometry
+  // keeps the first length, and a path that was not drawn at mount is never measured.
   createEffect(
-    () => ({ x: x(), y: y(), width: width(), height: height(), radius: radius() }),
+    () => undefined,
     () => {
       if (pathEl?.getTotalLength == null) {
         return;
@@ -188,7 +220,7 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
       try {
         len = pathEl.getTotalLength();
       } catch {
-        return; // getTotalLength can throw on detached/empty paths — keep the last value.
+        return; // getTotalLength can throw on detached/empty paths.
       }
       if (len) {
         setTotalLength(len);
@@ -196,107 +228,135 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
     },
   );
 
-  const animationId = useAnimationId(
-    () => ({ x: x(), y: y(), width: width(), height: height(), radius: radius() }),
-    "rectangle-",
-  );
+  // The geometry of the last drawn frame. A new animation starts from it.
+  let previous: Omit<RectangleGeometry, "radius"> = untrack(geometry);
 
-  // Seed prev-values without a tracked top-level read (untrack avoids STRICT_READ).
-  let prevWidth = untrack(width);
-  let prevHeight = untrack(height);
-  let prevX = untrack(x);
-  let prevY = untrack(y);
+  const animatedStyle = (t: number): JSX.CSSProperties => {
+    const length = totalLength();
+    const easing = animationEasing();
+    const to = `${length}px ${length}px`;
+    let dashes: JSX.CSSProperties = { "stroke-dasharray": to };
+    if (isAnimationActive()) {
+      dashes =
+        t > 0
+          ? {
+              "stroke-dasharray": to,
+              transition: getTransitionVal(
+                ["strokeDasharray"],
+                animationDuration(),
+                typeof easing === "string" ? easing : "ease",
+              ),
+            }
+          : { "stroke-dasharray": `0px ${length === -1 ? 1 : length}px` };
+    }
+    // `props.style` may be a string in Solid JSX; only merge object styles.
+    return typeof props.style === "object" && props.style != null
+      ? { ...dashes, ...props.style }
+      : dashes;
+  };
+
+  // Written when the shrink-to-zero animation is over: by then the previous size is zero too,
+  // so `visible` turns false and unmounts the rectangle instead of leaving a zero-size path behind.
+  const [animationEndTick, setAnimationEndTick] = createSignal(0);
+  const handleAnimationEnd = (): void => {
+    if (width() === 0 || height() === 0) {
+      setAnimationEndTick((tick) => tick + 1);
+    }
+  };
+
+  /*
+   * A rectangle with a zero width or height has nothing to paint, so usually we render nothing at all.
+   * The exception is a rectangle that is animating down to zero: bailing out here would unmount it
+   * immediately and the shrinking animation would never run.
+   */
+  const visible = (): boolean => {
+    if (x() !== +x() || y() !== +y() || width() !== +width() || height() !== +height()) {
+      return false;
+    }
+    animationEndTick();
+    const hasZeroDimension = width() === 0 || height() === 0;
+    const wasVisibleBefore = previous.width !== 0 && previous.height !== 0;
+    return !hasZeroDimension || (isUpdateAnimationActive() && wasVisibleBefore);
+  };
 
   const staticPath = (): JSX.Element => (
     <path
-      {...svgPropertiesAndEvents({
-        ...basePathProps(),
-        x: round(x()),
-        y: round(y()),
-        width: round(width()),
-        height: round(height()),
-      })}
+      {...{
+        ...baseAttributes(),
+        ...svgPropertiesAndEvents({
+          x: round(x()),
+          y: round(y()),
+          width: round(width()),
+          height: round(height()),
+        }),
+      }}
       class={layerClass()}
       d={getRectanglePath(x(), y(), width(), height(), radius())}
     />
   );
 
   return (
-    <Show when={valid()}>
-      <Show when={isUpdateAnimationActive()} fallback={staticPath()}>
-        {/* Keyed on animationId: a prop change → new id → this recreates the
-            JavascriptAnimate, restarting the animation from the (updated) prev
-            values to the new ones. This is the Solid equivalent of recharts'
-            `key={animationId}` remount. */}
-        <Show when={animationId()} keyed>
-          {(animId) => (
-            <JavascriptAnimate
-              animationId={animId}
-              canBegin={totalLength() > 0}
-              duration={animationDuration()}
-              easing={animationEasing()}
-              isActive={isUpdateAnimationActive()}
-              begin={animationBegin()}
-            >
-              {(t) => {
-                // The JavascriptAnimate render-prop child is NOT an auto-tracking
-                // scope, so read a per-frame SNAPSHOT via untrack. This is correct:
-                // the engine re-invokes the child each frame, and prop changes restart
-                // it (width → new animationId; totalLength → canBegin), so each
-                // invocation sees fresh values. (untrack also clears STRICT_READ.)
-                const snap = untrack(() => ({
-                  w: width(),
-                  h: height(),
-                  cx: x(),
-                  cy: y(),
-                  r: radius(),
-                  len: totalLength(),
-                  animActive: isAnimationActive(),
-                  dur: animationDuration(),
-                  easing: animationEasing(),
-                }));
-                const currWidth = interpolate(prevWidth, snap.w, t);
-                const currHeight = interpolate(prevHeight, snap.h, t);
-                const currX = interpolate(prevX, snap.cx, t);
-                const currY = interpolate(prevY, snap.cy, t);
-                if (pathEl) {
-                  prevWidth = currWidth;
-                  prevHeight = currHeight;
-                  prevX = currX;
-                  prevY = currY;
-                }
-                const len = snap.len;
-                const from = `0px ${len === -1 ? 1 : len}px`;
-                const to = `${len}px ${len}px`;
-                const transition = getTransitionVal(
-                  ["strokeDasharray"],
-                  snap.dur,
-                  typeof snap.easing === "string" ? snap.easing : "ease",
-                );
-                const dashStyle: JSX.CSSProperties = !snap.animActive
-                  ? { "stroke-dasharray": to }
-                  : t > 0
-                    ? // key order matches recharts' serialized style string
-                      // (`stroke-dasharray: …; transition: …;`).
-                      { "stroke-dasharray": to, transition }
-                    : { "stroke-dasharray": from };
-                // `props.style` may be a string in Solid JSX; only merge object styles.
-                const userStyle: JSX.CSSProperties =
-                  typeof props.style === "object" && props.style != null ? props.style : {};
-                return (
-                  <path
-                    {...svgPropertiesAndEvents(basePathProps())}
-                    ref={measurePath}
-                    class={layerClass()}
-                    d={getRectanglePath(currX, currY, currWidth, currHeight, snap.r)}
-                    style={{ ...dashStyle, ...userStyle }}
-                  />
-                );
-              }}
-            </JavascriptAnimate>
-          )}
+    <>
+      {fill.renderDefinition()}
+      <Show when={visible()}>
+        <Show when={isUpdateAnimationActive()} fallback={staticPath()}>
+          {(_enabled) => {
+            // Bars already interpolate their own geometry. Only subscribe to
+            // geometry for a second animation when the rectangle requests one.
+            const animationId = useAnimationId(geometry, "rectangle-");
+            return (
+              <Show when={animationId()} keyed>
+                {(animId) => {
+                  // The animation goes from the geometry that was on screen when it started.
+                  const target = untrack(geometry);
+                  const start = previous;
+                  return (
+                    <JavascriptAnimate
+                      animationId={animId}
+                      canBegin={totalLength() > 0}
+                      duration={animationDuration()}
+                      easing={animationEasing()}
+                      isActive={isUpdateAnimationActive()}
+                      begin={animationBegin()}
+                      onAnimationEnd={handleAnimationEnd}
+                      renderStable={(time) => {
+                        const path = createMemo(() => {
+                          const t = time();
+                          const current = {
+                            x: interpolate(start.x, target.x, t),
+                            y: interpolate(start.y, target.y, t),
+                            width: interpolate(start.width, target.width, t),
+                            height: interpolate(start.height, target.height, t),
+                          };
+                          if (pathEl) {
+                            previous = current;
+                          }
+                          return getRectanglePath(
+                            current.x,
+                            current.y,
+                            current.width,
+                            current.height,
+                            target.radius,
+                          );
+                        });
+                        return (
+                          <path
+                            {...baseAttributes()}
+                            ref={measurePath}
+                            class={layerClass()}
+                            d={path()}
+                            style={animatedStyle(time())}
+                          />
+                        );
+                      }}
+                    />
+                  );
+                }}
+              </Show>
+            );
+          }}
         </Show>
       </Show>
-    </Show>
+    </>
   );
 };

@@ -53,12 +53,7 @@ describe("state integration", () => {
         <Comp />
       </BarChart>
     ));
-    // PARITY GAP (rendering only — settings publish below is unaffected): recharts always
-    // emits the axis Layer (classed `recharts-xAxis xAxis`), but this port gates the whole
-    // axis Layer on `axisRender()` which is null for an empty (data-less) chart, so no
-    // `.recharts-xAxis` element exists here. We assert the chart surface mounted instead,
-    // then assert the published settings (the actual subject of this test).
-    expect(container.querySelector(".recharts-surface")).toBeVisible();
+    expect(container.querySelector(".xAxis")).toBeVisible();
     const expectedSettings: XAxisSettings = {
       angle: 13,
       minTickGap: 9,
@@ -262,10 +257,8 @@ describe("state integration", () => {
     expect(Object.keys(lastCallArgs2)).toEqual(["2"]);
   });
 
-  // SKIP: reference-stability (`toBe`) + exact call-count assertions are reselect/Redux
-  // specifics that do not translate to Solid's reactive selectors (memory:
-  // test-porting-tier1-tier2-done — reselect toBe-stability tests are N/A).
-  it.skip("should return stable reference when chart re-renders", () => {
+  // The call count is React render counting (N/A); the reference stability is kept.
+  it("should return stable reference when chart re-renders", () => {
     const renderTestCase = createSelectorTestCase((props) => (
       <BarChart width={100} height={100}>
         <XAxis xAxisId="foo" scale="log" type="number" />
@@ -311,7 +304,6 @@ describe("state integration", () => {
 
     rerenderSameComponent();
     expectLastCalledWith(spy, expectedSettings);
-    expect(spy).toHaveBeenCalledTimes(4);
 
     expect(spy.mock.calls[1]![0]).toBe(spy.mock.calls[2]![0]);
   });

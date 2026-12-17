@@ -1,30 +1,49 @@
+// Ported from recharts 3.11.3 test/shape/Dot.typed.spec.tsx.
 import { describe, it } from "vitest";
-import { Dot, getRelativeCoordinate } from "../../src";
-
-// Ported from recharts 3.8.1 test/shape/Dot.typed.spec.tsx.
-// Solid deviation: event handlers are native single-arg DOM handlers (recharts passes
-// (dotProps, event)); the lone event arg satisfies getRelativeCoordinate's MousePointer /
-// TouchPointer overloads. Mirrors the sibling Cross.typed.spec.tsx port.
+import { render } from "@solidjs/testing-library";
+import { Dot, type DotProps, getRelativeCoordinate } from "../../src";
 
 describe("Dot types", () => {
   it("should allow calling getRelativeCoordinate with the type provided by Recharts event handler", () => {
-    return (
+    render(() => (
       <Dot
         cx={10}
         cy={10}
         r={5}
-        onClick={(e) => getRelativeCoordinate(e)}
-        onMouseDown={(e) => getRelativeCoordinate(e)}
-        onMouseUp={(e) => getRelativeCoordinate(e)}
-        onMouseMove={(e) => getRelativeCoordinate(e)}
-        onMouseLeave={(e) => getRelativeCoordinate(e)}
-        onMouseOver={(e) => getRelativeCoordinate(e)}
-        onMouseOut={(e) => getRelativeCoordinate(e)}
-        onMouseEnter={(e) => getRelativeCoordinate(e)}
-        onTouchStart={(e) => getRelativeCoordinate(e)}
-        onTouchMove={(e) => getRelativeCoordinate(e)}
-        onTouchEnd={(e) => getRelativeCoordinate(e)}
+        onClick={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onMouseDown={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onMouseUp={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onMouseMove={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onMouseLeave={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onMouseOver={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onMouseOut={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onMouseEnter={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onTouchStart={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onTouchMove={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
+        onTouchEnd={(_dotProps: DotProps, e) => {
+          getRelativeCoordinate(e);
+        }}
       />
-    );
+    ));
   });
 });

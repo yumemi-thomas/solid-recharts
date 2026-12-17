@@ -8,6 +8,7 @@ import { AxisId } from "../cartesianAxisSlice";
 import { selectChartDataWithIndexesIfNotInPanoramaPosition4 } from "./dataSelectors";
 import { ChartData } from "../chartDataSlice";
 import {
+  selectErrorBarsOfItem,
   selectAxisWithScale,
   selectTicksOfGraphicalItem,
   selectUnfilteredCartesianItems,
@@ -15,6 +16,8 @@ import {
 } from "./axisSelectors";
 import { ScatterSettings } from "../types/ScatterSettings";
 import { GraphicalItemId } from "../graphicalItemsSlice";
+import { selectChartLayout } from "../../context/chartLayoutContext";
+import type { UnthemedColors } from "../../theme/dataEntryStyles";
 
 const selectSynchronisedScatterSettings = (
   state: RechartsRootState,
@@ -32,7 +35,12 @@ export const selectScatterPoints = (
   id: GraphicalItemId,
   isPanorama: boolean,
   cells?: ReadonlyArray<CellProps>,
+  seriesFill?: string,
+  seriesStroke?: string,
+  unthemedColors?: UnthemedColors,
 ): ReadonlyArray<ScatterPointItem> | undefined => {
+  // Computed again when an ErrorBar of the item is added or removed, as in recharts.
+  selectErrorBarsOfItem(state, id);
   const scatterSettings = selectSynchronisedScatterSettings(state, id);
   if (scatterSettings == null) {
     return undefined;
@@ -73,5 +81,9 @@ export const selectScatterPoints = (
     xAxisTicks,
     yAxisTicks,
     cells,
+    layout: selectChartLayout(state),
+    seriesFill,
+    seriesStroke,
+    unthemedColors,
   });
 };

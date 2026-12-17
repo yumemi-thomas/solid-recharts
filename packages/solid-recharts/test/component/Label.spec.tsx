@@ -1,10 +1,22 @@
-// Ported from recharts 3.8.1 test/component/Label.spec.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 test/component/Label.spec.tsx.
 // React-element/cloneElement cases are intentionally left to Label.render.spec.tsx
 // deferrals because Solid has no cloneElement equivalent.
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { Label, Line, LineChart, PieChart, ReferenceLine, Surface, YAxis } from "../../src";
-import type { Props as LabelProps } from "../../src/component/Label";
+import {
+  Label,
+  Line,
+  LineChart,
+  PieChart,
+  PolarRadiusAxis,
+  RadialBar,
+  RadialBarChart,
+  ReferenceLine,
+  Surface,
+  XAxis,
+  YAxis,
+} from "../../src";
+import type { ImplicitLabelType, Props as LabelProps } from "../../src/component/Label";
 import { DefaultZIndexes } from "../../src/zIndex/DefaultZIndexes";
 import { assertNotNull } from "../helper/assertNotNull";
 import { render, screen } from "@solidjs/testing-library";
@@ -602,6 +614,35 @@ describe("<Label />", () => {
     });
   });
 
+  describe("label prop as a number", () => {
+    const getLabelTexts = (container: Element) =>
+      Array.from(container.querySelectorAll(".recharts-label")).map((label) => label.textContent);
+
+    it.each([0, 1])("should render label={%s} on an axis and a ReferenceLine", (value) => {
+      const { container } = render(() => (
+        <LineChart width={400} height={400} data={data}>
+          <YAxis label={value} />
+          <Line dataKey="uv" />
+          <ReferenceLine y={300} label={value} />
+        </LineChart>
+      ));
+
+      expect(getLabelTexts(container)).toEqual([String(value), String(value)]);
+    });
+
+    it.each([false, ""])("should not render label={%j}", (value) => {
+      const { container } = render(() => (
+        <LineChart width={400} height={400} data={data}>
+          <YAxis label={value} />
+          <Line dataKey="uv" />
+          <ReferenceLine y={300} label={value} />
+        </LineChart>
+      ));
+
+      expect(getLabelTexts(container)).toEqual([]);
+    });
+  });
+
   describe("custom label on an axis", () => {
     it("should provide computed x and y coordinates to a custom label element", () => {
       // Element-form `label={<CustomLabel />}` is N/A in Solid (no cloneElement): the same
@@ -687,6 +728,24 @@ describe("<Label />", () => {
     });
   });
 
+  describe("in PolarRadiusAxis", () => {
+    it("should render position=center in the center of the polar chart when cy is set", () => {
+      const { container } = render(() => (
+        <RadialBarChart width={500} height={500} data={data} cy="70%" startAngle={180} endAngle={0}>
+          <RadialBar dataKey="uv" />
+          <PolarRadiusAxis tick={false} axisLine={false}>
+            <Label position="center" value="center label" />
+          </PolarRadiusAxis>
+        </RadialBarChart>
+      ));
+
+      const label = container.querySelector(".recharts-label");
+      assertNotNull(label);
+      expect(label).toHaveAttribute("x", "250");
+      expect(label).toHaveAttribute("y", "350");
+    });
+  });
+
   describe("in LineChart", () => {
     describe("with custom content function", () => {
       it("should pass the correct props to the content function", () => {
@@ -718,5 +777,81 @@ describe("<Label />", () => {
         });
       });
     });
+  });
+});
+
+// Parity: recharts renders every implicit label as the same `<Label key="label-implicit">` element
+// (vendor/recharts-reference/src/component/Label.tsx:629-665), so a changed `label` prop updates the
+// Label in place. Captured from recharts 3.11.3 in Chromium: after a change the children of
+// recharts-zIndex-layer_2000 stay `xAxis-tick-labels, label, yAxis-tick-labels`.
+describe("implicit axis label after a label change", () => {
+  const labelData = [
+    { name: "A", uv: 1 },
+    { name: "B", uv: 2 },
+  ];
+
+  function renderWithLabel(): {
+    order: () => string[];
+    labelText: () => string;
+    setLabel: (label: ImplicitLabelType) => void;
+  } {
+    const [label, setLabel] = createSignal<ImplicitLabelType>("L1");
+    const { container } = render(() => (
+      <LineChart width={300} height={200} data={labelData}>
+        <XAxis dataKey="name" label={label()} />
+        <YAxis />
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    const order = (): string[] =>
+      [...(container.querySelector(".recharts-zIndex-layer_2000")?.children ?? [])].map((el) =>
+        el.classList.contains("recharts-label")
+          ? `label:${el.textContent}`
+          : ((el.getAttribute("class") ?? "").split(" ")[1] ?? ""),
+      );
+    const labelText = (): string =>
+      container.querySelector(".recharts-zIndex-layer_2000 .recharts-label")?.outerHTML ?? "";
+    return { order, labelText, setLabel: (next) => setLabel(() => next) };
+  }
+
+  it("keeps the XAxis label before the YAxis tick labels when the label prop changes", () => {
+    const { order, setLabel } = renderWithLabel();
+    expect(order()).toEqual([
+      "recharts-xAxis-tick-labels",
+      "label:L1",
+      "recharts-yAxis-tick-labels",
+    ]);
+    setLabel({ value: "L2", position: "insideRight" });
+    flush();
+    expect(order()).toEqual([
+      "recharts-xAxis-tick-labels",
+      "label:L2",
+      "recharts-yAxis-tick-labels",
+    ]);
+  });
+
+  it("keeps the XAxis label in place when only its text changes", () => {
+    const { order, setLabel } = renderWithLabel();
+    setLabel("L2");
+    flush();
+    expect(order()).toEqual([
+      "recharts-xAxis-tick-labels",
+      "label:L2",
+      "recharts-yAxis-tick-labels",
+    ]);
+  });
+
+  it("drops the props of an object label when it becomes a string again", () => {
+    const fresh = renderWithLabel();
+    fresh.setLabel("L3");
+    flush();
+    const { labelText, setLabel } = renderWithLabel();
+    setLabel({ value: "L2", position: "insideRight", fill: "red" });
+    flush();
+    setLabel("L3");
+    flush();
+    expect(fresh.labelText()).toContain(">L3<");
+    expect(labelText()).toBe(fresh.labelText());
   });
 });

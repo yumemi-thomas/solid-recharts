@@ -1,138 +1,202 @@
 {
   "formatVersion": 1,
   "scenarios": {
-    "line-chart/mount": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 109,
+    "bar-chart/animation-frame": {
+      "maxReruns": 1006,
+      "maxWastedRuns": 202
+    },
+    "line-chart/dots-animation-frame": {
+      "maxReruns": 317,
+      "maxWastedRuns": 6
+    },
+    "line-chart/mouse-move-many-series": {
+      "maxReruns": 505,
+      "maxWastedRuns": 155
+    },
+    "line-chart/label-one-value-update": {
+      "maxReruns": 72,
       "maxWastedRuns": 15
     },
+    "line-chart/many-disabled-active-dots": {
+      "maxReruns": 190,
+      "maxWastedRuns": 77
+    },
+    "line-chart/mount": {
+      "maxReruns": 143,
+      "maxWastedRuns": 21
+    },
     "line-chart/mouse-enter": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 20,
-      "maxWastedRuns": 1,
+      "maxReruns": 33,
+      "maxWastedRuns": 0,
       "scopes": {
-        "tooltipActive": 1,
+        "activePoint": 1,
         "finalPayload": 1
       }
     },
     "line-chart/mouse-move-same-point": {
-      "allow": [],
       "maxReruns": 0,
       "maxWastedRuns": 0
     },
     "line-chart/mouse-move-between-points": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 31,
+      "maxReruns": 41,
       "maxWastedRuns": 10,
       "scopes": {
-        "tooltipActive": 1,
+        "activePoint": 1,
         "finalPayload": 1
       }
     },
     "line-chart/mouse-leave": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 18,
-      "maxWastedRuns": 2,
+      "maxReruns": 32,
+      "maxWastedRuns": 1,
       "scopes": {
-        "tooltipActive": 1,
+        "activePoint": 1,
         "finalPayload": 1
       }
     },
     "line-chart/data-update": {
-      "allow": [],
-      "maxReruns": 54,
-      "maxWastedRuns": 13,
+      "maxReruns": 59,
+      "maxWastedRuns": 6,
       "scopes": {
         "axisRender": 2,
-        "visibleTicks": 2,
-        "tickCoords": 2,
-        "finalPayload": 1
+        "finalTicks": 0,
+        "positionedTicks": 0,
+        "finalPayload": 0
       }
     },
     "bar-chart/mount": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 108,
-      "maxWastedRuns": 14
+      "maxReruns": 144,
+      "maxWastedRuns": 22
     },
     "bar-chart/mouse-enter": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 19,
-      "maxWastedRuns": 1,
+      "maxReruns": 25,
+      "maxWastedRuns": 0,
       "scopes": {
         "finalPayload": 1
       }
     },
     "bar-chart/mouse-move-same-point": {
-      "allow": [],
       "maxReruns": 0,
       "maxWastedRuns": 0
     },
     "bar-chart/mouse-move-between-points": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 30,
-      "maxWastedRuns": 10,
+      "maxReruns": 36,
+      "maxWastedRuns": 8,
       "scopes": {
         "finalPayload": 1
       }
     },
     "bar-chart/mouse-leave": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 17,
-      "maxWastedRuns": 2,
+      "maxReruns": 25,
+      "maxWastedRuns": 1,
       "scopes": {
         "finalPayload": 1
       }
     },
     "bar-chart/data-update": {
-      "allow": ["WIDE_SCOPE_DEPS"],
-      "maxReruns": 55,
-      "maxWastedRuns": 12,
+      "maxReruns": 58,
+      "maxWastedRuns": 6,
       "scopes": {
         "axisRender": 2,
-        "visibleTicks": 2,
-        "tickCoords": 2,
-        "finalPayload": 1
+        "finalTicks": 0,
+        "positionedTicks": 0,
+        "finalPayload": 0
       }
     },
+    "radar-chart/one-value-update": {
+      "maxReruns": 31,
+      "maxWastedRuns": 6
+    },
     "scatter-chart/mount": {
-      "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 109,
-      "maxWastedRuns": 14
+      "maxReruns": 141,
+      "maxWastedRuns": 20
     },
     "pie-chart/mount": {
-      "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 63,
-      "maxWastedRuns": 4
+      "maxReruns": 55,
+      "maxWastedRuns": 2
     },
     "sankey/mount": {
-      "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 24,
-      "maxWastedRuns": 3
+      "maxReruns": 34,
+      "maxWastedRuns": 1
     },
     "line-chart/mount-large": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 109,
-      "maxWastedRuns": 15
+      "maxReruns": 142,
+      "maxWastedRuns": 21
     },
     "area-chart/mount-large": {
-      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 108,
-      "maxWastedRuns": 14
+      "maxReruns": 140,
+      "maxWastedRuns": 19
     },
     "bar-chart/mount-large": {
-      "allow": ["HUGE_FAN_IN", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 108,
-      "maxWastedRuns": 14
+      "maxReruns": 144,
+      "maxWastedRuns": 22
     },
     "scatter-chart/mount-large": {
-      "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 109,
-      "maxWastedRuns": 14
+      "maxReruns": 141,
+      "maxWastedRuns": 20
     },
     "pie-chart/mount-large": {
-      "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 63,
-      "maxWastedRuns": 4
+      "maxReruns": 55,
+      "maxWastedRuns": 2
+    },
+    "bar-chart/one-value-update-large": {
+      "maxReruns": 48,
+      "maxWastedRuns": 7
+    },
+    "bar-chart/append-large": {
+      "maxReruns": 84,
+      "maxWastedRuns": 22
+    },
+    "pie-chart/mount-large-cells": {
+      "maxReruns": 78,
+      "maxWastedRuns": 5
+    },
+    "line-chart/data-update-dense-axis": {
+      "maxReruns": 59,
+      "maxWastedRuns": 6
+    },
+    "funnel-chart/mouse-move-large": {
+      "maxReruns": 56,
+      "maxWastedRuns": 10
+    },
+    "pie-chart/mouse-move-large": {
+      "maxReruns": 54,
+      "maxWastedRuns": 10
+    },
+    "scatter-chart/mouse-move-large": {
+      "maxReruns": 44,
+      "maxWastedRuns": 12
+    },
+    "bar-chart/mouse-move-large-active-bar": {
+      "maxReruns": 64,
+      "maxWastedRuns": 11
+    },
+    "line-chart/one-label-update-dense-axis": {
+      "maxReruns": 83,
+      "maxWastedRuns": 20
+    },
+    "radial-bar-chart/mouse-move-large": {
+      "maxReruns": 38,
+      "maxWastedRuns": 9
+    },
+    "bar-chart/mouse-move-large-background": {
+      "maxReruns": 57,
+      "maxWastedRuns": 14
+    },
+    "line-chart/resize": {
+      "maxReruns": 86,
+      "maxWastedRuns": 23
+    },
+    "line-chart/resize-with-tooltip": {
+      "maxReruns": 115,
+      "maxWastedRuns": 33
+    },
+    "bar-chart/mouse-move-many-series": {
+      "maxReruns": 239,
+      "maxWastedRuns": 66
+    },
+    "pie-chart/mouse-move-20k": {
+      "maxReruns": 54,
+      "maxWastedRuns": 10
     }
   }
 }

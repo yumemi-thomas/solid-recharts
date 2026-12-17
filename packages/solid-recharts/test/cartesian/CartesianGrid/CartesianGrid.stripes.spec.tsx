@@ -25,7 +25,9 @@ function fillOpacityOf(elements: NodeListOf<Element>): ReadonlyArray<string | nu
 describe("CartesianGrid stripes", () => {
   it("do not take fillOpacity from the theme, only the background does", () => {
     const { container } = render(() => (
-      <RechartsThemeProvider value={{ grid: { fill: "lime", fillOpacity: 0.5 } }}>
+      <RechartsThemeProvider
+        value={{ graphicalItems: [], grid: { fill: "lime", fillOpacity: 0.5 } }}
+      >
         <MyChart>
           <CartesianGrid horizontalFill={["red", "blue"]} verticalFill={["green", "yellow"]} />
         </MyChart>
@@ -52,7 +54,9 @@ describe("CartesianGrid stripes", () => {
 
   it("follow the fillOpacity prop, which wins over the theme on the background too", () => {
     const { container } = render(() => (
-      <RechartsThemeProvider value={{ grid: { fill: "lime", fillOpacity: 0.1 } }}>
+      <RechartsThemeProvider
+        value={{ graphicalItems: [], grid: { fill: "lime", fillOpacity: 0.1 } }}
+      >
         <MyChart>
           <CartesianGrid
             fillOpacity={0.9}

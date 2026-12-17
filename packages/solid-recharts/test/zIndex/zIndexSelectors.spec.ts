@@ -70,7 +70,7 @@ describe("zIndexSelectors", () => {
       const store = createRechartsStore();
 
       expect(selectAllRegisteredZIndexes(store.state)).toEqual([
-        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
 
       store.actions.zIndex.registerZIndexPortal({ zIndex: 2 });
@@ -79,20 +79,20 @@ describe("zIndexSelectors", () => {
       flush();
 
       expect(selectAllRegisteredZIndexes(store.state)).toEqual([
-        -100, -50, -3, 1, 2, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, -3, 1, 2, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
 
       store.actions.zIndex.unregisterZIndexPortal({ zIndex: 1 });
       flush();
       expect(selectAllRegisteredZIndexes(store.state)).toEqual([
-        -100, -50, -3, 2, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, -3, 2, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
 
       store.actions.zIndex.unregisterZIndexPortal({ zIndex: -3 });
       store.actions.zIndex.unregisterZIndexPortal({ zIndex: 2 });
       flush();
       expect(selectAllRegisteredZIndexes(store.state)).toEqual([
-        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
     });
 
@@ -114,7 +114,7 @@ describe("zIndexSelectors", () => {
       const thirdSelection = selectAllRegisteredZIndexes(store.state);
       expect(thirdSelection).not.toBe(firstSelection);
       expect(thirdSelection).toEqual([
-        -100, -50, 5, 10, 15, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 5, 10, 15, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
 
       const element1 = document.createElement("div");
@@ -141,14 +141,14 @@ describe("zIndexSelectors", () => {
       flush();
       const firstSelection = selectAllRegisteredZIndexes(store.state);
       expect(firstSelection).toEqual([
-        -100, -50, 50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
 
       store.actions.zIndex.registerZIndexPortal({ zIndex: 50 });
       flush();
       const secondSelection = selectAllRegisteredZIndexes(store.state);
       expect(secondSelection).toEqual([
-        -100, -50, 50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
       expect(secondSelection).toBe(firstSelection);
     });
@@ -158,7 +158,7 @@ describe("zIndexSelectors", () => {
 
       const initialSelection = selectAllRegisteredZIndexes(store.state);
       expect(initialSelection).toEqual([
-        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
 
       const element = document.createElement("div");
@@ -166,7 +166,7 @@ describe("zIndexSelectors", () => {
       flush();
       const afterRegister = selectAllRegisteredZIndexes(store.state);
       expect(afterRegister).toEqual([
-        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
       expect(afterRegister).toBe(initialSelection);
 
@@ -174,7 +174,7 @@ describe("zIndexSelectors", () => {
       flush();
       const afterUnregister = selectAllRegisteredZIndexes(store.state);
       expect(afterUnregister).toEqual([
-        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 2000,
+        -100, -50, 100, 200, 300, 400, 500, 600, 1000, 1100, 1200, 1900, 2000,
       ]);
       expect(afterUnregister).toBe(initialSelection);
     });

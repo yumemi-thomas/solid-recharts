@@ -1,42 +1,27 @@
-// Ported from recharts 3.8.1 src/polar/Pie.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/polar/Pie.tsx.
 //
-// MINIMAL PORT — renders one <Sector> per data slice with byte-identical
-// geometry. `computePieSectors` is the pure sector-geometry function, ported
-// faithfully (sum>0 branch, minAngle redistribution, paddingAngle). It is
-// consumed by `pieSelectors.selectPieSectors`.
-//
-// Solid deviations: `resolveDefaultProps`→`merge`; effect-dispatch registration
-// (RegisterGraphicalItemId + SetPolarGraphicalItem) → `createEffect`/`onCleanup`
-// pushing PieSettings into the graphicalItems slice (matched by id); the
-// `@ts-expect-error`-laden unknown-data spreads are replaced with typed coercion
-// (no `any`/`as`).
-//
-// Tooltip-entry + legend-payload registration + per-sector item-hover dispatch
-// are WIRED (item-type tooltip). selectPieLegend drives the (sector-independent)
-// legend so it renders even when every value is 0.
-// WIRED: labels + labelLine (function/object/boolean forms; default text+connector),
-// `<Label>` children (position=center incl. dx/dy via the polar Label path),
-// activeShape / inactiveShape (function + object + boolean forms, via <Shape> keyed
-// off the active-tooltip index/dataKey/graphical-item id, with `recharts-active-shape`),
-// the function-form custom `shape` render prop, the full external event surface
-// (onClick/onMouse*/onTouch*, called `(sector, index, event)`), per-sector
-// data-attrs + tabIndex, the empty-data render gate (root `.recharts-pie` always
-// rendered), and onAnimationStart/End callbacks.
-// Cells ARE wired: a <Cell> child (or a data-row `fill`/`stroke`) overrides the
-// per-slice fill/stroke/class; with no `data` prop the <Cell> rows become the data.
-// PERMANENT-N/A (by design, NOT deferred): element-form shape/activeShape/
-// inactiveShape/label (Solid has no cloneElement — use the function form).
-// zIndex relayering IS wired: the whole `.recharts-pie` root Layer is wrapped in
-// <ZIndexLayer> (default DefaultZIndexes.area = 100) when it has sectors, matching
-// recharts (the empty/hidden root Layer stays inline, mounting no portal).
-// DEFERRED: `maxRadius`/`cornerRadius` rounding edge cases, float-precise per-frame
-// animation angle matrices.
-import { createEffect, createMemo, createSignal, For, merge, Show, untrack } from "solid-js";
+// Solid deviations:
+//  - Registration goes through `store.actions.*.register*` (state/registry.ts) instead of effect-dispatch components.
+//  - Element-form shape / activeShape / inactiveShape / label / labelLine are N/A: Solid has no cloneElement.
+//    The function, object and boolean forms are supported.
+//  - The root Layer always renders, but the zIndex portal mounts only when there are sectors.
+//  - The animation starts from the sectors of the selector, not from the themed ones, so a theme change
+//    repaints the sectors in place.
+//  - Without data, the <Cell> rows become the data. Solid finds them only by creating the children.
+import { shallowEqual } from "../util/ShallowEqual";
+import { type Accessor, createMemo, createSignal, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
+import {
+  useActiveTooltipDataKeySelector,
+  useActiveTooltipGraphicalItemIdSelector,
+  useActiveTooltipIndexSelector,
+} from "../state/sharedSelectors";
+import { createSelection } from "../util/createSelection";
 import { useUniqueId } from "../util/useUniqueId";
 import {
   AnimatedItems,
+  type AnimatedItemsFrame,
   type AnimationInterpolateFn,
   useAnimationCallbacks,
 } from "../animation/AnimatedItems";
@@ -47,23 +32,67 @@ import type { EasingInput } from "../animation/easing";
 import type { AnimationDuration, PolarLayout } from "../util/types";
 import { Layer } from "../container/Layer";
 import { Sector } from "../shape/Sector";
-import { Text } from "../component/Text";
+import { Curve } from "../shape/Curve";
+import { isRenderableText, Text, type TextBackgroundProps } from "../component/Text";
+import {
+  type LabelListPropsWithPosition,
+  LabelListFromLabelProp,
+  PolarLabelListContextProvider,
+  type PolarLabelListEntry,
+} from "../component/LabelList";
+import type { LegendPayload } from "../component/DefaultLegendContent";
+import type { RechartsFill } from "../fill/RechartsFill";
+import {
+  FillObjectDefinition,
+  getEntryFillId,
+  getFillUrl,
+  getIndexedEntryFillObject,
+  readEntryFill,
+  splitFill,
+  useThemeFillObjects,
+} from "../fill/fillDefinitions";
+import { getActiveStyleOverrides } from "../theme/activeStyles";
+import { getOwnStyles, hasOwnColors, withoutColors } from "../theme/dataEntryStyles";
+import {
+  applyLabelTheme,
+  DataLabelColorsContextProvider,
+  DataLabelThemeContextProvider,
+  filledShapeLabelColors,
+  useDataLabelThemeResolver,
+  useIndexedLabelThemeResolver,
+} from "../theme/labelTheme";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import {
+  type ColorGraphicalItemStyle,
+  type ColorStyles2D,
+  getColorGraphicalItems,
+} from "../theme/themeFill";
+import {
+  type CamelSvgProps,
+  isDataAttribute,
+  isSvgElementPropKey,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+  svgPropertiesNoEventsKeepCase,
+} from "../util/svgPropertiesNoEvents";
+import { resolvePartialDefaultProps } from "../util/resolveDefaultProps";
 import { Shape } from "../util/ActiveShapeUtils";
 import type { ActiveShape, ShapeAnimationProps } from "../util/types";
-import { CellReader, type CellProps } from "../component/Cell";
+import { CellReader, cellListsAreEqual, type CellProps } from "../component/Cell";
 import { selectPieSectors, selectPieLegend } from "../state/selectors/pieSelectors";
-import {
-  selectActiveTooltipIndex,
-  selectActiveTooltipDataKey,
-  selectActiveTooltipGraphicalItemId,
-} from "../state/selectors/tooltipSelectors";
+import {} from "../state/selectors/tooltipSelectors";
 import {
   DATA_ITEM_INDEX_ATTRIBUTE_NAME,
   DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME,
 } from "../util/Constants";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import type { Formatter } from "../component/DefaultTooltipContent";
-import { SetLegendPayload } from "../state/SetLegendPayload";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import {
+  createMouseBoundary,
+  createMouseBoundaryGroup,
+  withMouseBoundary,
+} from "../util/mouseBoundary";
+import { SetPolarLegendPayload } from "../state/SetLegendPayload";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import {
   useMouseClickItemDispatch,
@@ -81,7 +110,6 @@ import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 import { getMaxRadius, polarToCartesian } from "../util/PolarUtils";
 import { getPercentValue, interpolate, isNumber, isNumOrStr, mathSign } from "../util/DataUtils";
 import { getValueByDataKey } from "../util/ChartUtils";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 import { PolarLabelContextProvider } from "../component/Label";
 
@@ -94,10 +122,10 @@ export type PieCoordinate = {
 };
 
 /**
- * One computed pie slice. Carries the sector geometry plus the data needed for
- * tooltips/labels (the label/tooltip consumers are deferred in the minimal port).
+ * One computed pie slice: the presentation props of the Pie, the fields of the data row and its <Cell>,
+ * and the sector geometry.
  */
-export interface PieSectorDataItem extends PieCoordinate {
+export interface PieSectorDataItem extends PieCoordinate, ColorStyles2D {
   startAngle: number;
   endAngle: number;
   midAngle: number;
@@ -109,12 +137,9 @@ export interface PieSectorDataItem extends PieCoordinate {
   value: number;
   dataKey: DataKey<unknown> | undefined;
   payload: unknown;
-  fill: string;
-  stroke: string | undefined;
-  /** Per-slice strokeWidth from the data row / a matching <Cell> (if any). */
-  strokeWidth: number | string | undefined;
+  style?: JSX.CSSProperties;
   /** Per-slice class from a matching <Cell> (if any). */
-  class: string | undefined;
+  class?: string;
   tooltipPayload: TooltipPayload;
   tooltipPosition: Coordinate;
 }
@@ -138,13 +163,24 @@ export type PieLabelRenderProps = PieSectorDataItem & {
   textAnchor: string;
   x: number;
   y: number;
+  /**
+   * Draws a background behind each label, same as the `background` prop of {@link Label}.
+   */
+  background?: boolean | TextBackgroundProps;
+  /** Distance of the label from the sector. @defaultValue 20 */
+  offsetRadius?: number;
 };
 
-// Element-form label/labelLine (a pre-built JSX element) is PERMANENT-N/A — Solid
-// has no cloneElement to inject computed props. The boolean/object/function forms
-// ARE supported (and cover the ported tests).
+/**
+ * The `label` prop in Pie accepts a variety of alternatives:
+ * - `true` renders the default labels;
+ * - an object with a `position` becomes the props of a <LabelList>;
+ * - an object without a `position` styles the default labels outside of the sectors, which support a `labelLine`;
+ * - a function is called once for each label.
+ */
 export type PieLabel =
   | boolean
+  | LabelListPropsWithPosition
   | Partial<PieLabelRenderProps>
   | ((props: PieLabelRenderProps) => JSX.Element | string | number);
 
@@ -174,12 +210,12 @@ const parseCoordinateOfPie = (
   dataPoint: unknown,
 ): PieCoordinate => {
   const { top, left, width, height } = offset;
-  const maxPieRadius = getMaxRadius(width, height);
+  const maxPieRadius = pieSettings.maxRadius ?? getMaxRadius(width, height);
   const cx = left + getPercentValue(pieSettings.cx, width, width / 2);
   const cy = top + getPercentValue(pieSettings.cy, height, height / 2);
   const innerRadius = getPercentValue(pieSettings.innerRadius, maxPieRadius, 0);
   const outerRadius = getOuterRadius(dataPoint, pieSettings.outerRadius, maxPieRadius);
-  const maxRadius = pieSettings.maxRadius || Math.sqrt(width * width + height * height) / 2;
+  const maxRadius = pieSettings.maxRadius ?? Math.sqrt(width * width + height * height) / 2;
 
   return { cx, cy, innerRadius, outerRadius, maxRadius };
 };
@@ -190,6 +226,11 @@ const parseDeltaAngle = (startAngle: number, endAngle: number): number => {
 
   return sign * deltaAngle;
 };
+
+/** A missing value takes no space and no padding, same as zero. */
+function isNonZeroNumber(value: unknown): value is number {
+  return isNumber(value) && value !== 0;
+}
 
 export function computePieSectors({
   pieSettings,
@@ -207,11 +248,14 @@ export function computePieSectors({
   const minAngle = Math.abs(pieSettings.minAngle);
   const deltaAngle = parseDeltaAngle(startAngle, endAngle);
   const absDeltaAngle = Math.abs(deltaAngle);
-  const paddingAngle = displayedData.length <= 1 ? 0 : (pieSettings.paddingAngle ?? 0);
-
-  const notZeroItemCount = displayedData.filter(
-    (entry) => getValueByDataKey(entry, dataKey, 0) !== 0,
+  const notZeroItemCount = displayedData.filter((entry) =>
+    isNonZeroNumber(getValueByDataKey(entry, dataKey, 0)),
   ).length;
+  const paddingAngle = notZeroItemCount <= 1 ? 0 : (pieSettings.paddingAngle ?? 0);
+
+  const firstNonZeroIndex = displayedData.findIndex((entry) =>
+    isNonZeroNumber(getValueByDataKey(entry, dataKey, 0)),
+  );
   const totalPaddingAngle =
     (absDeltaAngle >= 360 ? notZeroItemCount : notZeroItemCount - 1) * paddingAngle;
 
@@ -228,7 +272,7 @@ export function computePieSectors({
     displayedData.some((entry) => {
       const val: unknown = getValueByDataKey(entry, dataKey, 0);
       const percent = (isNumber(val) ? val : 0) / sum;
-      return val !== 0 && percent * absDeltaAngle < minAngle;
+      return isNonZeroNumber(val) && percent * absDeltaAngle < minAngle;
     });
   const effectiveMinAngle = needsMinAngleAdjustment ? minAngle : 0;
 
@@ -250,33 +294,30 @@ export function computePieSectors({
     // <Cell> props win over the raw data row (recharts merges cells[i].props
     // onto the entry); both can supply fill/stroke/class.
     const entryWithCellInfo = { ...toRecord(entry), ...toRecord(cells?.[i]) };
-    const sectorColor =
-      typeof entryWithCellInfo.fill === "string" ? entryWithCellInfo.fill : pieSettings.fill;
-    const sectorStroke =
-      typeof entryWithCellInfo.stroke === "string" ? entryWithCellInfo.stroke : pieSettings.stroke;
-    // PieSettings carries no strokeWidth (the presentationProps-reduced deviation,
-    // see PieSettings.ts) — the component-level strokeWidth is applied at render.
-    const sectorStrokeWidth =
-      typeof entryWithCellInfo.strokeWidth === "number" ||
-      typeof entryWithCellInfo.strokeWidth === "string"
-        ? entryWithCellInfo.strokeWidth
-        : undefined;
-    const sectorClass =
-      typeof entryWithCellInfo.class === "string" ? entryWithCellInfo.class : undefined;
+    // `id` from a data entry is never spread on rendered elements to avoid duplicate DOM ids.
+    // The raw entry, id included, stays available through `payload`.
+    const entryWithoutId = { ...entryWithCellInfo };
+    delete entryWithoutId.id;
+    const entryFill = readEntryFill(entryWithCellInfo);
+    const sectorColor = entryFill.color ?? pieSettings.fill;
+
+    // Leading zero values take no space, so the first visible sector gets no padding in front of it.
+    const isFirstAfterLeadingZeros = i > 0 && i === firstNonZeroIndex;
+    const hasPadding = isNonZeroNumber(valRaw) && !isFirstAfterLeadingZeros;
 
     let tempStartAngle: number;
     if (i) {
       // prev is defined for i > 0.
       tempStartAngle =
-        (prev?.endAngle ?? startAngle) +
-        mathSign(deltaAngle) * paddingAngle * (valRaw !== 0 ? 1 : 0);
+        (prev?.endAngle ?? startAngle) + mathSign(deltaAngle) * paddingAngle * (hasPadding ? 1 : 0);
     } else {
       tempStartAngle = startAngle;
     }
 
     const tempEndAngle =
       tempStartAngle +
-      mathSign(deltaAngle) * ((valRaw !== 0 ? effectiveMinAngle : 0) + percent * realTotalAngle);
+      mathSign(deltaAngle) *
+        ((isNonZeroNumber(valRaw) ? effectiveMinAngle : 0) + percent * realTotalAngle);
     const midAngle = (tempStartAngle + tempEndAngle) / 2;
     const middleRadius = (coordinate.innerRadius + coordinate.outerRadius) / 2;
 
@@ -295,12 +336,7 @@ export function computePieSectors({
     const tooltipPosition = polarToCartesian(coordinate.cx, coordinate.cy, middleRadius, midAngle);
 
     const sector: PieSectorDataItem = {
-      // recharts spreads the raw data row (entryWithCellInfo) into the sector so
-      // arbitrary per-row fields (e.g. amt/pv/uv) surface on the item passed to
-      // event handlers and labels. The geometry (coordinate) and computed fields
-      // below intentionally win over any same-named raw field.
-      ...entryWithCellInfo,
-      ...coordinate,
+      ...pieSettings.presentationProps,
       percent,
       cornerRadius: typeof cornerRadius === "string" ? parseFloat(cornerRadius) : cornerRadius,
       name,
@@ -308,16 +344,16 @@ export function computePieSectors({
       midAngle,
       middleRadius,
       tooltipPosition,
+      ...entryWithoutId,
+      // a fill object from the data paints the sector later; the sector itself keeps its base color
+      ...(entryFill.fillObject == null ? undefined : { fill: sectorColor }),
+      ...coordinate,
       value: val,
       dataKey,
       startAngle: tempStartAngle,
       endAngle: tempEndAngle,
       payload: entryWithCellInfo,
-      paddingAngle: valRaw !== 0 ? mathSign(deltaAngle) * paddingAngle : 0,
-      fill: sectorColor,
-      stroke: sectorStroke,
-      strokeWidth: sectorStrokeWidth,
-      class: sectorClass,
+      paddingAngle: hasPadding ? mathSign(deltaAngle) * paddingAngle : 0,
     };
     prev = sector;
     return sector;
@@ -346,9 +382,17 @@ export const defaultPieAnimateItems: AnimationInterpolateFn<PieSectorDataItem, P
 
   items.forEach((item, index) => {
     if (item.status === "removed") return;
-    const paddingAngle = index > 0 ? (item.next.paddingAngle ?? 0) : 0;
 
     if (item.status === "matched") {
+      // The padding itself can change (a value that crosses zero loses it), so it follows the arc angle.
+      const paddingAngle =
+        index > 0
+          ? interpolate(
+              item.prev.paddingAngle ?? 0,
+              item.next.paddingAngle ?? 0,
+              animationElapsedTime,
+            )
+          : 0;
       const angle = interpolate(
         item.prev.endAngle - item.prev.startAngle,
         item.next.endAngle - item.next.startAngle,
@@ -363,6 +407,7 @@ export const defaultPieAnimateItems: AnimationInterpolateFn<PieSectorDataItem, P
       curAngle = latest.endAngle;
     } else {
       // added
+      const paddingAngle = index > 0 ? (item.next.paddingAngle ?? 0) : 0;
       const deltaAngle = interpolate(
         0,
         item.next.endAngle - item.next.startAngle,
@@ -380,7 +425,26 @@ export const defaultPieAnimateItems: AnimationInterpolateFn<PieSectorDataItem, P
   return stepData;
 };
 
-export interface PieProps<DataPointType = Record<string, unknown>, DataValueType = unknown> {
+// SVG presentation props that the Pie passes to every sector, minus the ones it redeclares below.
+type PieSvgAttributes = Omit<
+  CamelSvgProps<JSX.SVGAttributes<SVGElement>>,
+  | `on${string}`
+  | "children"
+  | "class"
+  | "fill"
+  | "id"
+  | "stroke"
+  | "strokeWidth"
+  | "style"
+  | "ref"
+  | keyof ColorStyles2D
+>;
+
+/** Pie passes these to the tooltip handlers, so `adaptEventsOfChild` must leave them out. */
+const itemDispatchEvents: ReadonlyArray<string> = ["onMouseEnter", "onMouseLeave", "onClick"];
+
+export interface PieProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
+  extends PieSvgAttributes, Omit<ColorStyles2D, "fill">, ItemEventHandlers<PieSectorDataItem> {
   cx?: number | string;
   cy?: number | string;
   startAngle?: number;
@@ -393,9 +457,15 @@ export interface PieProps<DataPointType = Record<string, unknown>, DataValueType
   dataKey?: DataKey<DataPointType, DataValueType>;
   nameKey?: DataKey<DataPointType>;
   name?: string | number;
-  fill?: string;
-  stroke?: string;
-  strokeWidth?: number | string;
+  /**
+   * The fill of the sectors. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. A `fill` in the data, or on a `Cell`, wins over it.
+   *
+   * @since 3.11 accepts a fill object
+   * @defaultValue #808080, or the color of each sector from the theme
+   */
+  fill?: string | RechartsFill;
+  style?: JSX.CSSProperties;
   legendType?: LegendType;
   tooltipType?: TooltipType;
   /** Formats this Pie's tooltip value; takes precedence over the Tooltip-level `formatter`. */
@@ -405,8 +475,8 @@ export interface PieProps<DataPointType = Record<string, unknown>, DataValueType
   hide?: boolean;
   /**
    * Custom sector shape (function form): called per slice with its computed
-   * geometry + payload, its return replaces the default <Sector>. (recharts also
-   * accepts an element / activeShape — those forms are deferred, see header.)
+   * geometry + payload, its return replaces the default <Sector>.
+   * The element form is N/A, see header.
    */
   shape?: ActiveShape<PieSectorShapeProps, SVGPathElement>;
   /**
@@ -482,43 +552,54 @@ const getClassFromOption = (option: unknown): string | undefined => {
   return undefined;
 };
 
-/** Renders the connector line for one label (element / function / object / default Curve). */
-function renderLabelLineItem(
-  option: PieLabelLine,
-  lineProps: {
-    points: ReadonlyArray<Coordinate>;
-    stroke: string | undefined;
-    [k: string]: unknown;
-  },
-): JSX.Element {
-  if (typeof option === "function") {
-    return option(lineProps);
-  }
-  const cls = ["recharts-pie-label-line", getClassFromOption(option)]
-    .filter((c): c is string => Boolean(c))
-    .join(" ");
-  // The connector is a straight 2-point line; render a plain <path> (recharts uses
-  // a linear <Curve>, but Curve reads chart-layout context which would trip a
-  // STRICT_READ inside the label <For>).
-  const [p0, p1] = lineProps.points;
-  const d = p0 != null && p1 != null ? `M${p0.x},${p0.y}L${p1.x},${p1.y}` : "";
-  return <path class={cls} fill="none" stroke={lineProps.stroke} d={d} />;
-}
-
 const isTextAnchor = (v: string): v is "start" | "middle" | "end" | "inherit" =>
   v === "start" || v === "middle" || v === "end" || v === "inherit";
 
-/** The object-form props of a label/labelLine option (`{}` for boolean/function). */
-const optionProps = (option: unknown): Record<string, unknown> =>
-  typeof option === "object" && option != null ? { ...option } : {};
+/**
+ * Properties needed by custom label renderers that happen to share their names with SVG
+ * attributes. Everything else that is a valid SVG property must not leak from a data entry
+ * onto the label line or the label text: labels keep the entry color only.
+ * https://github.com/recharts/recharts/issues/7974
+ */
+const LABEL_GEOMETRY_PROP_KEYS: ReadonlySet<string> = new Set(["cx", "cy", "r", "name"]);
 
-/** Numeric `offsetRadius` from an object-form label option, else the default 20. */
-const getOffsetRadius = (option: unknown): number => {
-  const props = optionProps(option);
-  return typeof props.offsetRadius === "number" ? props.offsetRadius : 20;
+function filterEntryPropsForLabels(entry: PieSectorDataItem): PieSectorDataItem {
+  const result = { ...entry };
+  for (const key of Object.keys(result)) {
+    const isStyle = key === "class" || isSvgElementPropKey(key) || isDataAttribute(key);
+    if (isStyle && !LABEL_GEOMETRY_PROP_KEYS.has(key)) {
+      Reflect.deleteProperty(result, key);
+    }
+  }
+  return result;
+}
+
+function isLabelListLabel(label: PieLabel | undefined): label is LabelListPropsWithPosition {
+  return typeof label === "object" && label != null && "position" in label;
+}
+
+/**
+ * Returns the props of the default Pie label, if the `label` prop sets them as an object.
+ */
+function getPieLabelObject(label: PieLabel | undefined): Partial<PieLabelRenderProps> | undefined {
+  return typeof label === "object" && label != null && !isLabelListLabel(label) ? label : undefined;
+}
+
+type PieLabelLineProps = {
+  points: ReadonlyArray<Coordinate>;
+  fill: string;
+  stroke: string | undefined;
+  index: number;
 };
 
-/** Renders one label (function/element/object/default Text). */
+function renderLabelLineItem(option: PieLabelLine, lineProps: PieLabelLineProps): JSX.Element {
+  if (typeof option === "function") {
+    return option(lineProps);
+  }
+  const cls = ["recharts-pie-label-line", getClassFromOption(option)].filter(Boolean).join(" ");
+  return <Curve {...lineProps} type="linear" class={cls} />;
+}
+
 function renderLabelItem(
   option: PieLabel,
   labelProps: PieLabelRenderProps,
@@ -527,31 +608,223 @@ function renderLabelItem(
   let label: unknown = value;
   if (typeof option === "function") {
     const rendered = option(labelProps);
-    // A function returning an element renders that element directly.
-    if (rendered != null && typeof rendered === "object") {
+    if (!isRenderableText(rendered)) {
       return rendered;
     }
     label = rendered;
   }
-  const cls = ["recharts-pie-label-text", getClassFromOption(option)]
-    .filter((c): c is string => Boolean(c))
-    .join(" ");
-  const text = typeof label === "string" || typeof label === "number" ? label : undefined;
-  const fill = typeof labelProps.fill === "string" ? labelProps.fill : undefined;
-  const textAnchor = isTextAnchor(labelProps.textAnchor) ? labelProps.textAnchor : "middle";
+  const cls = ["recharts-pie-label-text", getClassFromOption(option)].filter(Boolean).join(" ");
   return (
     <Text
-      x={labelProps.x}
-      y={labelProps.y}
-      stroke="none"
-      fill={fill}
-      textAnchor={textAnchor}
-      verticalAnchor="middle"
+      {...labelProps}
+      alignmentBaseline="middle"
+      textAnchor={isTextAnchor(labelProps.textAnchor) ? labelProps.textAnchor : undefined}
       class={cls}
     >
-      {text}
+      {isRenderableText(label) ? label : undefined}
     </Text>
   );
+}
+
+function PieLabelItem(props: {
+  entry: PieSectorDataItem;
+  index: number;
+  presentationProps: Record<string, unknown>;
+  label: PieLabel;
+  labelLine: PieLabelLine;
+  dataKey: DataKey<unknown> | undefined;
+}): JSX.Element {
+  const resolveLabelTheme = useDataLabelThemeResolver();
+  const labelObject = (): Partial<PieLabelRenderProps> | undefined =>
+    getPieLabelObject(props.label);
+  const midAngle = (): number => (props.entry.startAngle + props.entry.endAngle) / 2;
+  const endPoint = (): Coordinate =>
+    polarToCartesian(
+      props.entry.cx,
+      props.entry.cy,
+      props.entry.outerRadius + (labelObject()?.offsetRadius || 20),
+      midAngle(),
+    );
+
+  const labelProps = createMemo<PieLabelRenderProps>(() => {
+    const end = endPoint();
+    const ownProps: PieLabelRenderProps = {
+      ...props.presentationProps,
+      ...filterEntryPropsForLabels(props.entry),
+      fill: props.entry.fill,
+      stroke: "none",
+      ...svgPropertiesNoEventsFromUnknownKeepCase(props.label),
+      index: props.index,
+      textAnchor: getTextAnchor(end.x, props.entry.cx),
+      x: end.x,
+      y: end.y,
+    };
+    const themedLabelProps = applyLabelTheme(
+      resolveLabelTheme?.(props.index),
+      {
+        fill: labelObject()?.fill,
+        style: labelObject()?.style ?? ownProps.style,
+        background: labelObject()?.background,
+      },
+      ownProps.fill,
+    );
+    return { ...ownProps, ...themedLabelProps };
+  });
+
+  const lineProps = createMemo<PieLabelLineProps>(() => ({
+    ...props.presentationProps,
+    ...filterEntryPropsForLabels(props.entry),
+    fill: "none",
+    stroke: props.entry.fill,
+    ...svgPropertiesNoEventsFromUnknownKeepCase(props.labelLine),
+    index: props.index,
+    points: [
+      polarToCartesian(props.entry.cx, props.entry.cy, props.entry.outerRadius, midAngle()),
+      endPoint(),
+    ],
+  }));
+
+  return (
+    <Layer>
+      {props.labelLine ? renderLabelLineItem(props.labelLine, lineProps()) : null}
+      {renderLabelItem(
+        props.label,
+        labelProps(),
+        getValueByDataKey(props.entry.payload, props.dataKey, props.entry.value),
+      )}
+    </Layer>
+  );
+}
+
+/** A sector label, keyed as recharts keys it: by the angles of the sector and its index. */
+type PieLabelRow = { key: string; entry: PieSectorDataItem; index: number };
+
+function PieLabels(props: {
+  sectors: ReadonlyArray<PieSectorDataItem>;
+  presentationProps: Record<string, unknown>;
+  label: PieLabel;
+  labelLine: PieLabelLine;
+  dataKey: DataKey<unknown> | undefined;
+}): JSX.Element {
+  const rows = createMemo<ReadonlyArray<PieLabelRow>>(() =>
+    props.sectors.map((entry, index) => ({
+      key: `label-${entry.startAngle}-${entry.endAngle}-${entry.midAngle}-${index}`,
+      entry,
+      index,
+    })),
+  );
+  /*
+   * recharts renders each label in its own ZIndexLayer, in the label layer (Pie.tsx:912-926). The labels
+   * of the Pie share one ZIndexLayer here, which puts them in the label layer in the same order, and each
+   * label is its `<g>`. A label whose sector changes angles mounts anew, as its key changes in recharts.
+   */
+  return (
+    <Layer class="recharts-pie-labels">
+      <ZIndexLayer zIndex={DefaultZIndexes.label}>
+        <For each={rows()} keyed={(row) => row.key}>
+          {(row) => (
+            <PieLabelItem
+              entry={row().entry}
+              index={row().index}
+              presentationProps={props.presentationProps}
+              label={props.label}
+              labelLine={props.labelLine}
+              dataKey={props.dataKey}
+            />
+          )}
+        </For>
+      </ZIndexLayer>
+    </Layer>
+  );
+}
+
+const NO_GRAPHICAL_ITEMS: ReadonlyArray<ColorGraphicalItemStyle> = [];
+
+/**
+ * Resolves the styles of a single sector when a theme is present.
+ * Returns undefined without a theme, in which case the legacy styles apply.
+ *
+ * The legacy default fill and stroke of the Pie are never part of the result,
+ * because they never apply together with a theme.
+ *
+ * @param payload the data entry, merged with the props of its Cell
+ * @param index index of the sector
+ * @param graphicalItems graphical item styles from the theme
+ * @param explicitStyleProps style props that the user set on the Pie, before applying defaults
+ */
+function getThemedPieStyles(
+  payload: unknown,
+  index: number,
+  graphicalItems: ReadonlyArray<ColorGraphicalItemStyle>,
+  explicitStyleProps: ColorStyles2D,
+): ColorStyles2D | undefined {
+  const graphicalItemStyle = graphicalItems[index % graphicalItems.length];
+  if (graphicalItemStyle == null) {
+    return undefined;
+  }
+  // A fill object in the data entry counts by its color only, so one without a color keeps the theme colors
+  const entryStyles: ColorStyles2D = { ...toRecord(payload), fill: readEntryFill(payload).color };
+
+  // The data entry wins over the Pie props, and both win over the theme.
+  const ownStyles = { ...getOwnStyles(explicitStyleProps), ...getOwnStyles(entryStyles) };
+  /*
+   * If the data entry (or its Cell), or the Pie itself, brings its own colors,
+   * the sector drops the theme fill and stroke together, so that the colors never mix.
+   * Styles without a color of their own merge with the theme field by field.
+   */
+  const hasExplicitColors = hasOwnColors(entryStyles) || hasOwnColors(explicitStyleProps);
+  return {
+    fill: hasExplicitColors ? ownStyles.fill : graphicalItemStyle.fill,
+    fillOpacity: ownStyles.fillOpacity ?? graphicalItemStyle.fillOpacity,
+    stroke: hasExplicitColors ? ownStyles.stroke : graphicalItemStyle.stroke,
+    strokeOpacity: ownStyles.strokeOpacity ?? graphicalItemStyle.strokeOpacity,
+    strokeWidth: ownStyles.strokeWidth ?? graphicalItemStyle.strokeWidth,
+    strokeDasharray: ownStyles.strokeDasharray ?? graphicalItemStyle.strokeDasharray,
+  };
+}
+
+/**
+ * Legend and Tooltip show a single color for each sector.
+ * Pie sectors are primarily filled, so the fill wins. A sector that has no fill shows its stroke instead.
+ */
+function getPieEntryColor(styles: ColorStyles2D): string | undefined {
+  return styles.fill && styles.fill !== "none" ? styles.fill : styles.stroke;
+}
+
+function getThemedPieSector(
+  sector: PieSectorDataItem,
+  index: number,
+  graphicalItems: ReadonlyArray<ColorGraphicalItemStyle>,
+  explicitStyleProps: ColorStyles2D,
+): PieSectorDataItem {
+  const styles = getThemedPieStyles(sector.payload, index, graphicalItems, explicitStyleProps);
+  if (styles == null) {
+    return sector;
+  }
+  return {
+    ...sector,
+    ...styles,
+    tooltipPayload: sector.tooltipPayload.map((item) => ({
+      ...item,
+      color: getPieEntryColor(styles),
+      fill: styles.fill,
+    })),
+  };
+}
+
+/** What a sector draws, without its active state. */
+type PieSectorRow = ShapeAnimationProps & {
+  entry: PieSectorDataItem;
+  index: number;
+  fill: string | undefined;
+};
+
+/** An `activeShape` object can set a static fill, and the Tooltip shows it. */
+function getActiveShapeFill(activeShape: PieShape | undefined): string | undefined {
+  if (activeShape == null || typeof activeShape !== "object") {
+    return undefined;
+  }
+  return typeof activeShape.fill === "string" ? activeShape.fill : undefined;
 }
 
 export const pieDefaultProps = {
@@ -568,11 +841,14 @@ export const pieDefaultProps = {
   fill: "#808080",
   hide: false,
   innerRadius: 0,
+  label: false,
+  labelLine: true,
   legendType: "rect",
   minAngle: 0,
   nameKey: "name",
   outerRadius: "80%",
   paddingAngle: 0,
+  rootTabIndex: 0,
   startAngle: 0,
   stroke: "#fff",
   zIndex: DefaultZIndexes.area,
@@ -590,7 +866,7 @@ function PieChildren(props: {
   firstSector: PieSectorDataItem | undefined;
   startAngle: number;
   endAngle: number;
-  onCells: (cells: ReadonlyArray<CellProps>) => void;
+  onCells: (cells: Accessor<ReadonlyArray<CellProps>>) => void;
   children: JSX.Element;
 }): JSX.Element {
   return (
@@ -612,11 +888,65 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   props: PieProps<DataPointType, DataValueType>,
 ): JSX.Element {
   const store = useAppStore();
-  const merged = merge(pieDefaultProps, props);
+  // From here on, `fill` is the base color; the fill object is read from `props`.
+  const fillColor = (): string | undefined => splitFill(props.fill).color;
+  const pieFillObject = (): RechartsFill | undefined => splitFill(props.fill).fillObject;
+  const explicitStyleProps: ColorStyles2D = {
+    get fill() {
+      return fillColor();
+    },
+    get fillOpacity() {
+      return props.fillOpacity;
+    },
+    get stroke() {
+      return props.stroke;
+    },
+    get strokeOpacity() {
+      return props.strokeOpacity;
+    },
+    get strokeWidth() {
+      return props.strokeWidth;
+    },
+    get strokeDasharray() {
+      return props.strokeDasharray;
+    },
+  };
+  // `merge` alone lets an explicit `undefined` win over a default.
+  const resolved = resolvePartialDefaultProps<object>(props, pieDefaultProps);
+  const merged = merge(pieDefaultProps, omit(props, "fill"), resolved, {
+    get fill(): string {
+      return fillColor() ?? pieDefaultProps.fill;
+    },
+  });
   const id = useUniqueId("recharts-pie", () => props.id);
+  const propsWithoutId = omit(merged, "id", "children");
+  const presentationProps = createMemo(() => svgPropertiesNoEventsKeepCase({ ...propsWithoutId }), {
+    equals: shallowEqual,
+  });
+  // As in recharts, the sectors get the class of the Pie, unless their data entry or Cell has its own.
+  const sectorPresentationProps = createMemo(
+    () =>
+      merged.class == null ? presentationProps() : { ...presentationProps(), class: merged.class },
+    { equals: shallowEqual },
+  );
+
+  const theme = useRechartsTheme();
+  const graphicalItems = (): ReadonlyArray<ColorGraphicalItemStyle> =>
+    getColorGraphicalItems(theme()?.graphicalItems) ?? NO_GRAPHICAL_ITEMS;
+  const themeFillObjects = useThemeFillObjects();
+  // The legacy default fill and stroke never apply together with a theme, and that is true in the Tooltip too.
+  const isThemed = (): boolean => graphicalItems().length > 0;
+  const themedStyleProps = (): ColorStyles2D => (isThemed() ? explicitStyleProps : merged);
+  // The theme active colors go with the theme colors, so a Pie with its own colors drops them in the active state too.
+  const indexedActiveStyles = createMemo(() => {
+    const hasExplicitColors = hasOwnColors(explicitStyleProps);
+    return graphicalItems().map((style) =>
+      hasExplicitColors ? withoutColors(style.active) : style.active,
+    );
+  });
 
   if (store != null) {
-    registerInStore<PieSettings>(
+    store.actions.graphicalItems.registerPolarGraphicalItem(
       () => ({
         id,
         type: "pie",
@@ -630,7 +960,6 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
         tooltipType: merged.tooltipType,
         legendType: merged.legendType,
         fill: merged.fill,
-        stroke: merged.stroke,
         cx: merged.cx,
         cy: merged.cy,
         startAngle: merged.startAngle,
@@ -641,78 +970,127 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
         outerRadius: merged.outerRadius,
         cornerRadius: merged.cornerRadius,
         maxRadius: merged.maxRadius,
+        presentationProps: sectorPresentationProps(),
       }),
       {
-        add: (next) => store.actions.graphicalItems.addPolarGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replacePolarGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removePolarGraphicalItem(prev),
+        id,
+        get dataKey() {
+          return merged.dataKey;
+        },
+        get angleAxisId() {
+          return merged.angleAxisId ?? 0;
+        },
+        get radiusAxisId() {
+          return merged.radiusAxisId ?? 0;
+        },
       },
     );
   }
 
-  // Per-slice <Cell> overrides are registered while children render under the
-  // Pie's own polar label context. `ownedWrite` is narrowly scoped to this
-  // internal child-registration channel.
-  const [cells, setCells] = createSignal<ReadonlyArray<CellProps>>([], { ownedWrite: true });
-  let lastCells: ReadonlyArray<CellProps> = [];
-  const cellPropsAreEqual = (left: CellProps, right: CellProps): boolean => {
-    const leftEntries = Object.entries(left);
-    const rightEntries = Object.entries(right);
-    return (
-      leftEntries.length === rightEntries.length &&
-      leftEntries.every(
-        ([key, value]) => Object.hasOwn(right, key) && Object.is(value, Reflect.get(right, key)),
-      )
-    );
-  };
-  const updateCells = (next: ReadonlyArray<CellProps>): void => {
-    if (
-      next.length === lastCells.length &&
-      next.every((cell, index) => {
-        const previous = lastCells[index];
-        return previous != null && cellPropsAreEqual(cell, previous);
-      })
-    ) {
-      return;
+  // Per-slice <Cell> overrides are collected while the children render under the Pie's own polar
+  // label context (CellReader), which hands over an accessor of their props. `ownedWrite` is narrowly
+  // scoped to this internal child-registration channel. Until the children have been read once, the
+  // cells are unknown: the sectors are not drawn before then (see `cellsCollected` below), as
+  // recharts reads the cells before it computes the sectors (src/polar/Pie.tsx:627, 1119).
+  const [cellsSource, setCellsSource] = createSignal<
+    { cells: Accessor<ReadonlyArray<CellProps>> } | undefined
+  >(undefined, { ownedWrite: true });
+  // Without children there are no cells to wait for (`in` does not evaluate the children).
+  const hasChildren = (): boolean => "children" in props;
+  const cellsCollected = (): boolean => !hasChildren() || cellsSource() != null;
+  const cells = createMemo(() => cellsSource()?.cells() ?? [], { equals: cellListsAreEqual });
+  const updateCells = (next: Accessor<ReadonlyArray<CellProps>>): void => {
+    if (hasChildren()) {
+      setCellsSource({ cells: next });
     }
-    lastCells = next;
-    setCells(next);
   };
   const sectors = useAppSelector((state) => selectPieSectors(state, id, cells()));
+  const themedSectors = createMemo<ReadonlyArray<PieSectorDataItem>>(() =>
+    (sectors() ?? []).map((sector, index) =>
+      getThemedPieSector(sector, index, graphicalItems(), explicitStyleProps),
+    ),
+  );
+  const sectorFillObjects = createMemo<ReadonlyArray<RechartsFill | undefined>>(
+    () =>
+      themedSectors().map((sector, index) =>
+        getIndexedEntryFillObject(
+          sector.payload,
+          index,
+          pieFillObject(),
+          themeFillObjects(),
+          hasOwnColors(explicitStyleProps),
+        ),
+      ),
+    { equals: shallowEqual },
+  );
 
   // Layer takes a single class string (user-class forwarding parity with clsx).
   const layerClass = (): string =>
     ["recharts-pie", merged.class].filter((c): c is string => Boolean(c)).join(" ");
 
   // Item-type tooltip: one payload per sector, positioned at the sector's middle.
-  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => ({
-    dataDefinedOnItem: sectors()?.map((s) => s.tooltipPayload),
-    getPosition: (index) => sectors()?.[Number(index)]?.tooltipPosition,
-    settings: {
-      stroke: merged.stroke,
-      strokeWidth: merged.strokeWidth,
-      fill: merged.fill,
-      dataKey: merged.dataKey,
-      nameKey: merged.nameKey,
-      name: getTooltipNameProp(merged.name, merged.dataKey),
-      hide: merged.hide,
-      type: merged.tooltipType,
-      color: merged.fill,
-      unit: "",
-      formatter: merged.formatter,
-      graphicalItemId: id,
-    },
-  }));
+  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => {
+    const activeShapeFill = getActiveShapeFill(merged.activeShape);
+    const styles = themedStyleProps();
+    return {
+      dataDefinedOnItem: themedSectors().map((sector) =>
+        activeShapeFill == null
+          ? sector.tooltipPayload
+          : sector.tooltipPayload.map((item) => ({
+              ...item,
+              color: activeShapeFill,
+              fill: activeShapeFill,
+            })),
+      ),
+      getPosition: (index) => themedSectors()[Number(index)]?.tooltipPosition,
+      settings: {
+        stroke: styles.stroke,
+        strokeWidth: styles.strokeWidth,
+        fill: styles.fill,
+        dataKey: merged.dataKey,
+        nameKey: merged.nameKey,
+        name: getTooltipNameProp(merged.name, merged.dataKey),
+        hide: merged.hide,
+        type: merged.tooltipType,
+        color: styles.fill,
+        unit: "",
+        formatter: merged.formatter,
+        graphicalItemId: id,
+      },
+    };
+  });
 
   // Legend: one entry per displayed-data row (selectPieLegend) — independent of
   // the sectors, so it still renders when every value is zero (sum<=0 → no sectors).
-  const legendPayload = useAppSelector((state) => selectPieLegend(state, id, cells()) ?? []);
+  const legendEntries = useAppSelector((state) => selectPieLegend(state, id, cells()));
+  const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() =>
+    (legendEntries() ?? []).map((entry, index) => {
+      const payloadWithCell = { ...entry.payload, ...toRecord(cells()[index]) };
+      const fill = getIndexedEntryFillObject(
+        payloadWithCell,
+        index,
+        pieFillObject(),
+        themeFillObjects(),
+        hasOwnColors(explicitStyleProps),
+      );
+      const styles = getThemedPieStyles(
+        payloadWithCell,
+        index,
+        graphicalItems(),
+        explicitStyleProps,
+      );
+      if (styles == null) {
+        return fill == null ? entry : { ...entry, fill };
+      }
+      return { ...entry, color: getPieEntryColor(styles), fill };
+    }),
+  );
 
   // Active-sector tracking (hover/touch/keyboard) drives activeShape/inactiveShape.
-  const activeIndex = useAppSelector(selectActiveTooltipIndex);
-  const activeDataKey = useAppSelector(selectActiveTooltipDataKey);
-  const activeGraphicalItemId = useAppSelector(selectActiveTooltipGraphicalItemId);
+  const activeIndex = useActiveTooltipIndexSelector();
+  const selected = createSelection(activeIndex);
+  const activeDataKey = useActiveTooltipDataKeySelector();
+  const activeGraphicalItemId = useActiveTooltipGraphicalItemIdSelector();
 
   // Per-sector item-hover dispatch, chained with the user handlers (data, index, event).
   // Getter args: the hooks read handler/dataKey at event time (fresh, never stale).
@@ -722,29 +1100,12 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     id,
   );
   const onItemLeave = useMouseLeaveItemDispatch<PieSectorDataItem>(() => props.onMouseLeave);
+  const itemBoundaries = createMouseBoundaryGroup();
   const onItemClick = useMouseClickItemDispatch<PieSectorDataItem>(
     () => props.onClick,
     () => merged.dataKey,
     id,
   );
-
-  // Plain per-sector handlers (no tooltip dispatch) forwarded to the wrapping Layer.
-  const fwdMouse =
-    (
-      handler: ((data: PieSectorDataItem, index: number, e: MouseEvent) => void) | undefined,
-      entry: PieSectorDataItem,
-      index: number,
-    ) =>
-    (event: MouseEvent): void =>
-      handler?.(entry, index, event);
-  const fwdTouch =
-    (
-      handler: ((data: PieSectorDataItem, index: number, e: TouchEvent) => void) | undefined,
-      entry: PieSectorDataItem,
-      index: number,
-    ) =>
-    (event: TouchEvent): void =>
-      handler?.(entry, index, event);
 
   // Enter / re-animation: the sectors grow from their start angle, driven by the
   // new v3.9 engine via <AnimatedItems>. `previousSectorsRef` holds the latest
@@ -756,18 +1117,6 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   const previousSectorsRef: MutableRef<ReadonlyArray<PieSectorDataItem> | null | undefined> = {
     current: null,
   };
-  // recharts parity (Pie.tsx PieImpl: `if (hide || sectors == null) previousSectorsRef.current
-  // = null`): while hidden or without sectors, drop the previous-frame snapshot so a Pie that
-  // re-appears re-runs the ENTER animation from a collapsed state instead of resuming the
-  // tween from the last visible (mid-progress) frame. Plain-ref write (no reactive graph).
-  createEffect(
-    () => merged.hide || sectors() == null,
-    (shouldReset) => {
-      if (shouldReset) {
-        previousSectorsRef.current = null;
-      }
-    },
-  );
   const polarLayout = usePolarChartLayout();
 
   // Tracks animation in-progress (gates the labels). ownedWrite: handleAnimationEnd
@@ -778,63 +1127,152 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     () => props.onAnimationEnd?.(),
   );
 
-  const rootTabIndex = (): number => merged.rootTabIndex ?? 0;
+  const resolveLabelTheme = useIndexedLabelThemeResolver(graphicalItems);
+  const labelListEntries = createMemo<ReadonlyArray<PolarLabelListEntry> | undefined>(
+    () =>
+      isAnimating()
+        ? undefined
+        : themedSectors().map((entry) => ({
+            value: entry.value,
+            payload: entry.payload,
+            clockWise: false,
+            parentViewBox: undefined,
+            viewBox: {
+              cx: entry.cx,
+              cy: entry.cy,
+              innerRadius: entry.innerRadius,
+              outerRadius: entry.outerRadius,
+              startAngle: entry.startAngle,
+              endAngle: entry.endAngle,
+              clockWise: false,
+            },
+            fill: entry.fill,
+          })),
+    { lazy: true },
+  );
 
+  const hasSelection = createMemo(() => Boolean(activeIndex()), { lazy: true });
   const isSectorActive = (index: number): boolean => {
-    const ai = activeIndex();
+    const ai = selected[index];
     return (
-      String(index) === ai &&
+      ai === true &&
       (activeDataKey() == null || merged.dataKey === activeDataKey()) &&
       (activeGraphicalItemId() == null || activeGraphicalItemId() === id)
     );
   };
 
-  const showLabels = (): boolean => !isAnimating();
-
-  const renderLabels = (secs: ReadonlyArray<PieSectorDataItem>): JSX.Element => {
-    // Capture reactive props ONCE here (this fn runs inside a tracking scope);
-    // the <For> child below must not read reactive values directly (STRICT_READ).
-    const label = merged.label;
-    if (!label) {
-      return null;
-    }
-    const labelLine = merged.labelLine ?? true;
-    const offsetRadius = getOffsetRadius(label);
-    // Recharts builds the labels with a plain `.map` over the (static) sectors —
-    // do the same here (no <For>): each entry is a plain object cloned from the
-    // sector, so the rendered <Text>/<path> read only plain values.
-    const labels = secs.map((src, i) => {
-      const entry = { ...src };
-      const midAngle = (entry.startAngle + entry.endAngle) / 2;
-      const endPoint = polarToCartesian(
-        entry.cx,
-        entry.cy,
-        entry.outerRadius + offsetRadius,
-        midAngle,
-      );
-      const labelProps: PieLabelRenderProps = {
-        ...entry,
-        stroke: "none",
-        ...(typeof label !== "function" ? optionProps(label) : {}),
-        index: i,
-        textAnchor: getTextAnchor(endPoint.x, entry.cx),
-        x: endPoint.x,
-        y: endPoint.y,
-      };
-      const lineProps = {
-        stroke: entry.fill,
-        ...(typeof labelLine !== "function" ? optionProps(labelLine) : {}),
-        points: [polarToCartesian(entry.cx, entry.cy, entry.outerRadius, midAngle), endPoint],
-      };
-      return (
-        <Layer>
-          {labelLine ? renderLabelLineItem(labelLine, lineProps) : null}
-          {/* The fallback label text (when `label` is `true`) is the slice value. */}
-          {renderLabelItem(label, labelProps, entry.value)}
-        </Layer>
+  // What recharts' `PieSectors` computes for each sector in its render (Pie.tsx:949-1058), in one memo per
+  // frame: each sector reads only its own. A fully collapsed sector renders only if it is the only one, so
+  // the first entrance frame is empty; filtered here, and not with a <Show> per sector.
+  const createSectorRows = (
+    frame: Accessor<AnimatedItemsFrame<PieSectorDataItem>>,
+  ): Accessor<ReadonlyArray<PieSectorRow>> =>
+    createMemo(() => {
+      const { items, animationElapsedTime, isEntrance } = frame();
+      const animating = isAnimating() || animationElapsedTime < 1;
+      const fillObjects = sectorFillObjects();
+      return items.flatMap((entry, index) =>
+        entry.startAngle !== 0 || entry.endAngle !== 0 || items.length === 1
+          ? [
+              {
+                entry,
+                index,
+                fill:
+                  fillObjects[index] == null ? entry.fill : getFillUrl(getEntryFillId(id, index)),
+                animationElapsedTime,
+                isAnimating: animating,
+                isEntrance,
+              },
+            ]
+          : [],
       );
     });
-    return <Layer class="recharts-pie-labels">{labels}</Layer>;
+
+  // Keyed by its index, so the index of a sector does not change.
+  const PieSector = (sector: { row: PieSectorRow }): JSX.Element => {
+    const index = untrack(() => sector.row.index);
+    const entry = (): PieSectorDataItem => sector.row.entry;
+    const isActive = createMemo(() => isSectorActive(index));
+    /*
+     * Same as `activeBar` in Bar: `activeShape={true}` renders the `shape`,
+     * so a custom `shape` renders the active sector too, and it decides on its own how the active state looks like.
+     */
+    const activeOption = (): PieShape | undefined => {
+      const activeShape = merged.activeShape;
+      if (!isActive() || !activeShape) {
+        return undefined;
+      }
+      return activeShape === true ? (merged.shape ?? true) : activeShape;
+    };
+    const inactiveOption = (): PieShape | undefined =>
+      merged.inactiveShape != null && activeOption() == null && hasSelection()
+        ? merged.inactiveShape
+        : undefined;
+    const option = createMemo(
+      (): PieShape | undefined => activeOption() ?? inactiveOption() ?? merged.shape,
+    );
+
+    const shapeProps = createMemo<PieSectorShapeProps>(() => {
+      const { animationElapsedTime, isAnimating: animating, isEntrance, fill } = sector.row;
+      const sectorProps: PieSectorShapeProps = {
+        ...entry(),
+        fill,
+        tabIndex: -1,
+        index,
+        isActive: isActive(),
+        animationElapsedTime,
+        isAnimating: animating,
+        isEntrance,
+        [DATA_ITEM_INDEX_ATTRIBUTE_NAME]: index,
+        [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: id,
+      };
+      /*
+       * The theme active styles only apply to the default sector, or to an `activeShape` object on top of it.
+       * A custom `shape` or `activeShape` function receives none of them,
+       * and neither does the deprecated `inactiveShape` when it renders the active sector.
+       */
+      if (!isActive() || inactiveOption() != null) {
+        return sectorProps;
+      }
+      const current = option();
+      const activeStyles = indexedActiveStyles();
+      return {
+        ...sectorProps,
+        ...getActiveStyleOverrides(
+          current == null || current === Sector ? true : current,
+          activeStyles[index % activeStyles.length],
+          entry().payload,
+        ),
+      };
+    });
+
+    const boundary = createMouseBoundary(
+      (event: MouseEvent) => onItemEnter(entry(), index)(event),
+      (event: MouseEvent) => onItemLeave(entry(), index)(event),
+      itemBoundaries,
+    );
+    const events = createMemo(() =>
+      withMouseBoundary(
+        adaptEventsOfChild(props, entry, () => index, itemDispatchEvents),
+        boundary,
+      ),
+    );
+
+    return (
+      // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
+      <g
+        tabindex={-1}
+        class="recharts-layer recharts-pie-sector"
+        {...events()}
+        onClick={onItemClick(entry(), index)}
+      >
+        <Shape<PieSectorShapeProps, SVGPathElement>
+          option={option()}
+          DefaultShape={Sector}
+          shapeProps={shapeProps()}
+        />
+      </g>
+    );
   };
 
   // recharts always renders the root <Layer class="recharts-pie"> (with rootTabIndex)
@@ -852,11 +1290,11 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   return (
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-      <SetLegendPayload id={id} legendPayload={legendPayload() ?? []} />
+      <SetPolarLegendPayload id={id} legendPayload={legendPayload()} />
       <Show
         when={!merged.hide && polarLayout() ? sectors() : undefined}
         fallback={
-          <Layer tabIndex={rootTabIndex()} class={layerClass()}>
+          <Layer tabIndex={merged.rootTabIndex} class={layerClass()}>
             <Show when={!merged.hide && merged.data == null}>
               <PieChildren
                 firstSector={undefined}
@@ -872,105 +1310,85 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
       >
         {(secs) => (
           <ZIndexLayer zIndex={merged.zIndex}>
-            <Layer tabIndex={rootTabIndex()} class={layerClass()}>
-              <AnimatedItems
-                animationInput={secs()}
-                animationIdPrefix="recharts-pie-"
-                items={secs()}
-                previousItemsRef={previousSectorsRef}
-                isAnimationActive={merged.isAnimationActive}
-                animationBegin={merged.animationBegin}
-                animationDuration={merged.animationDuration}
-                animationEasing={merged.animationEasing}
-                onAnimationStart={handleAnimationStart}
-                onAnimationEnd={handleAnimationEnd}
-                animationInterpolateFn={merged.animationInterpolateFn}
-                animationMatchBy={merged.animationMatchBy}
-                layout={untrack(() => polarLayout()) ?? "centric"}
-              >
-                {(frame, animationElapsedTime, isEntrance) => (
-                  <Layer>
-                    <For each={frame}>
-                      {(entry, i) => {
-                        // recharts skips fully-collapsed sectors (start === end
-                        // === 0) unless it is the only one — the first entrance
-                        // frame renders no sectors at all (reference Pie L722).
-                        if (entry.startAngle === 0 && entry.endAngle === 0 && frame.length !== 1) {
-                          return null;
-                        }
-                        const isActive = (): boolean => isSectorActive(i());
-                        const hasActive = (): boolean => {
-                          const ai = activeIndex();
-                          return ai != null && ai !== "";
-                        };
-                        const sectorOption = ():
-                          | ActiveShape<PieSectorShapeProps, SVGPathElement>
-                          | undefined => {
-                          if (isActive()) {
-                            return merged.activeShape;
-                          }
-                          if (hasActive()) {
-                            return merged.inactiveShape;
-                          }
-                          return undefined;
-                        };
-                        const shapeProps = (): PieSectorShapeProps => ({
-                          ...entry,
-                          // Entry-level (data row / <Cell>) strokeWidth wins over
-                          // the component prop, mirroring the reference's
-                          // presentationProps-then-entry spread order.
-                          strokeWidth: entry.strokeWidth ?? merged.strokeWidth,
-                          cornerRadius: entry.cornerRadius ?? 0,
-                          index: i(),
-                          isActive: isActive(),
-                          tabIndex: -1,
-                          // v3.9 ShapeAnimationProps forwarded into the function-form
-                          // shape: the AnimatedItems frame's elapsed-time + entrance
-                          // flag, and isAnimating combined per upstream (still true
-                          // until the settled t=1 frame).
-                          animationElapsedTime,
-                          isAnimating: isAnimating() || animationElapsedTime < 1,
-                          isEntrance,
-                          [DATA_ITEM_INDEX_ATTRIBUTE_NAME]: i(),
-                          [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: id,
-                        });
-                        return (
-                          <Layer
-                            tabIndex={-1}
-                            class="recharts-pie-sector"
-                            onMouseEnter={onItemEnter(entry, i())}
-                            onMouseLeave={onItemLeave(entry, i())}
-                            onClick={onItemClick(entry, i())}
-                            onMouseDown={fwdMouse(props.onMouseDown, entry, i())}
-                            onMouseUp={fwdMouse(props.onMouseUp, entry, i())}
-                            onMouseMove={fwdMouse(props.onMouseMove, entry, i())}
-                            onMouseOver={fwdMouse(props.onMouseOver, entry, i())}
-                            onMouseOut={fwdMouse(props.onMouseOut, entry, i())}
-                            onTouchStart={fwdTouch(props.onTouchStart, entry, i())}
-                            onTouchMove={fwdTouch(props.onTouchMove, entry, i())}
-                            onTouchEnd={fwdTouch(props.onTouchEnd, entry, i())}
-                          >
-                            <Shape<PieSectorShapeProps, SVGPathElement>
-                              option={sectorOption() ?? merged.shape}
-                              DefaultShape={Sector}
-                              shapeProps={shapeProps()}
+            <Layer tabIndex={merged.rootTabIndex} class={layerClass()}>
+              <Show when={sectorFillObjects().some((fillObject) => fillObject != null)}>
+                <defs>
+                  <For each={sectorFillObjects()} keyed={false}>
+                    {(fillObject, index) => (
+                      <Show when={fillObject()}>
+                        {(definition) => (
+                          <FillObjectDefinition
+                            id={getEntryFillId(id, index)}
+                            fillObject={definition()}
+                            color={themedSectors()[index]?.fill}
+                          />
+                        )}
+                      </Show>
+                    )}
+                  </For>
+                </defs>
+              </Show>
+              <DataLabelThemeContextProvider value={resolveLabelTheme}>
+                <DataLabelColorsContextProvider value={filledShapeLabelColors}>
+                  <PolarLabelListContextProvider value={labelListEntries}>
+                    {/* The sectors and labels wait for the cells of the children below: drawn
+                        before, they would be drawn again once the cells arrive. */}
+                    <Show when={cellsCollected()}>
+                      <AnimatedItems
+                        animationInput={secs()}
+                        animationIdPrefix="recharts-pie-"
+                        items={themedSectors()}
+                        previousItemsRef={previousSectorsRef}
+                        isAnimationActive={merged.isAnimationActive}
+                        animationBegin={merged.animationBegin}
+                        animationDuration={merged.animationDuration}
+                        animationEasing={merged.animationEasing}
+                        onAnimationStart={handleAnimationStart}
+                        onAnimationEnd={handleAnimationEnd}
+                        animationInterpolateFn={merged.animationInterpolateFn}
+                        animationMatchBy={merged.animationMatchBy}
+                        layout={untrack(() => polarLayout()) ?? "centric"}
+                        renderFrame={(frame) => {
+                          const rows = createSectorRows(frame);
+                          return (
+                            <Layer>
+                              <For each={rows()} keyed={(sector) => sector.index}>
+                                {(sector) => <PieSector row={sector()} />}
+                              </For>
+                            </Layer>
+                          );
+                        }}
+                      />
+                      <Show
+                        when={isLabelListLabel(merged.label)}
+                        fallback={
+                          <Show when={merged.label && !isAnimating()}>
+                            <PieLabels
+                              sectors={themedSectors()}
+                              presentationProps={presentationProps()}
+                              label={merged.label}
+                              labelLine={merged.labelLine}
+                              dataKey={merged.dataKey}
                             />
-                          </Layer>
-                        );
-                      }}
-                    </For>
-                  </Layer>
-                )}
-              </AnimatedItems>
-              <Show when={showLabels()}>{renderLabels(untrack(secs))}</Show>
-              <PieChildren
-                firstSector={secs()[0]}
-                startAngle={merged.startAngle}
-                endAngle={merged.endAngle}
-                onCells={updateCells}
-              >
-                {props.children}
-              </PieChildren>
+                          </Show>
+                        }
+                      >
+                        <LabelListFromLabelProp
+                          label={isLabelListLabel(merged.label) ? merged.label : undefined}
+                        />
+                      </Show>
+                    </Show>
+                    <PieChildren
+                      firstSector={secs()[0]}
+                      startAngle={merged.startAngle}
+                      endAngle={merged.endAngle}
+                      onCells={updateCells}
+                    >
+                      {props.children}
+                    </PieChildren>
+                  </PolarLabelListContextProvider>
+                </DataLabelColorsContextProvider>
+              </DataLabelThemeContextProvider>
             </Layer>
           </ZIndexLayer>
         )}

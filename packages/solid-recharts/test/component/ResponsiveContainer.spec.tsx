@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
 import { ResponsiveContainer, useResponsiveContainerContext } from "../../src";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
+import { mockHTMLElementProperty } from "../helper/mockHTMLElementProperty";
 import { assertNotNull } from "../helper/assertNotNull";
 
 /*
- * Ported from recharts 3.8.1 test/component/ResponsiveContainer.spec.tsx.
+ * Ported from recharts 3.11.3 test/component/ResponsiveContainer.spec.tsx.
  * Solid adaptations: className -> class, ref prop instead of forwardRef, and
  * React rerender -> signal update.
  */
@@ -26,7 +27,16 @@ describe("<ResponsiveContainer />", () => {
     resizeObserverMock = vi.fn(function ResizeObserverMock(
       callback: (arg: ResizeObserverEntry[]) => void,
     ) {
-      notifyResizeObserverChange = callback;
+      notifyResizeObserverChange = (entries) => {
+        // ResponsiveContainer reads its size from the DOM, not from the entry, so resize the DOM first
+        const contentRect = entries[0]?.contentRect;
+        if (contentRect != null) {
+          mockHTMLElementProperty("clientWidth", contentRect.width);
+          mockHTMLElementProperty("clientHeight", contentRect.height);
+        }
+        callback(entries);
+        flush();
+      };
 
       return {
         observe: vi.fn(),
@@ -297,6 +307,26 @@ describe("<ResponsiveContainer />", () => {
     });
   });
 
+  // recharts spreads `style` into the wrapper's style (ResponsiveContainer.tsx:200), and React keeps
+  // unitless properties unitless; only the dimension props get `px`.
+  it("keeps unitless numeric style values unitless", () => {
+    const { container } = render(() => (
+      <ResponsiveContainer
+        style={{ opacity: 0.5, "z-index": 2, "line-height": "1.5" }}
+        height={100}
+      >
+        <DimensionSpy />
+      </ResponsiveContainer>
+    ));
+    const el = container.querySelector<HTMLElement>(".recharts-responsive-container");
+    expect([el?.style.opacity, el?.style.zIndex, el?.style.lineHeight]).toEqual([
+      "0.5",
+      "2",
+      "1.5",
+    ]);
+    expect(el?.style.height).toBe("100px");
+  });
+
   it("should have a min-width of 200px when minWidth is 200", () => {
     const onResize = vi.fn();
 
@@ -390,6 +420,26 @@ describe("<ResponsiveContainer />", () => {
     ));
     expect(container.querySelector(".recharts-responsive-container")).not.toBeInTheDocument();
     expect(screen.getByTestId("inside")).toHaveStyle({ width: "100px", height: "100px" });
+  });
+
+  it("should exclude padding and border from the first measurement", () => {
+    // The border box: a 400x200 content box with 15px of padding and 5px of border on every side
+    mockGetBoundingClientRect({ width: 440, height: 240 });
+    // The client size excludes the border
+    mockHTMLElementProperty("clientWidth", 430);
+    mockHTMLElementProperty("clientHeight", 230);
+
+    render(() => (
+      <ResponsiveContainer
+        width="100%"
+        height="100%"
+        style={{ padding: "15px", border: "5px solid black" }}
+      >
+        <DimensionSpy />
+      </ResponsiveContainer>
+    ));
+
+    expect(screen.getByTestId("inside")).toHaveStyle({ width: "400px", height: "200px" });
   });
 
   it("should not warn on initial render before dimensions are measured", () => {
@@ -519,5 +569,62 @@ describe("<ResponsiveContainer />", () => {
     expect(container.querySelector(".recharts-responsive-container")).toHaveClass(
       "my-custom-class",
     );
+  });
+});
+
+// Parity: recharts renders the wrapper with `style={{ ...style, width, height, minWidth, minHeight, maxHeight }}`
+// (vendor/recharts-reference/src/component/ResponsiveContainer.tsx:195), so the size props always replace the
+// keys of `style` (an undefined prop drops the key), and the inner div gets `overflow-x` / `overflow-y`
+// (src/component/responsiveContainerUtils.ts:61-68). Expected DOM captured from recharts 3.11.3 in Chromium.
+describe("ResponsiveContainer style parity", () => {
+  it("drops style min-height / max-height when the minHeight / maxHeight props are not set", () => {
+    // recharts 3.11.3 DOM: "border: 2px solid red; padding: 5px; width: 100%; height: 100%; min-width: 0px;"
+    // (the undefined minHeight/maxHeight keys override the ones spread from `style`, so React drops them)
+    const { container } = render(() => (
+      <ResponsiveContainer
+        width="100%"
+        height="100%"
+        style={{ "min-height": "180px", "max-height": "300px", border: "2px solid red" }}
+      >
+        <div />
+      </ResponsiveContainer>
+    ));
+    const el = container.querySelector<HTMLElement>(".recharts-responsive-container");
+    expect(el?.style.minHeight).toBe("");
+    expect(el?.style.maxHeight).toBe("");
+    expect(el?.style.border).toBe("2px solid red");
+  });
+
+  it("drops style height when aspect leaves the height prop undefined", () => {
+    // width="100%" aspect={2}: recharts renders "width: 100%; min-width: 0px;" - style.height is overridden by height=undefined
+    const { container } = render(() => (
+      <ResponsiveContainer width="100%" aspect={2} style={{ height: "500px" }}>
+        <div />
+      </ResponsiveContainer>
+    ));
+    const el = container.querySelector<HTMLElement>(".recharts-responsive-container");
+    expect(el?.style.height).toBe("");
+  });
+
+  it("writes overflow-x: visible on the inner div when only the width is a percentage", () => {
+    // recharts 3.11.3 DOM (Chromium): inner div style "width: 0px; overflow-x: visible;"
+    const { container } = render(() => (
+      <ResponsiveContainer width="100%" height={300}>
+        <div />
+      </ResponsiveContainer>
+    ));
+    const inner = container.querySelector<HTMLElement>(".recharts-responsive-container > div");
+    expect(inner?.style.overflowX).toBe("visible");
+  });
+
+  it("writes overflow-y: visible on the inner div when only the height is a percentage", () => {
+    // recharts 3.11.3 DOM (Chromium): inner div style "height: 0px; overflow-y: visible;"
+    const { container } = render(() => (
+      <ResponsiveContainer height="50%" aspect={2}>
+        <div />
+      </ResponsiveContainer>
+    ));
+    const inner = container.querySelector<HTMLElement>(".recharts-responsive-container > div");
+    expect(inner?.style.overflowY).toBe("visible");
   });
 });

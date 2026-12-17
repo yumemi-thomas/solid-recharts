@@ -1,4 +1,4 @@
-// Ported from recharts 3.9.0 src/cartesian/AreaRevealShape.tsx.
+// Ported from recharts 3.11.3 src/cartesian/AreaRevealShape.tsx.
 //
 // The default `shape` for <Area>: it renders the complete Area visual (filled
 // curve + stroke curve + optional range baseline stroke) and, on the ENTRANCE
@@ -7,7 +7,7 @@
 // pass it renders the plain curves.
 //
 // Solid deviations: `className`→`class` (array form); csstype/kebab DOM out via
-// the shared svgPropertiesNoEvents; the ClipRect components return a single
+// the shared svgPropertiesNoEventsKeepCase; the ClipRect components return a single
 // `<rect>` (or null) — no JSX from a memo (the SVG-component port pattern). The
 // reveal clip is gated with a TERNARY, not `<Show when={const}>` (the entrance
 // flags are read once per frame, not reactive — STRICT_READ discipline).
@@ -18,7 +18,7 @@ import { Curve, type BaseLineType, type CurveProps } from "../shape/Curve";
 import type { CartesianLayout, LayoutType, ShapeAnimationProps } from "../util/types";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { Layer } from "../container/Layer";
-import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
+import { svgPropertiesNoEventsKeepCase } from "../util/svgPropertiesNoEvents";
 import { useId } from "../util/useId";
 
 interface ClipRectProps {
@@ -142,7 +142,7 @@ export function AreaRevealShape(props: AreaRevealShapeProps): JSX.Element {
 
   // recharts spreads `{...restProps}` (everything except the animation flags and
   // layout/isRange/stroke/connectNulls) onto the fill curve, and the
-  // svgPropertiesNoEvents subset (minus id/baseLine) onto the stroke curves.
+  // svgPropertiesNoEventsKeepCase subset (minus id/baseLine) onto the stroke curves.
   const restProps = (): Record<string, unknown> => {
     const {
       animationElapsedTime: _t,
@@ -158,7 +158,7 @@ export function AreaRevealShape(props: AreaRevealShapeProps): JSX.Element {
   };
   const strokeSvgProps = (): Record<string, unknown> => {
     const { id: _id, baseLine: _bl, ...rest } = restProps();
-    return svgPropertiesNoEvents(rest);
+    return svgPropertiesNoEventsKeepCase(rest);
   };
 
   const fillCurve = (): JSX.Element => (

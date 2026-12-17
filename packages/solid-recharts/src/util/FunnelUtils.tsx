@@ -1,13 +1,5 @@
-// Ported from recharts 3.8.1 src/util/FunnelUtils.tsx (commit 7a23854).
-//
-// `<FunnelTrapezoid>` renders a funnel trapezoid through the shared `<Shape>`
-// helper: it draws the `option` (function/object/default) and wraps it in a
-// `<Layer>` g whose class is `recharts-active-shape` when `isActive` is true.
-// Deviations: `Props as FunnelProps` → the local `FunnelTrapezoidItem` import; the
-// React element-form `option` constituent is dropped (Solid has no cloneElement —
-// function + object + boolean forms are supported, matching ActiveShapeUtils). The
-// `option` is typed as the wider `ActiveShape` the `<Shape>` helper accepts (the
-// `<Funnel>` `shape`/`activeShape` function-form props are assignable to it).
+// Ported from recharts 3.11.3 src/util/FunnelUtils.tsx.
+// Deviation: no element-form `option`, because Solid has no cloneElement.
 import type { JSX } from "@solidjs/web";
 import { Trapezoid } from "../shape/Trapezoid";
 import { Shape } from "./ActiveShapeUtils";
@@ -24,7 +16,8 @@ export type FunnelTrapezoidProps = {
 
 export function FunnelTrapezoid(props: FunnelTrapezoidProps): JSX.Element {
   const shapeProps = (): FunnelTrapezoidShapeProps => {
-    const { option: _option, ...rest } = props;
+    // the `id` of a data entry never reaches the DOM, it would be a duplicate
+    const { option: _option, id: _id, ...rest } = props;
     return rest;
   };
   return (

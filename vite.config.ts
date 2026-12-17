@@ -25,9 +25,10 @@ const solidRules: DummyRuleMap = {
   "solid/components-return-once": "error",
   "solid/no-destructure": "error",
   "solid/prefer-for": "error",
-  // `registerInStore` / `collectCells` take reactive thunks (their compute runs in a
-  // tracking scope), so signals and props may be read inside the function they receive.
-  "solid/reactivity": ["error", { customReactiveFunctions: ["registerInStore", "collectCells"] }],
+  // The registrations of the store (`store.actions.*.register*`, src/state/registry.ts) and
+  // `collectCells` take reactive thunks (each is read in a memo), so signals and props may be
+  // read inside the function they receive.
+  "solid/reactivity": ["error", { customReactiveFunctions: ["register*", "collectCells"] }],
   "solid/event-handlers": "error",
   "solid/imports": "error",
   "solid/style-prop": "error",
@@ -56,7 +57,15 @@ const solidRules: DummyRuleMap = {
 // are scoped to it via `test.root` below so `vp test` from the root never globs
 // the vendored recharts reference under vendor/.
 export default defineConfig({
-  plugins: [solid()],
+  // `refresh: false`: the suite tests the components as they ship. The HMR transform
+  // (`solid-js/refresh`, on by default under `vp test`) puts a memo between each
+  // component and its body, and @solidjs/vite-plugin never applies it to a package in
+  // node_modules, so an app never runs the library with it. That memo is framework
+  // plumbing (`CONFIG_PLUMBING`): the attribution engine leaves it out of
+  // WIDE_SCOPE_DEPS, but the always-on HUGE_FAN_IN counts it, so with HMR a `<For>` of
+  // 2000 component rows reports 2000 sources that no shipped build has. Without it, a
+  // row whose root is an element adds nothing to its parent, as in an app.
+  plugins: [solid({ refresh: false })],
   // Solid 2.0's dev runtime (the `development` export condition, which carries
   // the diagnostics channel `@solidjs/diagnostics` captures) is selected by
   // @solidjs/vite-plugin itself under vitest — no manual `resolve.conditions`
@@ -95,13 +104,15 @@ export default defineConfig({
   },
 
   // Oxfmt (`vp fmt` / `vp check`): keep the formatter out of the vendored recharts
-  // reference (its `www/` app has unresolved imports that abort `vp check`) and
+  // reference (its `www/` app has unresolved imports that abort `vp check`), the
+  // d3-shape modules the library vendors (copied unchanged: see their README) and
   // build output. ignorePatterns here mirrors the lint ignore below.
   // *.gen.ts files are tool-generated (e.g. TanStack Router's routeTree.gen.ts in
   // app/docs) — reformatting them just creates churn against the generator.
   fmt: {
     ignorePatterns: [
       "vendor/**",
+      "packages/solid-recharts/src/vendor/**",
       "**/dist/**",
       "node_modules/**",
       "scripts/**",
@@ -127,6 +138,7 @@ export default defineConfig({
     // *.gen.ts files are tool-generated (see the fmt ignore above).
     ignorePatterns: [
       "vendor/**",
+      "packages/solid-recharts/src/vendor/**",
       "**/dist/**",
       "node_modules/**",
       "scripts/**",

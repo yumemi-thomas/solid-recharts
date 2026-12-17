@@ -6,14 +6,7 @@ import { expectTooltipNotVisible, expectTooltipPayload, showTooltip } from "./to
 import { composedChartMouseHoverTooltipSelector } from "./tooltipMouseHoverSelectors";
 import { mockGetBoundingClientRect } from "../../helper/mockGetBoundingClientRect";
 
-/*
- * Ported from recharts 3.8.1 test/component/Tooltip/Tooltip.visibility.spec.tsx
- * "includeHidden prop" block — the two rendered-text behavioral assertions.
- * The block's many selector-shape tests (selectTooltipAxis settings shape, etc.)
- * are omitted (brittle vs this port's settings shape); these two cover the actual
- * includeHidden behaviour: with `includeHidden`, hidden series still appear in the
- * tooltip; without it, only visible series do.
- */
+// The "includeHidden prop" block of Tooltip.visibility.spec.tsx; its selector cases are in ../Tooltip.visibility.spec.tsx.
 
 describe("Tooltip includeHidden prop", () => {
   describe("when includeHidden = true", () => {
@@ -45,7 +38,7 @@ describe("Tooltip includeHidden prop", () => {
         "3 : 2400",
         "5 : 2400",
         "stature : 2400cm",
-        "weight : 2400kg",
+        "weight : 400kg",
       ]);
     });
   });

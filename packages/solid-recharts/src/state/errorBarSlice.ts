@@ -1,10 +1,10 @@
 // Ported from recharts 3.8.1 src/state/errorBarSlice.ts (commit 7a23854).
 //
 // FULL SOLID-NATIVE REWRITE (no Redux/immer). Keyed by the graphical item's id;
-// each item holds an array of ErrorBarsSettings. recharts matches for
-// replace/remove by (dataKey, direction) — kept verbatim (these are the error
-// bar's identity within an item).
+// each item holds an array of ErrorBarsSettings, derived from what the mounted
+// ErrorBars register (registry.ts).
 import { createStore } from "solid-js";
+import { createRegistry } from "./registry";
 import type { ErrorBarDirection } from "../cartesian/ErrorBar";
 import { DataKey } from "../util/types";
 import { GraphicalItemId } from "./graphicalItemsSlice";
@@ -31,16 +31,13 @@ interface AddPayload {
   itemId: GraphicalItemId;
   errorBar: ErrorBarsSettings;
 }
-interface ReplacePayload {
-  itemId: GraphicalItemId;
-  prev: ErrorBarsSettings;
-  next: ErrorBarsSettings;
-}
 
 export interface ErrorBarsActions {
-  addErrorBar(payload: AddPayload): void;
-  replaceErrorBar(payload: ReplacePayload): void;
-  removeErrorBar(payload: AddPayload): void;
+  /**
+   * Registers an ErrorBar for as long as it is mounted (see registry.ts): recharts' `SetErrorBarContext`
+   * dispatches. Call it during the ErrorBar's setup.
+   */
+  registerErrorBar(read: () => AddPayload | undefined): void;
 }
 
 export interface ErrorBarsSlice {
@@ -48,37 +45,46 @@ export interface ErrorBarsSlice {
   readonly actions: ErrorBarsActions;
 }
 
-const sameErrorBar = (a: ErrorBarsSettings, b: ErrorBarsSettings): boolean =>
-  a.dataKey === b.dataKey && a.direction === b.direction;
+const sameErrorBars = (
+  a: ReadonlyArray<ErrorBarsSettings> | undefined,
+  b: ReadonlyArray<ErrorBarsSettings>,
+): boolean => a != null && a.length === b.length && a.every((errorBar, i) => errorBar === b[i]);
 
 export function createErrorBarSlice(
   initialState: ErrorBarsState = initialErrorBarsState,
 ): ErrorBarsSlice {
-  const [state, setState] = createStore<ErrorBarsState>({ ...initialState });
+  const errorBars = createRegistry<AddPayload>({
+    initial: Object.entries(initialState).flatMap(([itemId, list]) =>
+      list.map((errorBar) => ({ itemId, errorBar })),
+    ),
+  });
+  // Each item's ErrorBars, in registration order. An item whose last ErrorBar left keeps an empty list,
+  // as recharts' `removeErrorBar` filters the list of the item.
+  const [state] = createStore<ErrorBarsState>(
+    (s) => {
+      const lists = new Map<GraphicalItemId, ErrorBarsSettings[]>();
+      for (const { itemId, errorBar } of errorBars.values()) {
+        const list = lists.get(itemId) ?? [];
+        list.push(errorBar);
+        lists.set(itemId, list);
+      }
+      for (const [itemId, list] of lists) {
+        if (!sameErrorBars(s[itemId], list)) {
+          s[itemId] = list;
+        }
+      }
+      for (const itemId of Object.keys(s)) {
+        const current = s[itemId];
+        if (!lists.has(itemId) && current != null && current.length > 0) {
+          s[itemId] = [];
+        }
+      }
+    },
+    {},
+    { shallow: true },
+  );
 
-  const actions: ErrorBarsActions = {
-    addErrorBar({ itemId, errorBar }) {
-      setState((s) => {
-        s[itemId] = [...(s[itemId] ?? []), errorBar];
-      });
-    },
-    replaceErrorBar({ itemId, prev, next }) {
-      setState((s) => {
-        const list = s[itemId];
-        if (list) {
-          s[itemId] = list.map((e) => (sameErrorBar(e, prev) ? next : e));
-        }
-      });
-    },
-    removeErrorBar({ itemId, errorBar }) {
-      setState((s) => {
-        const list = s[itemId];
-        if (list) {
-          s[itemId] = list.filter((e) => !sameErrorBar(e, errorBar));
-        }
-      });
-    },
-  };
+  const actions: ErrorBarsActions = { registerErrorBar: errorBars.register };
 
   return { state, actions };
 }

@@ -22,6 +22,10 @@ import {
   Line,
   LineChart,
   LineDrawShape,
+  Scatter,
+  ScatterChart,
+  XAxis,
+  YAxis,
 } from "../../../src";
 import type { LegendPayload } from "../../../src";
 import type { Props as DefaultLegendContentProps } from "../../../src/component/DefaultLegendContent";
@@ -125,6 +129,8 @@ describe("Legend.itemSorter", () => {
               animationBegin: 0,
               animationDuration: 1500,
               animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
               connectNulls: false,
               dataKey: "value",
               dot: true,
@@ -155,6 +161,8 @@ describe("Legend.itemSorter", () => {
               animationBegin: 0,
               animationDuration: 1500,
               animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
               connectNulls: false,
               dataKey: "percent",
               dot: true,
@@ -216,6 +224,8 @@ describe("Legend.itemSorter", () => {
               animationBegin: 0,
               animationDuration: 1500,
               animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
               connectNulls: false,
               dataKey: "percent",
               dot: true,
@@ -246,6 +256,8 @@ describe("Legend.itemSorter", () => {
               animationBegin: 0,
               animationDuration: 1500,
               animationEasing: "ease",
+              animationInterpolateFn: expect.any(Function),
+              animationMatchBy: "index",
               connectNulls: false,
               dataKey: "value",
               dot: true,
@@ -703,5 +715,34 @@ describe("Legend.itemSorter", () => {
         });
       });
     });
+  });
+});
+
+// Parity: recharts sorts the legend with es-toolkit `compat/sortBy`
+// (vendor/recharts-reference/src/state/selectors/legendSelectors.ts:2,19), whose `compareValues`
+// orders symbol, null, undefined and NaN criteria after every other value. Expected order
+// captured from recharts 3.11.3 in Chromium; the upstream spec has no item without a value.
+describe("Legend itemSorter='value' with an item that has no value", () => {
+  const sortData = [
+    { name: "a", uv: 10, pv: 4 },
+    { name: "b", uv: 30, pv: 8 },
+  ];
+
+  it("puts the item without a value last, as lodash sortBy does", () => {
+    const { container } = render(() => (
+      <ScatterChart width={400} height={250}>
+        <XAxis dataKey="uv" />
+        <YAxis dataKey="pv" />
+        <Scatter data={sortData} fill="#f0f" isAnimationActive={false} />
+        <Scatter data={sortData} name="S2" isAnimationActive={false} />
+        <Legend />
+      </ScatterChart>
+    ));
+    flush();
+    expect(
+      [...container.querySelectorAll(".recharts-legend-item svg")].map((svg) =>
+        svg.getAttribute("aria-label"),
+      ),
+    ).toEqual(["S2 legend icon", "legend icon"]);
   });
 });

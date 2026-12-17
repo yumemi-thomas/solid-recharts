@@ -1,19 +1,7 @@
-// Ported from recharts 3.8.1 src/component/ResponsiveContainer.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/component/ResponsiveContainer.tsx.
 // Solid-native rewrite: React context/forwardRef/effects -> Solid context, ref
 // prop, and two-arg createEffect. Prop deviation: className -> class.
-import {
-  Accessor,
-  createContext,
-  createEffect,
-  createMemo,
-  createSignal,
-  flush,
-  omit,
-  onCleanup,
-  onSettled,
-  untrack,
-  useContext,
-} from "solid-js";
+import { Accessor, createContext, createEffect, createMemo, omit, useContext } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   calculateChartDimensions,
@@ -25,6 +13,7 @@ import { isNumber } from "../util/DataUtils";
 import { warn } from "../util/LogUtils";
 import type { Percent, Size } from "../util/types";
 import { isPositiveNumber } from "../util/isWellBehavedNumber";
+import { useElementSize } from "../util/useElementSize";
 
 export interface Props extends Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
@@ -113,17 +102,35 @@ function cssValue(value: string | number | undefined): string | undefined {
   return typeof value === "number" ? `${value}px` : value;
 }
 
+/**
+ * recharts renders `style={{ ...style, width, height, minWidth, minHeight, maxHeight }}`
+ * (ResponsiveContainer.tsx:195): those keys always come from the props, and a prop that is
+ * `undefined` drops the key from `style`.
+ */
+const SIZE_STYLE_KEYS: ReadonlySet<string> = new Set([
+  "width",
+  "height",
+  "min-width",
+  "min-height",
+  "max-height",
+]);
+
 function styleObjectToString(style: JSX.CSSProperties | undefined): string {
   if (style == null) {
     return "";
   }
-  return Object.entries(style)
-    .filter(
-      (entry): entry is [string, string | number] =>
-        typeof entry[1] === "string" || typeof entry[1] === "number",
-    )
-    .map(([key, value]) => `${kebabCaseStyleName(key)}: ${cssValue(value)}`)
-    .join("; ");
+  return (
+    Object.entries(style)
+      .filter(
+        (entry): entry is [string, string | number] =>
+          (typeof entry[1] === "string" || typeof entry[1] === "number") &&
+          !SIZE_STYLE_KEYS.has(kebabCaseStyleName(entry[0])),
+      )
+      // A Solid style value is written as given, as React keeps a unitless property unitless
+      // (recharts spreads `style` into the div's style). Only the dimension props get `px`.
+      .map(([key, value]) => `${kebabCaseStyleName(key)}: ${value}`)
+      .join("; ")
+  );
 }
 
 function styleEntry(key: string, value: string | number | undefined): string | undefined {
@@ -133,47 +140,6 @@ function styleEntry(key: string, value: string | number | undefined): string | u
 
 function joinStyle(parts: ReadonlyArray<string | undefined>): string {
   return parts.filter((part): part is string => part != null && part.length > 0).join("; ");
-}
-
-interface DebouncedResize {
-  (entries: ResizeObserverEntry[]): void;
-  cancel(): void;
-}
-
-function isDebouncedResize(
-  value: ((entries: ResizeObserverEntry[]) => void) | DebouncedResize,
-): value is DebouncedResize {
-  return "cancel" in value;
-}
-
-function createDebouncedResize(
-  callback: (entries: ResizeObserverEntry[]) => void,
-  delay: number,
-): DebouncedResize {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  let latestEntries: ResizeObserverEntry[] | undefined;
-
-  const debounced: DebouncedResize = (entries: ResizeObserverEntry[]): void => {
-    latestEntries = entries;
-    if (timeoutId !== undefined) {
-      clearTimeout(timeoutId);
-    }
-    timeoutId = setTimeout(() => {
-      timeoutId = undefined;
-      if (latestEntries != null) {
-        callback(latestEntries);
-      }
-    }, delay);
-  };
-
-  debounced.cancel = (): void => {
-    if (timeoutId !== undefined) {
-      clearTimeout(timeoutId);
-      timeoutId = undefined;
-    }
-  };
-
-  return debounced;
 }
 
 function SizeDetectorContainer(props: Props): JSX.Element {
@@ -206,71 +172,29 @@ function SizeDetectorContainer(props: Props): JSX.Element {
   const minWidth = (): string | number =>
     props.minWidth ?? defaultResponsiveContainerProps.minWidth;
   const debounce = (): number => props.debounce ?? defaultResponsiveContainerProps.debounce;
-  const [containerWidth, setContainerWidth] = createSignal(initialDimension().width);
-  const [containerHeight, setContainerHeight] = createSignal(initialDimension().height);
-  let observer: ResizeObserver | undefined;
-  let activeResizeCallback: DebouncedResize | undefined;
-
-  const writeContainerSize = (newWidth: number, newHeight: number): void => {
-    const roundedWidth = Math.round(newWidth);
-    const roundedHeight = Math.round(newHeight);
-    if (untrack(containerWidth) === roundedWidth && untrack(containerHeight) === roundedHeight) {
-      return;
-    }
-    setContainerWidth(roundedWidth);
-    setContainerHeight(roundedHeight);
-  };
-
-  const setContainerSize = (newWidth: number, newHeight: number): void => {
-    writeContainerSize(newWidth, newHeight);
-    flush();
-  };
-
-  let containerEl: HTMLDivElement | undefined;
+  const [containerSize, setMeasuredElement] = useElementSize({
+    box: "content-box",
+    get initialSize() {
+      return initialDimension();
+    },
+    observe: true,
+    // Without ResizeObserver (for example in jsdom) keep initialDimension instead of measuring zero
+    measureWithoutResizeObserver: false,
+    get throttleMs() {
+      return debounce();
+    },
+    onResize: (size) => props.onResize?.(size.width, size.height),
+  });
+  const containerWidth = (): number => containerSize().width;
+  const containerHeight = (): number => containerSize().height;
 
   const setRef = (el: HTMLDivElement): void => {
     const forwarded = props.ref;
     if (typeof forwarded === "function") {
       forwarded(el);
     }
-    containerEl = el;
+    setMeasuredElement(el);
   };
-
-  // recharts attaches the observer and takes the initial measure in a useEffect,
-  // i.e. AFTER the committed DOM is laid out. The ref callback runs at element
-  // creation (possibly before insertion/layout), where getBoundingClientRect()
-  // returns 0x0 and a bogus "width(0) and height(0)" warning fires on every
-  // mount. `onSettled` is the post-layout equivalent. The initial measure must
-  // not flush (onSettled is a leaf scope); the write propagates at the next
-  // flush boundary, matching React's setState-in-effect timing.
-  onSettled(() => {
-    const el = containerEl;
-    if (el == null || typeof ResizeObserver === "undefined") {
-      return;
-    }
-
-    const callback = (entries: ResizeObserverEntry[]): void => {
-      const entry = entries[0];
-      if (entry == null) {
-        return;
-      }
-      const { width: nextWidth, height: nextHeight } = entry.contentRect;
-      setContainerSize(nextWidth, nextHeight);
-      props.onResize?.(nextWidth, nextHeight);
-    };
-
-    const resizeCallback = debounce() > 0 ? createDebouncedResize(callback, debounce()) : callback;
-    activeResizeCallback = isDebouncedResize(resizeCallback) ? resizeCallback : undefined;
-    observer = new ResizeObserver(resizeCallback);
-    const { width: nextWidth, height: nextHeight } = el.getBoundingClientRect();
-    writeContainerSize(nextWidth, nextHeight);
-    observer.observe(el);
-  });
-
-  onCleanup(() => {
-    activeResizeCallback?.cancel();
-    observer?.disconnect();
-  });
 
   const calculated = createMemo(() =>
     calculateChartDimensions(containerWidth(), containerHeight(), {

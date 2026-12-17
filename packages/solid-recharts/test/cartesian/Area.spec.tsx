@@ -1,26 +1,9 @@
-// Port of recharts 3.8.1 test/cartesian/Area.spec.tsx (commit 7a23854).
-//
-// Component-level cases run across the charts that support <Area> (ComposedChart +
-// AreaChart) via `describe.each(chartsThatSupportArea)`, mirroring the reference.
-//
-// Tier A (byte-identical DOM assertions): label (function form), dot (function form,
-// null, clipDot false/true), baseValue + curve-path golden geometry (horizontal /
-// vertical / no-axes), explicit id forwarding + clipPath id, empty data, curve
-// stacking order, and the render-gate (no curves in charts that don't support Area).
-// Tier B (React-render-count / internal-prop snapshots adapted):
-//   - state-integration: cartesianItems / Legend / Tooltip payload value asserted via
-//     createSelectorTestCase selector (the Solid-idiomatic equivalent of recharts'
-//     <Customized> spy); React render-count (toHaveBeenCalledTimes) dropped.
-//   - events: handler first-arg is the resolved curve props (recharts' adaptEventHandlers
-//     props-first convention) asserted via objectContaining on the stable subset;
-//     userEvent → fireEvent.
-//
-// PERMANENT-N/A (not ported): element-form custom label/dot (React.isValidElement /
-// cloneElement — Solid uses function form, ported); the categorical-axis baseValue
-// blocks are `describe.todo` in the reference too.
-import { describe, expect, it, test, vi } from "vitest";
-import { createEffect } from "solid-js";
-import { Area, Brush, Tooltip, XAxis, YAxis, DefaultZIndexes } from "../../src";
+// Ported from recharts 3.11.3 test/cartesian/Area.spec.tsx.
+// The element forms of `label` and `dot` do not exist in Solid: the function forms are tested.
+import { describe, expect, it, type Mock, test, vi } from "vitest";
+import { createEffect, createSignal, flush, Show } from "solid-js";
+import { Area, Brush, type CurveProps, Tooltip, XAxis, YAxis, DefaultZIndexes } from "../../src";
+import { AreaRevealShape } from "../../src/cartesian/AreaRevealShape";
 import { getBaseValue, computeArea } from "../../src/cartesian/Area";
 import { useAppSelector } from "../../src/state/hooks";
 import { selectTooltipPayloadConfigurations } from "../../src/state/selectors/tooltipSelectors";
@@ -40,6 +23,7 @@ import {
   allCartesianChartsExcept,
   type CartesianChartTestCase,
 } from "../helper/parameterizedTestCases";
+import { click, hover, unhover } from "../helper/userActions";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 
 const emptyBaseValues: ReadonlyArray<BaseValue | undefined> = [undefined, NaN];
@@ -180,92 +164,143 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
   });
 
   describe("events", () => {
-    // Solid handlers are forwarded to the fill `.recharts-area-area` Curve, which (via
-    // adaptEventHandlers) calls them props-first `(curveProps, event)`. Asserted with
-    // objectContaining on the stable curve-prop subset (React-only keys
-    // className/width/height/id and the kebab fill-opacity dropped); userEvent → fireEvent.
     const points = [
-      { payload: { value: 100, x: 10, y: 50 }, value: [0, 100], x: 5, y: 5 },
-      { payload: { value: 100, x: 50, y: 50 }, value: [0, 100], x: 127.5, y: 5 },
-      { payload: { value: 100, x: 90, y: 50 }, value: [0, 100], x: 250, y: 5 },
-      { payload: { value: 100, x: 130, y: 50 }, value: [0, 100], x: 372.5, y: 5 },
-      { payload: { value: 100, x: 170, y: 50 }, value: [0, 100], x: 495, y: 5 },
+      {
+        payload: { value: 100, x: 10, y: 50 },
+        value: [0, 100],
+        x: 5,
+        y: 5,
+      },
+      {
+        payload: { value: 100, x: 50, y: 50 },
+        value: [0, 100],
+        x: 127.5,
+        y: 5,
+      },
+      {
+        payload: { value: 100, x: 90, y: 50 },
+        value: [0, 100],
+        x: 250,
+        y: 5,
+      },
+      {
+        payload: { value: 100, x: 130, y: 50 },
+        value: [0, 100],
+        x: 372.5,
+        y: 5,
+      },
+      {
+        payload: { value: 100, x: 170, y: 50 },
+        value: [0, 100],
+        x: 495,
+        y: 5,
+      },
     ];
-    const expectedCurveProps = {
-      baseLine: 495,
-      connectNulls: false,
-      fill: "#3182bd",
-      layout: "horizontal",
-      points,
-      stroke: "none",
-      type: "linear",
-    };
-
     it("should fire onClick event when clicking on the area", () => {
-      const handleClick = vi.fn();
+      const spy: Mock<(curveProps: CurveProps, e: MouseEvent) => void> = vi.fn();
+      const handleClick = (curveProps: CurveProps, e: MouseEvent) => {
+        spy(curveProps, e);
+      };
       const { container } = render(() => (
         <ChartElement data={data}>
-          <Area dataKey="value" isAnimationActive={false} onClick={handleClick} />
+          <Area dataKey="value" onClick={handleClick} />
         </ChartElement>
       ));
 
       const areaPath = container.querySelector(".recharts-area-area");
       assertNotNull(areaPath);
-      fireEvent.click(areaPath);
-      expect(handleClick).toHaveBeenCalledTimes(1);
+      click(areaPath);
+      expect(spy).toHaveBeenCalledTimes(1);
       expectLastCalledWith(
-        handleClick,
-        expect.objectContaining(expectedCurveProps),
+        spy,
+        {
+          baseLine: 495,
+          class: "recharts-area-area",
+          connectNulls: false,
+          fill: "#3182bd",
+          fillOpacity: 0.6,
+          height: 490,
+          id: expect.stringMatching(/^recharts-area-.*/),
+          layout: "horizontal",
+          onClick: handleClick,
+          points,
+          stroke: "none",
+          strokeWidth: 1,
+          type: "linear",
+          width: 490,
+        },
         expect.any(Object),
       );
     });
 
     it("should fire onMouseOver and onMouseOut events when hovering over the area", () => {
-      const handleMouseOver = vi.fn();
-      const handleMouseOut = vi.fn();
+      const handleMouseOver: Mock<(curveProps: CurveProps, e: MouseEvent) => void> = vi.fn();
+      const handleMouseOut: Mock<(curveProps: CurveProps, e: MouseEvent) => void> = vi.fn();
 
       const { container } = render(() => (
         <ChartElement data={data}>
-          <Area
-            dataKey="value"
-            isAnimationActive={false}
-            onMouseOver={handleMouseOver}
-            onMouseOut={handleMouseOut}
-          />
+          <Area dataKey="value" onMouseOver={handleMouseOver} onMouseOut={handleMouseOut} />
         </ChartElement>
       ));
 
       const areaPath = container.querySelector(".recharts-area-area");
       assertNotNull(areaPath);
-      fireEvent.mouseOver(areaPath);
+      hover(areaPath);
       expect(handleMouseOver).toHaveBeenCalledTimes(1);
+
       expectLastCalledWith(
         handleMouseOver,
-        expect.objectContaining(expectedCurveProps),
+        {
+          baseLine: 495,
+          class: "recharts-area-area",
+          connectNulls: false,
+          fill: "#3182bd",
+          fillOpacity: 0.6,
+          height: 490,
+          id: expect.stringMatching(/^recharts-area-.*/),
+          layout: "horizontal",
+          onMouseOut: handleMouseOut,
+          onMouseOver: handleMouseOver,
+          points,
+          stroke: "none",
+          strokeWidth: 1,
+          type: "linear",
+          width: 490,
+        },
         expect.any(Object),
       );
-
-      fireEvent.mouseOut(areaPath);
+      unhover(areaPath);
       expect(handleMouseOut).toHaveBeenCalledTimes(1);
       expectLastCalledWith(
         handleMouseOut,
-        expect.objectContaining(expectedCurveProps),
+        {
+          baseLine: 495,
+          class: "recharts-area-area",
+          connectNulls: false,
+          fill: "#3182bd",
+          fillOpacity: 0.6,
+          height: 490,
+          id: expect.stringMatching(/^recharts-area-.*/),
+          layout: "horizontal",
+          onMouseOut: handleMouseOut,
+          onMouseOver: handleMouseOver,
+          points,
+          stroke: "none",
+          strokeWidth: 1,
+          type: "linear",
+          width: 490,
+        },
         expect.any(Object),
       );
     });
 
     it("should fire onTouchMove and onTouchEnd events when touching the area", () => {
-      const handleTouchMove = vi.fn();
-      const handleTouchEnd = vi.fn();
+      const handleTouchMove: Mock<(curveProps: CurveProps, e: TouchEvent) => void> = vi.fn();
+      const handleTouchEnd: Mock<(curveProps: CurveProps, e: TouchEvent) => void> = vi.fn();
 
       const { container } = render(() => (
         <ChartElement data={data} throttledEvents={[]}>
-          <Area
-            dataKey="value"
-            isAnimationActive={false}
-            onTouchMove={handleTouchMove}
-            onTouchEnd={handleTouchEnd}
-          />
+          <Area dataKey="value" onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd} />
         </ChartElement>
       ));
 
@@ -275,7 +310,23 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
       expect(handleTouchMove).toHaveBeenCalledTimes(1);
       expectLastCalledWith(
         handleTouchMove,
-        expect.objectContaining(expectedCurveProps),
+        {
+          baseLine: 495,
+          class: "recharts-area-area",
+          connectNulls: false,
+          fill: "#3182bd",
+          fillOpacity: 0.6,
+          height: 490,
+          id: expect.stringMatching(/^recharts-area-.*/),
+          layout: "horizontal",
+          onTouchEnd: handleTouchEnd,
+          onTouchMove: handleTouchMove,
+          points,
+          stroke: "none",
+          strokeWidth: 1,
+          type: "linear",
+          width: 490,
+        },
         expect.any(Object),
       );
     });
@@ -570,21 +621,24 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
   });
 
   describe("state integration", () => {
-    it("should report its props to redux state", () => {
+    it("should report its props to redux state, and remove them when removed from DOM", () => {
       const data2 = [{ value: 1 }, { value: 2 }, { value: 3 }];
+      const [isShown, setIsShown] = createSignal(true);
       const { spy } = createSelectorTestCase((props) => (
         <ChartElement data={data}>
-          <Area
-            dataKey="value"
-            data={data2}
-            xAxisId={7}
-            yAxisId={9}
-            stackId="q"
-            hide
-            id="my-custom-area-id"
-            connectNulls
-            baseValue={123}
-          />
+          <Show when={isShown()}>
+            <Area
+              dataKey="value"
+              data={data2}
+              xAxisId={7}
+              yAxisId={9}
+              stackId="q"
+              hide
+              id="my-custom-area-id"
+              connectNulls
+              baseValue={123}
+            />
+          </Show>
           {props.children}
         </ChartElement>
       ))((state) => state.graphicalItems.cartesianItems);
@@ -606,6 +660,10 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
           baseValue: 123,
         },
       ]);
+
+      setIsShown(false);
+      flush();
+      expectLastCalledWith(spy, []);
     });
 
     it("should report default props to redux state", () => {
@@ -636,15 +694,36 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
       ]);
     });
 
-    it("should add a record to Legend payload", () => {
+    it("should remember the auto-generated ID between renders", () => {
+      const [name, setName] = createSignal<string | undefined>(undefined);
       const { spy } = createSelectorTestCase((props) => (
         <ChartElement data={data}>
-          <Area dataKey="value" />
+          <Area dataKey="value" name={name()} />
+          {props.children}
+        </ChartElement>
+      ))((state) => state.graphicalItems.cartesianItems.map((item) => item.id).join());
+
+      const firstId: unknown = spy.mock.calls.at(-1)?.[0];
+      expect(firstId).toMatch("area-");
+
+      setName("updated prop");
+      flush();
+
+      expect(spy).toHaveBeenLastCalledWith(firstId);
+    });
+
+    it("should add a record to Legend payload, and remove it when the element is removed", () => {
+      const [isShown, setIsShown] = createSignal(true);
+      const { spy: legendSpy } = createSelectorTestCase((props) => (
+        <ChartElement data={data}>
+          <Show when={isShown()}>
+            <Area dataKey="value" />
+          </Show>
           {props.children}
         </ChartElement>
       ))(() => useLegendPayload());
 
-      expectLastCalledWith(spy, [
+      expect(legendSpy).toHaveBeenLastCalledWith([
         {
           color: "#3182bd",
           dataKey: "value",
@@ -654,6 +733,8 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
             animationBegin: 0,
             animationDuration: 1500,
             animationEasing: "ease",
+            animationMatchBy: "index",
+            animationInterpolateFn: expect.any(Function),
             connectNulls: false,
             dataKey: "value",
             dot: false,
@@ -663,7 +744,7 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
             isAnimationActive: "auto",
             label: false,
             legendType: "line",
-            name: "value",
+            shape: AreaRevealShape,
             stroke: "#3182bd",
             strokeWidth: 1,
             type: "linear",
@@ -675,18 +756,69 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
           value: "value",
         },
       ]);
+
+      setIsShown(false);
+      flush();
+
+      expect(legendSpy).toHaveBeenLastCalledWith([]);
     });
 
-    it("should add a record to Tooltip payload", () => {
-      const { spy } = createSelectorTestCase((props) => (
+    it("should add a record to Legend and Tooltip payloads", () => {
+      const legendSpy = vi.fn();
+      const tooltipSpy = vi.fn();
+      const Comp = (): null => {
+        const legend = useLegendPayload();
+        const tooltip = useAppSelector((state) =>
+          selectTooltipPayloadConfigurations(state, "axis", "hover", undefined),
+        );
+        createEffect(legend, (v) => legendSpy(v));
+        createEffect(tooltip, (v) => tooltipSpy(v));
+        return null;
+      };
+
+      render(() => (
         <ChartElement data={data}>
           <Area dataKey="value" />
           <Tooltip />
-          {props.children}
+          <Comp />
         </ChartElement>
-      ))((state) => selectTooltipPayloadConfigurations(state, "axis", "hover", undefined));
+      ));
 
-      expectLastCalledWith(spy, [
+      expect(legendSpy).toHaveBeenLastCalledWith([
+        {
+          color: "#3182bd",
+          dataKey: "value",
+          inactive: false,
+          payload: {
+            activeDot: true,
+            animationBegin: 0,
+            animationDuration: 1500,
+            animationEasing: "ease",
+            animationMatchBy: "index",
+            animationInterpolateFn: expect.any(Function),
+            connectNulls: false,
+            dataKey: "value",
+            dot: false,
+            fill: "#3182bd",
+            fillOpacity: 0.6,
+            hide: false,
+            isAnimationActive: "auto",
+            label: false,
+            legendType: "line",
+            shape: AreaRevealShape,
+            stroke: "#3182bd",
+            strokeWidth: 1,
+            type: "linear",
+            xAxisId: 0,
+            yAxisId: 0,
+            zIndex: DefaultZIndexes.area,
+          },
+          type: "line",
+          value: "value",
+        },
+      ]);
+
+      expectLastCalledWith(tooltipSpy, [
         {
           dataDefinedOnItem: undefined,
           getPosition: noop,
@@ -695,6 +827,7 @@ describe.each(chartsThatSupportArea)("<Area /> as a child of $testName", ({ Char
             dataKey: "value",
             fill: "#3182bd",
             graphicalItemId: expect.stringMatching(/^recharts-area-.+/),
+            ignoreDataEntryColors: true,
             hide: false,
             name: "value",
             nameKey: undefined,

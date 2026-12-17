@@ -4,7 +4,7 @@
 import { Coordinate, DataKey, TickItem } from "../util/types";
 import { TooltipIndex } from "../state/tooltipSlice";
 
-export type ActiveLabel = string | number | undefined;
+export type ActiveLabel = string | number | Date | undefined;
 
 /**
  * Despite the name, this type is used for all event types, not just mouse events.

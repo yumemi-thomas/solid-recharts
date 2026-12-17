@@ -9,12 +9,14 @@
 // `any`). `castDraft`/immer are unnecessary — Solid's setter takes a mutable
 // draft. The `add/replace/remove` reducers (RTK `prepareAutoBatched`) become
 // plain action functions; batching is handled by Solid's store microtask.
-import { createStore } from "solid-js";
+import { createRegistry, syncById } from "./registry";
+import { createStore, markRaw } from "solid-js";
 import type {
   AxisDomain,
   AxisInterval,
   AxisTick,
   CartesianTickContentProps,
+  CartesianTickSettings,
   DataKey,
   EvaluatedAxisDomainType,
   ScaleType,
@@ -100,7 +102,7 @@ export type TicksSettings = {
    * Ticks can be any type on a category axis; must be numbers on a number axis.
    */
   ticks: ReadonlyArray<AxisTick> | undefined;
-  tick: TickProp<CartesianTickContentProps>;
+  tick: CartesianTickSettings | TickProp<CartesianTickContentProps>;
   /**
    * Controls how Recharts calculates "nice" tick values for this axis.
    * @defaultValue 'auto'
@@ -162,21 +164,15 @@ export const initialCartesianAxisState: AxisMapState = {
   zAxis: {},
 };
 
-interface ReplacePayload<T> {
-  prev: T;
-  next: T;
-}
-
 export interface CartesianAxisActions {
-  addXAxis(axis: XAxisSettings): void;
-  replaceXAxis(payload: ReplacePayload<XAxisSettings>): void;
-  removeXAxis(axis: XAxisSettings): void;
+  /**
+   * Register a mounted axis's settings (see registry.ts): recharts' `SetXAxisSettings`,
+   * `SetYAxisSettings` and `SetZAxisSettings`. Call them during the axis's setup.
+   */
+  registerXAxis(read: () => XAxisSettings | undefined): void;
+  registerYAxis(read: () => YAxisSettings | undefined): void;
   addYAxis(axis: YAxisSettings): void;
-  replaceYAxis(payload: ReplacePayload<YAxisSettings>): void;
-  removeYAxis(axis: YAxisSettings): void;
-  addZAxis(axis: ZAxisSettings): void;
-  replaceZAxis(payload: ReplacePayload<ZAxisSettings>): void;
-  removeZAxis(axis: ZAxisSettings): void;
+  registerZAxis(read: () => ZAxisSettings | undefined): void;
   updateYAxisWidth(payload: { id: AxisId; width: number }): void;
   updateXAxisHeight(payload: { id: AxisId; height: number }): void;
 }
@@ -193,53 +189,38 @@ export interface CartesianAxisSlice {
 export function createCartesianAxisSlice(
   initialState: AxisMapState = initialCartesianAxisState,
 ): CartesianAxisSlice {
-  const [state, setState] = createStore<AxisMapState>({
-    xAxis: { ...initialState.xAxis },
-    yAxis: { ...initialState.yAxis },
-    zAxis: { ...initialState.zAxis },
+  // What the mounted axes register (registry.ts). The axis maps are Record<AxisId, …> (not arrays),
+  // edited per key in place, which preserves each map's reference identity that downstream reads rely
+  // on; the records are raw (replaced as a whole).
+  const x = createRegistry<XAxisSettings>({
+    initial: Object.values(initialState.xAxis),
   });
+  const y = createRegistry<YAxisSettings>({
+    initial: Object.values(initialState.yAxis),
+  });
+  const z = createRegistry<ZAxisSettings>({
+    initial: Object.values(initialState.zAxis),
+  });
+  const sources = {
+    xAxis: new Map<AxisId, XAxisSettings>(),
+    yAxis: new Map<AxisId, YAxisSettings>(),
+    zAxis: new Map<AxisId, ZAxisSettings>(),
+  };
 
-  // The x/y/z axis maps are Record<AxisId, …> (not arrays), and their
-  // add/replace/remove mutate the draft IN PLACE — preserving each map's reference
-  // identity, which downstream reads rely on. So this is a local record helper, not
-  // the shared array `createCollectionActions`; `pick` selects the map to touch.
-  // Concentrates the replace body that was written verbatim three times (x/y/z).
-  function axisCollection<A extends { id: AxisId }>(pick: (s: AxisMapState) => Record<AxisId, A>) {
-    return {
-      add: (axis: A) =>
-        setState((s) => {
-          pick(s)[axis.id] = axis;
-        }),
-      replace: ({ prev, next }: { prev: A; next: A }) =>
-        setState((s) => {
-          const map = pick(s);
-          if (map[prev.id] !== undefined) {
-            if (prev.id !== next.id) {
-              delete map[prev.id];
-            }
-            map[next.id] = next;
-          }
-        }),
-      remove: (axis: A) =>
-        setState((s) => {
-          delete pick(s)[axis.id];
-        }),
-    };
-  }
-  const x = axisCollection<XAxisSettings>((s) => s.xAxis);
-  const y = axisCollection<YAxisSettings>((s) => s.yAxis);
-  const z = axisCollection<ZAxisSettings>((s) => s.zAxis);
+  const [state, setState] = createStore<AxisMapState>(
+    (s) => {
+      syncById(s.xAxis, x.values(), sources.xAxis);
+      syncById(s.yAxis, y.values(), sources.yAxis);
+      syncById(s.zAxis, z.values(), sources.zAxis);
+    },
+    { xAxis: {}, yAxis: {}, zAxis: {} },
+  );
 
   const actions: CartesianAxisActions = {
-    addXAxis: x.add,
-    replaceXAxis: x.replace,
-    removeXAxis: x.remove,
+    registerXAxis: x.register,
+    registerYAxis: y.register,
     addYAxis: y.add,
-    replaceYAxis: y.replace,
-    removeYAxis: y.remove,
-    addZAxis: z.add,
-    replaceZAxis: z.replace,
-    removeZAxis: z.remove,
+    registerZAxis: z.register,
     updateYAxisWidth({ id, width }) {
       setState((s) => {
         const axis = s.yAxis[id];
@@ -258,11 +239,11 @@ export function createCartesianAxisSlice(
             return;
           }
           const newHistory = [...history, width].slice(-3);
-          s.yAxis[id] = {
+          s.yAxis[id] = markRaw({
             ...axis,
             width,
             widthHistory: newHistory,
-          };
+          });
         }
       });
     },
@@ -280,11 +261,11 @@ export function createCartesianAxisSlice(
           ) {
             return;
           }
-          s.xAxis[id] = {
+          s.xAxis[id] = markRaw({
             ...axis,
             height,
             heightHistory: [...history, height].slice(-3),
-          };
+          });
         }
       });
     },

@@ -18,7 +18,7 @@ const data = [
 ];
 
 function dotCount(container: Element): number {
-  return container.querySelectorAll(".recharts-line .recharts-line-dot").length;
+  return container.querySelectorAll(".recharts-line-dot").length;
 }
 
 // `pageX` isn't a MouseEventInit field (and testing-library doesn't assign it), so

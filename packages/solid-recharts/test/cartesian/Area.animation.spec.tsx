@@ -1,292 +1,662 @@
-// Port of recharts 3.9.0 test/cartesian/Area.animation.spec.tsx.
-// Proves the wired Area animation on the NEW v3.9 engine (AnimatedItems +
-// AnimationController):
-//   - ENTRANCE: a clip-rect (from AreaRevealShape) grows to reveal the area; the
-//     path `d` is unchanged during the reveal (regression-safe).
-//   - DATA-CHANGE morph: the top-line curve and dots interpolate from the previous
-//     frame's geometry toward the new target, with NO entrance reveal clip.
-//
-// Migrated from the old-engine spec (mechanical, mirroring Bar.animation.spec):
-//   - AnimationManagerContext (legacy) → AnimationControllerProvider (v3.9).
-//   - MockProgressAnimationManager (legacy) → MockControllerAnimationManager.
-//   - <AnimationManagerContext value={() => manager}> → <AnimationControllerProvider
-//     value={manager.factory}>.
-//   - GOTCHA: the v3.9 JavascriptAnimation state machine calls onAnimationStart
-//     SYNCHRONOUSLY in its constructor (on render), so `not.toHaveBeenCalled()`
-//     right after render becomes `toHaveBeenCalledTimes(1)` — matching upstream.
-//
-// flush() after every setAnimationProgress/click: Solid defers reactive
-// propagation to a flush boundary.
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal, flush } from "solid-js";
-import { render } from "@solidjs/testing-library";
-import { AreaChart, Area } from "../../src";
-import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
-import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
+// Ported from recharts 3.11.3 test/cartesian/Area.animation.spec.tsx.
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { beforeEach, describe, expect, it } from "vitest";
+import { act, createAnimatedTestCase } from "../helper/createAnimatedTestCase";
+import { Area, AreaChart, CartesianLayout, Legend, XAxis, YAxis } from "../../src";
+import type { AnimationInterpolateFn, AreaPointItem } from "../../src";
 import { PageData } from "../_data";
+import { mockSequenceOfGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
+import { expectAreaCurve, ExpectedArea } from "../helper/expectAreaCurve";
+import { assertNotNull } from "../helper/assertNotNull";
+import { ExpectedLabel, expectLabels } from "../helper/expectLabel";
+import type { MockAnimationManager } from "../animation/mockControllerAnimationManager";
+
+function d(points: string): ExpectedArea {
+  // Helper to build the expected area path string
+  return { d: points };
+}
+
+function getAreaCurve(container: Element): Element {
+  const curve = container.querySelector(".recharts-area-curve");
+  assertNotNull(curve);
+  return curve;
+}
+
+function getAreaCurveD(container: Element): string | null {
+  return getAreaCurve(container).getAttribute("d");
+}
+
+function getAreaCurveDs(container: Element): ReadonlyArray<string> {
+  return Array.from(container.querySelectorAll(".recharts-area-curve")).map(
+    (curve) => curve.getAttribute("d") ?? "",
+  );
+}
+
+function extractPathCoordinates(path: string): ReadonlyArray<number> {
+  return Array.from(path.matchAll(/-?\d+(?:\.\d+)?/g), (match) => Number(match[0]));
+}
+
+function expectPathToInterpolateLinearly(
+  actualPath: string,
+  startPath: string | undefined,
+  endPath: string | undefined,
+  animationElapsedTime: number,
+): void {
+  assertNotNull(startPath);
+  assertNotNull(endPath);
+  const actual = extractPathCoordinates(actualPath);
+  const start = extractPathCoordinates(startPath);
+  const end = extractPathCoordinates(endPath);
+
+  expect(actual).toHaveLength(start.length);
+  expect(start).toHaveLength(end.length);
+
+  actual.forEach((value, index) => {
+    const startValue = start[index];
+    const endValue = end[index];
+    assertNotNull(startValue);
+    assertNotNull(endValue);
+    const expectedValue = startValue + (endValue - startValue) * animationElapsedTime;
+    const difference = Math.abs(value - expectedValue);
+    if (difference > 0.0005) {
+      throw new Error(
+        JSON.stringify({
+          index,
+          value,
+          expectedValue,
+          startValue,
+          endValue,
+          actualPath,
+          startPath,
+          endPath,
+        }),
+      );
+    }
+  });
+}
+
+const expectedUvLabels: ReadonlyArray<ExpectedLabel> = [
+  {
+    height: "0",
+    offset: "5",
+    textContent: "400",
+    width: "0",
+    x: "5",
+    y: "5",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "300",
+    width: "0",
+    x: "23",
+    y: "27.5",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "300",
+    width: "0",
+    x: "41",
+    y: "27.5",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "200",
+    width: "0",
+    x: "59",
+    y: "50",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "278",
+    width: "0",
+    x: "77",
+    y: "32.45",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "189",
+    width: "0",
+    x: "95",
+    y: "52.475",
+  },
+];
+
+const expectedPvLabels: ReadonlyArray<ExpectedLabel> = [
+  {
+    height: "0",
+    offset: "5",
+    textContent: "2400",
+    width: "0",
+    x: "5",
+    y: "73.4",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "4567",
+    width: "0",
+    x: "23",
+    y: "53.897000000000006",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "1398",
+    width: "0",
+    x: "41",
+    y: "82.41799999999999",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "9800",
+    width: "0",
+    x: "59",
+    y: "6.8000000000000025",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "3908",
+    width: "0",
+    x: "77",
+    y: "59.827999999999996",
+  },
+  {
+    height: "0",
+    offset: "5",
+    textContent: "4800",
+    width: "0",
+    x: "95",
+    y: "51.8",
+  },
+];
+
+/*
+ * Will assert that the area curve does not change during the animation.
+ */
+async function expectAreaCurveDoesNotChange(
+  container: Element,
+  animationManager: MockAnimationManager,
+) {
+  const initialPath = getAreaCurve(container).getAttribute("d");
+
+  await animationManager.setAnimationProgress(0.1);
+  expect(getAreaCurveD(container)).toBe(initialPath);
+
+  await animationManager.setAnimationProgress(0.9);
+  expect(getAreaCurveD(container)).toBe(initialPath);
+
+  await animationManager.completeAnimation();
+  expect(getAreaCurveD(container)).toBe(initialPath);
+}
+
+function getDotsX(container: Element) {
+  return Array.from(container.querySelectorAll<SVGCircleElement>("circle.recharts-dot")).map(
+    (dot) => dot.getAttribute("cx") || "",
+  );
+}
+
+function getDotsY(container: Element) {
+  return Array.from(container.querySelectorAll<SVGCircleElement>("circle.recharts-dot")).map(
+    (dot) => dot.getAttribute("cy") || "",
+  );
+}
+
+/*
+ * When animating area dots in horizontal layout chart,
+ * the Y coordinates of the dots should change,
+ * but the X coordinates should remain the same.
+ */
+async function animatedHorizontalDots(
+  container: Element,
+  animationManager: MockAnimationManager,
+): Promise<ReadonlyArray<string>> {
+  const initialDotsX: ReadonlyArray<string> = getDotsX(container);
+  // the Y coordinates of the dots should not change during the animation
+  const initialDotsY: ReadonlyArray<string> = getDotsY(container);
+
+  await animationManager.setAnimationProgress(0.1);
+  const dotsX1 = getDotsX(container);
+  expect(dotsX1).toEqual(initialDotsX);
+  const dotsY1 = getDotsY(container);
+  expect(dotsY1).not.toEqual(initialDotsY);
+
+  await animationManager.setAnimationProgress(0.9);
+  const dotsX2 = getDotsX(container);
+  expect(dotsX2).toEqual(initialDotsX);
+  const dotsY2 = getDotsY(container);
+  expect(dotsY2).not.toEqual(dotsY1);
+
+  await animationManager.setAnimationProgress(1);
+  const dotsX3 = getDotsX(container);
+  expect(dotsX3).toEqual(initialDotsX);
+  const dotsY3 = getDotsY(container);
+  expect(dotsY3).not.toEqual(dotsY2);
+
+  await animationManager.completeAnimation();
+  const finalXDots = getDotsX(container);
+  expect(finalXDots).toEqual(initialDotsX);
+  const finalYDots = getDotsY(container);
+  expect(finalYDots).toEqual(dotsY3);
+
+  return [initialDotsX.join(","), dotsY1.join(","), dotsY2.join(","), dotsY3.join(",")];
+}
+
+async function expectLabelsHideDuringAnimation(
+  container: Element,
+  animationManager: MockAnimationManager,
+) {
+  await animationManager.setAnimationProgress(0.1);
+  expectLabels(container, []);
+
+  await animationManager.setAnimationProgress(0.9);
+  expectLabels(container, []);
+
+  await animationManager.completeAnimation();
+}
+
+function getClipPathRect(container: Element) {
+  const clipPathRect = container.querySelector(".recharts-area clipPath rect");
+  assertNotNull(clipPathRect);
+  return clipPathRect;
+}
+
+async function horizontalClipPathAnimation(
+  container: Element,
+  animationManager: MockAnimationManager,
+): Promise<ReadonlyArray<string>> {
+  const clipPathRect = getClipPathRect(container);
+  const x = clipPathRect.getAttribute("x");
+  const y = clipPathRect.getAttribute("y");
+  const width1 = clipPathRect.getAttribute("width");
+  assertNotNull(width1);
+  const height = clipPathRect.getAttribute("height");
+
+  await animationManager.setAnimationProgress(0.1);
+  // all properties except width should remain the same
+  expect(clipPathRect).toHaveAttribute("x", x);
+  expect(clipPathRect).toHaveAttribute("y", y);
+  expect(clipPathRect).toHaveAttribute("height", height);
+  // width should grow
+  const width2 = clipPathRect.getAttribute("width");
+  assertNotNull(width2);
+  expect(parseFloat(width2)).toBeGreaterThan(parseFloat(width1));
+
+  await animationManager.setAnimationProgress(0.2);
+  expect(clipPathRect).toHaveAttribute("x", x);
+  expect(clipPathRect).toHaveAttribute("y", y);
+  expect(clipPathRect).toHaveAttribute("height", height);
+  const width3 = clipPathRect.getAttribute("width");
+  assertNotNull(width3);
+  expect(parseFloat(width3)).toBeGreaterThan(parseFloat(width2));
+
+  await animationManager.setAnimationProgress(1);
+  expect(clipPathRect).toHaveAttribute("x", x);
+  expect(clipPathRect).toHaveAttribute("y", y);
+  expect(clipPathRect).toHaveAttribute("height", height);
+  const width4 = clipPathRect.getAttribute("width");
+  assertNotNull(width4);
+  expect(parseFloat(width4)).toBeGreaterThan(parseFloat(width3));
+
+  await animationManager.completeAnimation();
+  expect(clipPathRect).toHaveAttribute("x", x);
+  expect(clipPathRect).toHaveAttribute("y", y);
+  expect(clipPathRect).toHaveAttribute("height", height);
+  expect(clipPathRect).toHaveAttribute("width", width4);
+
+  return [width1, width2, width3, width4];
+}
+
+function assertClipPathNotPresent(container: Element) {
+  const clipPath = container.querySelector(".recharts-area clipPath");
+  expect(clipPath).toBeNull();
+}
+
+async function animatedPath(container: HTMLElement, animationManager: MockAnimationManager) {
+  const d1 = getAreaCurveD(container);
+
+  await animationManager.setAnimationProgress(0.1);
+  const d2 = getAreaCurveD(container);
+  expect(d2).not.toBe(d1);
+
+  await animationManager.setAnimationProgress(0.9);
+  const d3 = getAreaCurveD(container);
+  expect(d3).not.toBe(d2);
+
+  await animationManager.setAnimationProgress(1);
+  const d4 = getAreaCurveD(container);
+  expect(d4).not.toBe(d3);
+
+  await animationManager.completeAnimation();
+  const finalD = getAreaCurveD(container);
+  expect(finalD).toBe(d4);
+
+  return [d1, d2, d3, d4];
+}
+
+function doubleUpperRange(entry: { range: [number, number] }): number {
+  return entry.range[1] * 2;
+}
 
 describe("Area animation", () => {
-  const onAnimationStart = vi.fn();
-  const onAnimationEnd = vi.fn();
-
   beforeEach(() => {
-    onAnimationStart.mockClear();
-    onAnimationEnd.mockClear();
+    mockSequenceOfGetBoundingClientRect([
+      { width: 0, height: 0, left: 0, top: 50 },
+      { width: 50, height: 50, left: 0, top: 50 },
+    ]);
   });
 
   describe("with isAnimationActive={false}", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <AreaChart data={PageData} width={100} height={100}>
+        <Area dataKey="uv" isAnimationActive={false} />
+        {props.children}
+      </AreaChart>
+    ));
+
     it("should render the area without animation", () => {
-      const { container } = render(() => (
-        <AreaChart data={PageData} width={100} height={100}>
-          <Area dataKey="uv" isAnimationActive={false} />
-        </AreaChart>
-      ));
-      flush();
-      const curve = container.querySelector(".recharts-area-curve");
-      expect(curve?.getAttribute("d")).toBe("M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475");
+      const { container } = renderTestCase();
+      expectAreaCurve(container, [d("M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475")]);
     });
   });
 
   describe("initial animation with simple props", () => {
-    function renderTestCase(manager: MockProgressAnimationManager) {
-      return render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <AreaChart data={PageData} width={100} height={100}>
-            <Area
-              dataKey="uv"
-              animationEasing="linear"
-              onAnimationStart={onAnimationStart}
-              onAnimationEnd={onAnimationEnd}
-            />
-          </AreaChart>
-        </AnimationControllerProvider>
-      ));
-    }
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <AreaChart data={PageData} width={100} height={100}>
+        <Area dataKey="uv" animationEasing="linear" label />
+        {props.children}
+      </AreaChart>
+    ));
 
-    it("should call onAnimationStart synchronously on render (v3.9 engine)", async () => {
-      const manager = new MockProgressAnimationManager("area-anim");
-      renderTestCase(manager);
-      flush();
-      // v3.9 engine: the JavascriptAnimation state machine calls onAnimationStart
-      // in its constructor (on first render), not lazily — matching recharts 3.9.
-      expect(onAnimationStart).toHaveBeenCalledTimes(1);
-
-      await manager.setAnimationProgress(0.5);
-      flush();
-      expect(onAnimationStart).toHaveBeenCalledTimes(1);
-
-      await manager.completeAnimation();
-      flush();
-      expect(onAnimationStart).toHaveBeenCalledTimes(1);
+    it("should start the area with fully generated path and do not change it during the animation", () => {
+      const { container, animationManager } = renderTestCase();
+      return expectAreaCurveDoesNotChange(container, animationManager);
     });
 
-    it("should call onAnimationEnd when the animation ends", async () => {
-      const manager = new MockProgressAnimationManager("area-anim");
-      renderTestCase(manager);
-      flush();
-      expect(onAnimationEnd).not.toHaveBeenCalled();
+    it("should animate area left-to-right by extending a clip path", async () => {
+      const { container, animationManager } = renderTestCase();
 
-      await manager.setAnimationProgress(0.9);
-      flush();
-      expect(onAnimationEnd).not.toHaveBeenCalled();
-
-      await manager.completeAnimation();
-      flush();
-      expect(onAnimationEnd).toHaveBeenCalledTimes(1);
+      expect(await horizontalClipPathAnimation(container, animationManager)).toEqual([
+        "0",
+        "9.000000000000002",
+        "18",
+        "90",
+      ]);
     });
 
-    it("should start the area with a fully generated path and not change it during the reveal", async () => {
-      const manager = new MockProgressAnimationManager("area-anim");
-      const { container } = renderTestCase(manager);
-      flush();
+    it("should hide labels during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
 
-      const areaPath = container.querySelector(".recharts-area-area");
-      expect(areaPath).not.toBeNull();
-      const dInitial = areaPath?.getAttribute("d");
-      expect(dInitial).toBeTruthy();
-
-      await manager.setAnimationProgress(0.5);
-      flush();
-      expect(container.querySelector(".recharts-area-area")?.getAttribute("d")).toBe(dInitial);
-
-      await manager.completeAnimation();
-      flush();
-      expect(container.querySelector(".recharts-area-area")?.getAttribute("d")).toBe(dInitial);
-    });
-
-    it("should reveal the area via a growing clip-path rect", async () => {
-      const manager = new MockProgressAnimationManager("area-anim");
-      const { container } = renderTestCase(manager);
-      flush();
-
-      // t=0: the clip-rect has zero width (area fully hidden).
-      const clipRect = container.querySelector(".recharts-area clipPath rect");
-      expect(clipRect).not.toBeNull();
-      expect(Number(clipRect?.getAttribute("width"))).toBe(0);
-
-      // Mid-animation: the clip-rect has grown but x / y / height stay fixed.
-      const x = clipRect?.getAttribute("x");
-      const y = clipRect?.getAttribute("y");
-      const height = clipRect?.getAttribute("height");
-
-      await manager.setAnimationProgress(0.5);
-      flush();
-      const midRect = container.querySelector(".recharts-area clipPath rect");
-      expect(midRect?.getAttribute("x")).toBe(x);
-      expect(midRect?.getAttribute("y")).toBe(y);
-      expect(midRect?.getAttribute("height")).toBe(height);
-      const midWidth = Number(midRect?.getAttribute("width"));
-      expect(midWidth).toBeGreaterThan(0);
-
-      // t=1: the reveal clip is REMOVED (recharts' settled DOM has no reveal clip).
-      await manager.completeAnimation();
-      flush();
-      expect(container.querySelector(".recharts-area clipPath rect")).toBeNull();
+      expectLabels(container, []);
+      await expectLabelsHideDuringAnimation(container, animationManager);
+      // after animation is done, labels should render
+      expectLabels(container, expectedUvLabels);
     });
   });
 
-  // Data-change tween: on a new dataKey the top-line curve and the dots MORPH from
-  // the previous frame's geometry to the new one, with NO entrance reveal clip.
-  // Byte-identical to the recharts reference ("when changing dataKey prop").
-  describe("when changing dataKey after the initial animation completed", () => {
-    const renderDataKeySwitch = () => {
-      const manager = new MockProgressAnimationManager("area-datakey-change");
+  describe("when changing dataKey prop", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
       const [dataKey, setDataKey] = createSignal("uv");
-      const result = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
+      const changeDataKey = () => {
+        setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
           <AreaChart data={PageData} width={100} height={100}>
             <Area dataKey={dataKey()} animationEasing="linear" dot label />
+            {props.children}
           </AreaChart>
-        </AnimationControllerProvider>
-      ));
-      const changeDataKey = (): void => {
-        setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
-        flush();
-      };
-      return { ...result, animationManager: manager, changeDataKey };
+        </div>
+      );
     };
 
-    const prime = async (
-      animationManager: MockProgressAnimationManager,
-      changeDataKey: () => void,
-    ): Promise<void> => {
-      flush();
-      await animationManager.completeAnimation();
-      flush();
-      changeDataKey();
-    };
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
 
-    const getAreaCurveD = (container: Element): string | null =>
-      container.querySelector(".recharts-area-curve")?.getAttribute("d") ?? null;
+    describe("when interrupting the initial animation", () => {
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        await animationManager.setAnimationProgress(0.3);
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        expect(button).toBeInTheDocument();
+        act(() => {
+          button.click();
+        });
+      }
 
-    const expectDots = (
-      container: Element,
-      expected: ReadonlyArray<{ cx: string | null; cy: string | null }>,
-    ): void => {
-      const dots = Array.from(container.querySelectorAll(".recharts-area-dot")).map((d) => ({
-        cx: d.getAttribute("cx"),
-        cy: d.getAttribute("cy"),
-      }));
-      expect(dots).toEqual(expected);
-    };
+      it.fails("should continue growing the clipPath rect where it left off", async () => {
+        /*
+         * There is a bug in Area where interrupting the initial animation
+         * will stop rendering the clipPath completely and as a result
+         * the animation will "jump" to be fully rendered in a single frame.
+         */
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+        return horizontalClipPathAnimation(container, animationManager);
+      });
 
-    it("should not render the entrance reveal clip during the data-change morph", async () => {
-      const { container, animationManager, changeDataKey } = renderDataKeySwitch();
-      await prime(animationManager, changeDataKey);
+      it("should stop rendering the clipPath, so the area is fully visible at once", async () => {
+        // What the failing upstream test above documents
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+        assertClipPathNotPresent(container);
+      });
 
-      expect(container.querySelector(".recharts-area clipPath")).toBeNull();
+      it("should hide labels during the animation", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+        await expectLabelsHideDuringAnimation(container, animationManager);
+        expectLabels(container, expectedPvLabels);
+      });
 
-      await animationManager.setAnimationProgress(0.5);
-      flush();
-      expect(container.querySelector(".recharts-area clipPath")).toBeNull();
+      it("should animate the area path", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
 
-      await animationManager.completeAnimation();
-      flush();
-      expect(container.querySelector(".recharts-area clipPath")).toBeNull();
+        expect(await animatedPath(container, animationManager)).toEqual([
+          "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475",
+          "M5,11.84L23,30.14L41,32.992L59,45.68L77,35.188L95,52.408",
+          "M5,66.56L23,51.257L41,76.926L59,11.12L77,57.09L95,51.868",
+          "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
+        ]);
+      });
+
+      it("should animate the dots", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+
+        expect(await animatedHorizontalDots(container, animationManager)).toEqual([
+          "5,23,41,59,77,95",
+          "11.84,30.1397,32.9918,45.68,35.1878,52.4075",
+          "66.56,51.2573,76.9262,11.12,57.0902,51.8675",
+          "73.4,53.897000000000006,82.41799999999999,6.8000000000000025,59.827999999999996,51.8",
+        ]);
+      });
     });
 
-    it("should animate the area path", async () => {
-      const { container, animationManager, changeDataKey } = renderDataKeySwitch();
-      await prime(animationManager, changeDataKey);
+    describe("when changing dataKey after the initial animation completed", () => {
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        await animationManager.completeAnimation();
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        expect(button).toBeInTheDocument();
+        act(() => {
+          button.click();
+        });
+      }
 
-      // Right after the swap the path still shows the OLD (uv) geometry.
-      expect(getAreaCurveD(container)).toBe("M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475");
+      it("should not modify the clip path when changing dataKey", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
 
-      await animationManager.setAnimationProgress(0.1);
-      flush();
-      expect(getAreaCurveD(container)).toBe(
-        "M5,11.84L23,30.14L41,32.992L59,45.68L77,35.188L95,52.408",
-      );
+        assertClipPathNotPresent(container);
+      });
 
-      await animationManager.setAnimationProgress(0.9);
-      flush();
-      expect(getAreaCurveD(container)).toBe(
-        "M5,66.56L23,51.257L41,76.926L59,11.12L77,57.09L95,51.868",
-      );
+      it("should animate the area path", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
 
-      await animationManager.setAnimationProgress(1);
-      flush();
-      expect(getAreaCurveD(container)).toBe("M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8");
-
-      await animationManager.completeAnimation();
-      flush();
-      expect(getAreaCurveD(container)).toBe("M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8");
-    });
-
-    it("should animate the dots", async () => {
-      const { container, animationManager, changeDataKey } = renderDataKeySwitch();
-      await prime(animationManager, changeDataKey);
-
-      expectDots(container, [
-        { cx: "5", cy: "5" },
-        { cx: "23", cy: "27.5" },
-        { cx: "41", cy: "27.5" },
-        { cx: "59", cy: "50" },
-        { cx: "77", cy: "32.45" },
-        { cx: "95", cy: "52.475" },
-      ]);
-
-      await animationManager.setAnimationProgress(0.1);
-      flush();
-      expectDots(container, [
-        { cx: "5", cy: "11.84" },
-        { cx: "23", cy: "30.1397" },
-        { cx: "41", cy: "32.9918" },
-        { cx: "59", cy: "45.68" },
-        { cx: "77", cy: "35.1878" },
-        { cx: "95", cy: "52.4075" },
-      ]);
-
-      await animationManager.setAnimationProgress(0.9);
-      flush();
-      expectDots(container, [
-        { cx: "5", cy: "66.56" },
-        { cx: "23", cy: "51.2573" },
-        { cx: "41", cy: "76.9262" },
-        { cx: "59", cy: "11.12" },
-        { cx: "77", cy: "57.0902" },
-        { cx: "95", cy: "51.8675" },
-      ]);
-
-      await animationManager.setAnimationProgress(1);
-      flush();
-      const finalDotPositions = [
-        { cx: "5", cy: "73.4" },
-        { cx: "23", cy: "53.897000000000006" },
-        { cx: "41", cy: "82.41799999999999" },
-        { cx: "59", cy: "6.8000000000000025" },
-        { cx: "77", cy: "59.827999999999996" },
-        { cx: "95", cy: "51.8" },
-      ];
-      expectDots(container, finalDotPositions);
-
-      await animationManager.completeAnimation();
-      flush();
-      expectDots(container, finalDotPositions);
+        expect(await animatedPath(container, animationManager)).toEqual([
+          "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475",
+          "M5,11.84L23,30.14L41,32.992L59,45.68L77,35.188L95,52.408",
+          "M5,66.56L23,51.257L41,76.926L59,11.12L77,57.09L95,51.868",
+          "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
+        ]);
+      });
     });
   });
 
-  describe("custom shape prop", () => {
+  describe("when the Area has a key prop to force re-animation", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const changeDataKey = () => {
+        setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <AreaChart data={PageData} width={100} height={100}>
+            <Show when={dataKey()} keyed>
+              {(keyeddataKey) => <Area dataKey={keyeddataKey} animationEasing="linear" />}
+            </Show>
+            {props.children}
+          </AreaChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+    }
+
+    it("should not change the area path", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+
+      return expectAreaCurveDoesNotChange(container, animationManager);
+    });
+
+    it("should animate clip path from the beginning", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+
+      expect(await horizontalClipPathAnimation(container, animationManager)).toEqual([
+        "0",
+        "9.000000000000002",
+        "18",
+        "90",
+      ]);
+    });
+  });
+
+  describe("when the area element hides during the animation", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
+      const [isVisible, setIsVisible] = createSignal(true);
+      const toggleVisibility = () => {
+        setIsVisible((prev) => !prev);
+      };
+      return (
+        <div>
+          <button type="button" onClick={toggleVisibility}>
+            Toggle visibility
+          </button>
+          <AreaChart data={PageData} width={100} height={100}>
+            <Area dataKey="uv" animationEasing="linear" hide={!isVisible()} />
+            {props.children}
+          </AreaChart>
+        </div>
+      );
+    });
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.setAnimationProgress(0.3);
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+
+      expectAreaCurve(container, []);
+
+      act(() => {
+        button.click();
+      });
+    }
+
+    it.fails("should not start any animations when the area element appears again", async () => {
+      /*
+       * There is a bug in Area where if the area element is displayed again after being hidden using the `hide` prop,
+       * the area path will be animated from the beginning,
+       * but the old points and new points are identical, so the path will not change.
+       * Visually it looks like the area is not animated at all.
+       */
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+
+      expect(animationManager.isAnimating()).toBe(false);
+    });
+
+    it("should start a new animation when the area element appears again", async () => {
+      // What the failing upstream test above documents
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(animationManager.isAnimating()).toBe(true);
+    });
+  });
+
+  describe("with <Legend /> sibling", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <AreaChart data={PageData} width={100} height={100}>
+        <Legend />
+        <Area dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </AreaChart>
+    ));
+
+    it("should not move the area path during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      return expectAreaCurveDoesNotChange(container, animationManager);
+    });
+  });
+
+  describe('with <YAxis width="auto" /> sibling', () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <AreaChart data={PageData} width={100} height={100}>
+        <YAxis width="auto" />
+        <Area dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </AreaChart>
+    ));
+
+    it("should not move the area path during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      return expectAreaCurveDoesNotChange(container, animationManager);
+    });
+  });
+
+  describe("shape prop", () => {
     function CustomShape(props: {
       animationElapsedTime?: number;
       isAnimating?: boolean;
@@ -302,62 +672,384 @@ describe("Area animation", () => {
       );
     }
 
-    function renderShapeTestCase(manager: MockProgressAnimationManager) {
-      return render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <AreaChart width={100} height={100} data={PageData}>
-            <Area dataKey="uv" animationEasing="linear" shape={CustomShape} />
-          </AreaChart>
-        </AnimationControllerProvider>
-      ));
-    }
+    const renderShapeTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <AreaChart width={100} height={100} data={PageData}>
+        <Area dataKey="uv" animationEasing="linear" shape={CustomShape} />
+        {props.children}
+      </AreaChart>
+    ));
 
-    it("should render the custom shape instead of the default Curve", async () => {
-      const manager = new MockProgressAnimationManager("area-shape");
-      const { container } = renderShapeTestCase(manager);
-      flush();
-      await manager.completeAnimation();
-      flush();
+    it("should render custom shape instead of default Curve", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+      await animationManager.completeAnimation();
 
       const customShapes = container.querySelectorAll(".custom-area-shape");
       expect(customShapes.length).toBeGreaterThan(0);
     });
 
-    it("should skip the clipPath entrance animation when a custom shape is provided", async () => {
-      const manager = new MockProgressAnimationManager("area-shape");
-      const { container } = renderShapeTestCase(manager);
-      flush();
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape", async () => {
+      const { container, animationManager } = renderShapeTestCase();
 
-      await manager.setAnimationProgress(0.5);
-      flush();
-      expect(container.querySelector(".recharts-area clipPath")).toBeNull();
+      // During entrance animation
+      await animationManager.setAnimationProgress(0.5);
+      const shapeDuringAnimation = container.querySelector(".custom-area-shape");
+      assertNotNull(shapeDuringAnimation);
+      expect(shapeDuringAnimation.getAttribute("data-t")).toBe("0.5");
+      expect(shapeDuringAnimation.getAttribute("data-is-animating")).toBe("true");
+      expect(shapeDuringAnimation.getAttribute("data-is-entrance")).toBe("true");
 
-      await manager.completeAnimation();
-      flush();
-      expect(container.querySelector(".recharts-area clipPath")).toBeNull();
+      // After animation completes, isEntrance becomes false because previous items are now stored
+      await animationManager.completeAnimation();
+      const shapeAfterAnimation = container.querySelector(".custom-area-shape");
+      assertNotNull(shapeAfterAnimation);
+      expect(shapeAfterAnimation.getAttribute("data-t")).toBe("1");
+      expect(shapeAfterAnimation.getAttribute("data-is-animating")).toBe("false");
+      expect(shapeAfterAnimation.getAttribute("data-is-entrance")).toBe("false");
     });
 
-    it("should pass animationElapsedTime / isAnimating / isEntrance to the custom shape", async () => {
-      const manager = new MockProgressAnimationManager("area-shape");
-      const { container } = renderShapeTestCase(manager);
-      flush();
+    it("should skip clipPath entrance animation when custom shape is provided", async () => {
+      const { container, animationManager } = renderShapeTestCase();
 
-      await manager.setAnimationProgress(0.5);
-      flush();
-      const during = container.querySelector(".custom-area-shape");
-      expect(during).not.toBeNull();
-      expect(during?.getAttribute("data-t")).toBe("0.5");
-      expect(during?.getAttribute("data-is-animating")).toBe("true");
-      expect(during?.getAttribute("data-is-entrance")).toBe("true");
+      await animationManager.setAnimationProgress(0.5);
+      assertClipPathNotPresent(container);
 
-      // After the animation completes: isEntrance becomes false (previous items stored).
-      await manager.completeAnimation();
-      flush();
-      const after = container.querySelector(".custom-area-shape");
-      expect(after).not.toBeNull();
-      expect(after?.getAttribute("data-t")).toBe("1");
-      expect(after?.getAttribute("data-is-animating")).toBe("false");
-      expect(after?.getAttribute("data-is-entrance")).toBe("false");
+      await animationManager.completeAnimation();
+      assertClipPathNotPresent(container);
+    });
+
+    it("should have isAnimating=true on the very first render to prevent flash of wrong content", () => {
+      const { container } = renderShapeTestCase();
+
+      const shape = container.querySelector(".custom-area-shape");
+      assertNotNull(shape);
+      expect(shape.getAttribute("data-is-animating")).toBe("true");
+      expect(shape.getAttribute("data-is-entrance")).toBe("true");
+      expect(shape.getAttribute("data-t")).toBe("0");
+    });
+  });
+
+  describe("range baseline with custom animationInterpolateFn", () => {
+    const rangeData = [
+      { name: "Page A", range: [120, 400] },
+      { name: "Page B", range: [160, 300] },
+      { name: "Page C", range: [80, 240] },
+    ];
+
+    const collapseToBottom: AnimationInterpolateFn<AreaPointItem, CartesianLayout> = (
+      items,
+      animationElapsedTime,
+    ) => {
+      if (items == null) {
+        return [];
+      }
+      if (animationElapsedTime === 1) {
+        return items.flatMap((item) => (item.status === "removed" ? [] : [item.next]));
+      }
+      return items.flatMap((item) => (item.status === "removed" ? [] : [{ ...item.next, y: 100 }]));
+    };
+
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <AreaChart data={rangeData} width={100} height={100}>
+        <Area
+          type="linear"
+          dataKey="range"
+          stroke="#8884d8"
+          fill="#8884d8"
+          fillOpacity={0.2}
+          animationEasing="linear"
+          animationInterpolateFn={collapseToBottom}
+        />
+        {props.children}
+      </AreaChart>
+    ));
+
+    it("should animate the range baseline with the same custom entrance interpolation as the main curve", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      const curvesDuringAnimation = getAreaCurveDs(container);
+      expect(curvesDuringAnimation).toHaveLength(2);
+      expect(curvesDuringAnimation[0]).toBe(curvesDuringAnimation[1]);
+
+      await animationManager.completeAnimation();
+      const curvesAfterAnimation = getAreaCurveDs(container);
+      expect(curvesAfterAnimation).toHaveLength(2);
+      expect(curvesAfterAnimation[0]).not.toBe(curvesAfterAnimation[1]);
+    });
+  });
+
+  describe("interrupting a range data swap animation", () => {
+    const rangeDataA = [
+      { name: "Page A", range: [120, 400] },
+      { name: "Page B", range: [160, 300] },
+      { name: "Page C", range: [80, 240] },
+    ];
+
+    const rangeDataB = [
+      { name: "Page A", range: [60, 220] },
+      { name: "Page B", range: [220, 420] },
+      { name: "Page C", range: [140, 360] },
+    ];
+
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(rangeDataA);
+
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => setData((prev) => (prev === rangeDataA ? rangeDataB : rangeDataA))}
+          >
+            Swap dataset
+          </button>
+          <AreaChart data={data()} width={100} height={100}>
+            <Area
+              type="linear"
+              dataKey="range"
+              stroke="#8884d8"
+              fill="#8884d8"
+              fillOpacity={0.2}
+              animationEasing="linear"
+            />
+            {props.children}
+          </AreaChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+      await animationManager.setAnimationProgress(0.4);
+      return button;
+    }
+
+    it("should preserve the in-flight range paths when an update is interrupted", async () => {
+      const { container, animationManager } = renderTestCase();
+      const button = await prime(container, animationManager);
+
+      const frameBeforeInterruption = getAreaCurveDs(container);
+
+      act(() => {
+        button.click();
+      });
+
+      expect(getAreaCurveDs(container)).toEqual(frameBeforeInterruption);
+    });
+
+    it("should continue the interrupted range swap from the current geometry on the next tick", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      await animationManager.completeAnimation();
+      const finalRangeDataA = getAreaCurveDs(container);
+
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+      await animationManager.setAnimationProgress(0.4);
+
+      const frameBeforeInterruption = getAreaCurveDs(container);
+
+      act(() => {
+        button.click();
+      });
+
+      await animationManager.setAnimationProgress(0.1);
+      const frameAfterRestart = getAreaCurveDs(container);
+
+      expect(frameAfterRestart).toHaveLength(frameBeforeInterruption.length);
+      expect(finalRangeDataA).toHaveLength(frameBeforeInterruption.length);
+
+      frameAfterRestart.forEach((path, index) => {
+        expectPathToInterpolateLinearly(
+          path,
+          frameBeforeInterruption[index],
+          finalRangeDataA[index],
+          0.1,
+        );
+      });
+    });
+  });
+
+  describe("interrupting the website range area example with default animation", () => {
+    const dataA = [
+      { name: "Jan", range: [800, 2600] as [number, number] },
+      { name: "Feb", range: [1100, 3300] as [number, number] },
+      { name: "Mar", range: [900, 2800] as [number, number] },
+      { name: "Apr", range: [1400, 3900] as [number, number] },
+      { name: "May", range: [1200, 3500] as [number, number] },
+      { name: "Jun", range: [1600, 5000] as [number, number] },
+    ];
+
+    const dataB = [
+      { name: "Jan", range: [400, 1800] as [number, number] },
+      { name: "Feb", range: [1500, 4200] as [number, number] },
+      { name: "Mar", range: [700, 2100] as [number, number] },
+      { name: "Apr", range: [1800, 4700] as [number, number] },
+      { name: "May", range: [1000, 2400] as [number, number] },
+      { name: "Jun", range: [2200, 5000] as [number, number] },
+    ];
+
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(dataA);
+
+      return (
+        <div>
+          <button type="button" onClick={() => setData((prev) => (prev === dataA ? dataB : dataA))}>
+            Swap dataset
+          </button>
+          <AreaChart data={data()} width={100} height={100}>
+            <XAxis dataKey="name" />
+            <YAxis domain={[0, 5200]} />
+            <Area
+              type="linear"
+              dataKey="range"
+              stroke="#8884d8"
+              fill="#8884d8"
+              fillOpacity={0.2}
+              animationEasing="linear"
+            />
+            <Area
+              type="linear"
+              dataKey={doubleUpperRange}
+              baseValue="dataMax"
+              stroke="#84d888"
+              fill="#84d888"
+              fillOpacity={0.2}
+              animationEasing="linear"
+            />
+            {props.children}
+          </AreaChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    it("should continue the example update from the in-flight geometry on interruption", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      await animationManager.completeAnimation();
+      const finalDataA = getAreaCurveDs(container);
+
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+      await animationManager.setAnimationProgress(0.4);
+
+      const frameBeforeInterruption = getAreaCurveDs(container);
+
+      act(() => {
+        button.click();
+      });
+
+      await animationManager.setAnimationProgress(0.1);
+      const frameAfterRestart = getAreaCurveDs(container);
+
+      expect(frameAfterRestart).toHaveLength(frameBeforeInterruption.length);
+      expect(finalDataA).toHaveLength(frameBeforeInterruption.length);
+
+      frameAfterRestart.forEach((path, index) => {
+        expectPathToInterpolateLinearly(
+          path,
+          frameBeforeInterruption[index],
+          finalDataA[index],
+          0.1,
+        );
+      });
+    });
+  });
+
+  describe("interrupting the scalar-baseline area from the website example", () => {
+    const dataA = [
+      { name: "Jan", range: [800, 2600] as [number, number] },
+      { name: "Feb", range: [1100, 3300] as [number, number] },
+      { name: "Mar", range: [900, 2800] as [number, number] },
+      { name: "Apr", range: [1400, 3900] as [number, number] },
+      { name: "May", range: [1200, 3500] as [number, number] },
+      { name: "Jun", range: [1600, 5000] as [number, number] },
+    ];
+
+    const dataB = [
+      { name: "Jan", range: [400, 1800] as [number, number] },
+      { name: "Feb", range: [1500, 4200] as [number, number] },
+      { name: "Mar", range: [700, 2100] as [number, number] },
+      { name: "Apr", range: [1800, 4700] as [number, number] },
+      { name: "May", range: [1000, 2400] as [number, number] },
+      { name: "Jun", range: [2200, 5000] as [number, number] },
+    ];
+
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(dataA);
+
+      return (
+        <div>
+          <button type="button" onClick={() => setData((prev) => (prev === dataA ? dataB : dataA))}>
+            Swap dataset
+          </button>
+          <AreaChart data={data()} width={100} height={100}>
+            <XAxis dataKey="name" />
+            <YAxis domain={[0, 5200]} />
+            <Area
+              type="linear"
+              dataKey={doubleUpperRange}
+              baseValue="dataMax"
+              stroke="#84d888"
+              fill="#84d888"
+              fillOpacity={0.2}
+              animationEasing="linear"
+            />
+            {props.children}
+          </AreaChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    it("should continue the scalar-baseline area from the in-flight geometry on interruption", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      await animationManager.completeAnimation();
+      const finalDataA = getAreaCurveDs(container);
+
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+      await animationManager.setAnimationProgress(0.4);
+
+      const frameBeforeInterruption = getAreaCurveDs(container);
+
+      act(() => {
+        button.click();
+      });
+
+      await animationManager.setAnimationProgress(0.1);
+      const frameAfterRestart = getAreaCurveDs(container);
+
+      expect(frameAfterRestart).toHaveLength(frameBeforeInterruption.length);
+      expect(finalDataA).toHaveLength(frameBeforeInterruption.length);
+
+      frameAfterRestart.forEach((path, index) => {
+        expectPathToInterpolateLinearly(
+          path,
+          frameBeforeInterruption[index],
+          finalDataA[index],
+          0.1,
+        );
+      });
     });
   });
 });

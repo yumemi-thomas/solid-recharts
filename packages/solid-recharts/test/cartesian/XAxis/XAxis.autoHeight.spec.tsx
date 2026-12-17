@@ -1,5 +1,5 @@
-// Port of recharts 3.10.1 test/cartesian/XAxis/XAxis.autoHeight.spec.tsx.
-import { flush } from "solid-js";
+// Port of recharts 3.11.3 test/cartesian/XAxis/XAxis.autoHeight.spec.tsx.
+import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 import { Bar, BarChart, XAxis } from "../../../src";
@@ -50,5 +50,28 @@ describe('<XAxis height="auto" />', () => {
     const xAxis = container.querySelector(".xAxis");
     assertNotNull(xAxis);
     expect(xAxis.querySelector("line")).toHaveAttribute("height", "88");
+  });
+
+  it("should render x-axis with dynamically calculated height even after starting from empty data", () => {
+    mockGetBoundingClientRect({ width: 30, height: 80 });
+
+    const [chartData, setChartData] = createSignal<typeof data>([]);
+    const { container } = render(() => (
+      <BarChart width={400} height={300} data={chartData()}>
+        <XAxis dataKey="name" height="auto" />
+        <Bar dataKey="amt" />
+      </BarChart>
+    ));
+    setChartData(data);
+    flush();
+
+    const tickElements = container.querySelectorAll(".recharts-cartesian-axis-tick-value");
+    expect(tickElements).toHaveLength(3);
+
+    const xAxis = container.querySelector(".xAxis");
+    assertNotNull(xAxis);
+    const xAxisLine = xAxis.querySelector("line");
+
+    expect(xAxisLine).toHaveAttribute("height", "88"); // 80 height + 6 tick size + 2 tick margin
   });
 });

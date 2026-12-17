@@ -72,7 +72,7 @@ export default function ShadcnPieLabelList() {
       <CardContent class="flex-1 pb-0">
         <ChartContainer
           config={chartConfig}
-          class="mx-auto aspect-square max-h-[250px] [&_.recharts-text]:fill-background"
+          class="mx-auto aspect-square max-h-[250px] [&_.recharts-text]:fill-background!"
         >
           <PieChart>
             <ChartTooltip
@@ -98,7 +98,7 @@ export default function ShadcnPieLabelList() {
                   }
                   text-anchor="middle"
                   dominant-baseline="central"
-                  class="fill-background"
+                  class="fill-background!"
                   stroke="none"
                   font-size="12"
                 >

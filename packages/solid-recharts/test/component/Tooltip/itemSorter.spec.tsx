@@ -60,7 +60,7 @@ describe("itemSorter in ComposedChart", () => {
           <Bar dataKey="pv" name="bar" id="bar-pv" />
           <Line dataKey="amt" name="line" id="line-amt" />
           {/* name prop on Scatter doesn't do anything, not sure why */}
-          <Scatter dataKey="uv" name="scatter" id="scatter-uv" />
+          <Scatter dataKey="pv" name="scatter" id="scatter-uv" />
           <YAxis dataKey="pv" />
           <XAxis dataKey="name" />
           <Tooltip itemSorter={itemSorter} />
@@ -102,11 +102,13 @@ describe("itemSorter in ComposedChart", () => {
               type: undefined,
               unit: undefined,
               graphicalItemId: "area-uv",
+              ignoreDataEntryColors: true,
             },
           },
           {
             dataDefinedOnItem: undefined,
             getPosition: noop,
+            getEntryColor: expect.any(Function),
             settings: {
               color: undefined,
               dataKey: "pv",
@@ -136,6 +138,7 @@ describe("itemSorter in ComposedChart", () => {
               type: undefined,
               unit: undefined,
               graphicalItemId: "line-amt",
+              ignoreDataEntryColors: true,
             },
           },
           {
@@ -331,7 +334,7 @@ describe("itemSorter in ComposedChart", () => {
             ]),
             settings: {
               color: undefined,
-              dataKey: "uv",
+              dataKey: "pv",
               fill: undefined,
               hide: false,
               name: "scatter",
@@ -449,7 +452,10 @@ describe("itemSorter in ComposedChart", () => {
             graphicalItemId: "scatter-uv",
           },
         ]);
-        expect(spy).toHaveBeenCalledTimes(3);
+        // Upstream counts 3: its Scatter registers its tooltip entry once the points are computed from the
+        // registered Scatter (src/cartesian/Scatter.tsx:1207-1215), one commit after the Scatter registered.
+        // Here the entry has the points when it is registered, so that render is not there.
+        expect(spy).toHaveBeenCalledTimes(2);
       });
     });
 
@@ -626,7 +632,7 @@ describe("itemSorter in ComposedChart", () => {
           <Line dataKey="amt" name="Line" id="line-amt" />
           <Area dataKey="uv" name="Area" id="area-uv" />
           <Bar dataKey="pv" name="Bar" id="bar-pv" />
-          <Scatter dataKey="uv" name="Scatter" id="scatter-uv" />
+          <Scatter dataKey="pv" name="Scatter" id="scatter-uv" />
           <YAxis dataKey="pv" name="YAxis" />
           <XAxis dataKey="name" name="XAxis" />
           <Tooltip itemSorter={itemSorter} />
@@ -752,7 +758,10 @@ describe("itemSorter in ComposedChart", () => {
             value: 2400,
           },
         ]);
-        expect(spy).toHaveBeenCalledTimes(3);
+        // Upstream counts 3: its Scatter registers its tooltip entry once the points are computed from the
+        // registered Scatter (src/cartesian/Scatter.tsx:1207-1215), one commit after the Scatter registered.
+        // Here the entry has the points when it is registered, so that render is not there.
+        expect(spy).toHaveBeenCalledTimes(2);
       });
     });
 
@@ -1364,7 +1373,6 @@ describe("itemSorter in RadialBarChart", () => {
                 startAngle: 0,
                 endAngle: 360,
               },
-              clockWise: false,
               payload: {
                 name: "Page A",
                 uv: 400,
@@ -1377,7 +1385,7 @@ describe("itemSorter in RadialBarChart", () => {
               innerRadius: 3.9333333333333336,
               outerRadius: 11.933333333333334,
               startAngle: 0,
-              endAngle: 360,
+              endAngle: 14.693877551020407,
             },
             stroke: undefined,
             type: undefined,
@@ -1405,7 +1413,6 @@ describe("itemSorter in RadialBarChart", () => {
                 startAngle: 0,
                 endAngle: 360,
               },
-              clockWise: false,
               payload: {
                 name: "Page A",
                 uv: 400,
@@ -1418,7 +1425,7 @@ describe("itemSorter in RadialBarChart", () => {
               innerRadius: 15.933333333333334,
               outerRadius: 23.933333333333334,
               startAngle: 0,
-              endAngle: 2160,
+              endAngle: 88.16326530612244,
             },
             stroke: undefined,
             type: undefined,
@@ -1446,7 +1453,6 @@ describe("itemSorter in RadialBarChart", () => {
                 startAngle: 0,
                 endAngle: 360,
               },
-              clockWise: false,
               payload: {
                 name: "Page A",
                 uv: 400,
@@ -1459,7 +1465,7 @@ describe("itemSorter in RadialBarChart", () => {
               innerRadius: 27.933333333333334,
               outerRadius: 35.93333333333334,
               startAngle: 0,
-              endAngle: 2160,
+              endAngle: 88.16326530612244,
             },
             stroke: undefined,
             type: undefined,
@@ -1524,10 +1530,9 @@ describe("itemSorter in RadialBarChart", () => {
               outerRadius: 129.93333333333334,
               startAngle: 0,
             },
-            clockWise: false,
             cx: 300,
             cy: 300,
-            endAngle: 180,
+            endAngle: 7.346938775510203,
             innerRadius: 121.93333333333334,
             name: "Page D",
             outerRadius: 129.93333333333334,
@@ -1565,10 +1570,9 @@ describe("itemSorter in RadialBarChart", () => {
               outerRadius: 141.93333333333334,
               startAngle: 0,
             },
-            clockWise: false,
             cx: 300,
             cy: 300,
-            endAngle: 8820,
+            endAngle: 360,
             innerRadius: 133.93333333333334,
             name: "Page D",
             outerRadius: 141.93333333333334,
@@ -1606,10 +1610,9 @@ describe("itemSorter in RadialBarChart", () => {
               outerRadius: 153.93333333333334,
               startAngle: 0,
             },
-            clockWise: false,
             cx: 300,
             cy: 300,
-            endAngle: 2160,
+            endAngle: 88.16326530612244,
             innerRadius: 145.93333333333334,
             name: "Page D",
             outerRadius: 153.93333333333334,
@@ -1694,7 +1697,6 @@ describe("itemSorter in RadialBarChart", () => {
                 startAngle: 0,
                 endAngle: 360,
               },
-              clockWise: false,
               payload: {
                 name: "Page A",
                 uv: 400,
@@ -1707,7 +1709,7 @@ describe("itemSorter in RadialBarChart", () => {
               innerRadius: 3.9333333333333336,
               outerRadius: 11.933333333333334,
               startAngle: 0,
-              endAngle: 360,
+              endAngle: 14.693877551020407,
             },
             stroke: undefined,
             type: undefined,
@@ -1735,7 +1737,6 @@ describe("itemSorter in RadialBarChart", () => {
                 startAngle: 0,
                 endAngle: 360,
               },
-              clockWise: false,
               payload: {
                 name: "Page A",
                 uv: 400,
@@ -1748,7 +1749,7 @@ describe("itemSorter in RadialBarChart", () => {
               innerRadius: 15.933333333333334,
               outerRadius: 23.933333333333334,
               startAngle: 0,
-              endAngle: 2160,
+              endAngle: 88.16326530612244,
             },
             stroke: undefined,
             type: undefined,
@@ -1776,7 +1777,6 @@ describe("itemSorter in RadialBarChart", () => {
                 startAngle: 0,
                 endAngle: 360,
               },
-              clockWise: false,
               payload: {
                 name: "Page A",
                 uv: 400,
@@ -1789,7 +1789,7 @@ describe("itemSorter in RadialBarChart", () => {
               innerRadius: 27.933333333333334,
               outerRadius: 35.93333333333334,
               startAngle: 0,
-              endAngle: 2160,
+              endAngle: 88.16326530612244,
             },
             stroke: undefined,
             type: undefined,
@@ -1870,10 +1870,9 @@ describe("itemSorter in RadialBarChart", () => {
               outerRadius: 129.93333333333334,
               startAngle: 0,
             },
-            clockWise: false,
             cx: 300,
             cy: 300,
-            endAngle: 180,
+            endAngle: 7.346938775510203,
             innerRadius: 121.93333333333334,
             name: "Page D",
             outerRadius: 129.93333333333334,
@@ -1911,10 +1910,9 @@ describe("itemSorter in RadialBarChart", () => {
               outerRadius: 141.93333333333334,
               startAngle: 0,
             },
-            clockWise: false,
             cx: 300,
             cy: 300,
-            endAngle: 8820,
+            endAngle: 360,
             innerRadius: 133.93333333333334,
             name: "Page D",
             outerRadius: 141.93333333333334,
@@ -1952,10 +1950,9 @@ describe("itemSorter in RadialBarChart", () => {
               outerRadius: 153.93333333333334,
               startAngle: 0,
             },
-            clockWise: false,
             cx: 300,
             cy: 300,
-            endAngle: 2160,
+            endAngle: 88.16326530612244,
             innerRadius: 145.93333333333334,
             name: "Page D",
             outerRadius: 153.93333333333334,

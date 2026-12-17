@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { getRelativeCoordinate } from "../../src/util/getRelativeCoordinate";
 import { getMockDomRect } from "../helper/mockGetBoundingClientRect";
 import {
@@ -245,6 +245,24 @@ describe("getRelativeCoordinate", () => {
       ];
 
       expect(actual).toEqual(expected);
+    });
+  });
+
+  describe("with native events", () => {
+    it("should read the position from the element that handles the event", () => {
+      const element = document.createElement("div");
+      vi.spyOn(element, "getBoundingClientRect").mockReturnValue(
+        getMockDomRect({ left: 50, top: 40, width: 100, height: 100 }),
+      );
+      const spy = vi.fn((event: MouseEvent) => getRelativeCoordinate(event));
+      element.addEventListener("click", spy);
+      element.dispatchEvent(new MouseEvent("click", { clientX: 60, clientY: 70 }));
+      expect(spy).toHaveLastReturnedWith({ relativeX: 10, relativeY: 30 });
+    });
+
+    it("should throw when the event is no longer being handled", () => {
+      const event = new MouseEvent("click", { clientX: 60, clientY: 70 });
+      expect(() => getRelativeCoordinate(event)).toThrow(TypeError);
     });
   });
 });

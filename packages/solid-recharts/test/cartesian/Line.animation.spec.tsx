@@ -1,475 +1,842 @@
-// Port of recharts 3.8.1 test/cartesian/Line.animation.spec.tsx (commit 7a23854).
-//
-// Recoverable subset: the static (isAnimationActive={false}) facts and the simple
-// "draw" animation (stroke-dasharray reveal with the path geometry unchanged), driven
-// by the ported MockProgressAnimationManager via AnimationManagerContext.
-// getTotalLength is mocked on SVGElement.prototype (jsdom lacks it) to 100.
-//
-// Solid deviations: `render(() => …)` + `flush()` (store writes are microtask-batched);
-// the per-render `animationManager` is supplied through AnimationManagerContext rather
-// than returned by the test-case helper (recharts wires it into its provider).
-//
-// PERMANENT-N/A (NOT ported, one-line reason each):
-//   - "in ComposedChart with sparse best-fit line data" (×2): covered by the dedicated
-//     Line.sparseAnimationPath.spec.tsx port.
-//   - "with <Legend /> sibling" / "responsive charts" / "layout changes" / "YAxis
-//     width=auto" path-not-move (×~6): late-resize + Legend-height re-layout coupling —
-//     mockSequenceOfGetBoundingClientRect resize choreography, deferred as layout infra.
-//   - "when changing dataKey prop" (×~8): same tween mechanics as the now-PORTED
-//     "tests that change data array" / "add more elements" blocks below (data-change
-//     morph via prevPoints + dash continuation); the dataKey variant only differs in
-//     which prop swaps, so it is covered by those ports. Remaining unported bits of
-//     those blocks are render-count assertions coupled to React's re-render scheduling.
-//   - "key prop to force re-animation", "line hides during animation", "strokeWidth
-//     changes during animation" (×~5): React key remount / mid-animation prop-change
-//     scheduling — render-count coupled.
-import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
-import { createSignal, flush } from "solid-js";
-import { render } from "@solidjs/testing-library";
-import { LineChart, Line } from "../../src";
-import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
-import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
+// Ported from recharts 3.11.3 test/cartesian/Line.animation.spec.tsx.
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { afterAll, describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { act, createAnimatedTestCase } from "../helper/createAnimatedTestCase";
+import { ComposedChart, Legend, Line, LineChart, Scatter, XAxis, YAxis } from "../../src";
 import { PageData } from "../_data";
-import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
-import { expectLabels, type ExpectedLabel } from "../helper/expectLabel";
+import { mockGetTotalLength, restoreMockGetTotalLength } from "../helper/mockGetTotalLength";
+import { ExpectedLabel, expectLabels } from "../helper/expectLabel";
+import {
+  mockGetBoundingClientRect,
+  mockSequenceOfGetBoundingClientRect,
+} from "../helper/mockGetBoundingClientRect";
+import { mockHTMLElementProperty } from "../helper/mockHTMLElementProperty";
+import { expectDots } from "../helper/expectDots";
+import { expectLines } from "../helper/expectLine";
+import type { MockAnimationManager } from "../animation/mockControllerAnimationManager";
 import { assertNotNull } from "../helper/assertNotNull";
 
-type WithTotalLength = { getTotalLength?: () => number };
-
-function getLine(container: Element): SVGPathElement {
+function getLine(container: HTMLElement) {
   const line = container.querySelector(".recharts-line-curve");
   assertNotNull(line);
-  return line as SVGPathElement;
+  return line;
 }
-
-function expectDots(container: Element, expected: ReadonlyArray<{ cx: string; cy: string }>): void {
-  const dots = Array.from(container.querySelectorAll(".recharts-line-dot")).map((d) => ({
-    cx: d.getAttribute("cx"),
-    cy: d.getAttribute("cy"),
-  }));
-  expect(dots).toEqual(expected);
-}
-
-const expectedUvLabels: ReadonlyArray<ExpectedLabel> = [
-  { height: "0", offset: "5", textContent: "400", width: "0", x: "5", y: "5" },
-  { height: "0", offset: "5", textContent: "300", width: "0", x: "23", y: "27.5" },
-  { height: "0", offset: "5", textContent: "300", width: "0", x: "41", y: "27.5" },
-  { height: "0", offset: "5", textContent: "200", width: "0", x: "59", y: "50" },
-  { height: "0", offset: "5", textContent: "278", width: "0", x: "77", y: "32.45" },
-  { height: "0", offset: "5", textContent: "189", width: "0", x: "95", y: "52.475" },
-];
-
-const expectedDots = [
-  { cx: "5", cy: "5" },
-  { cx: "23", cy: "27.5" },
-  { cx: "41", cy: "27.5" },
-  { cx: "59", cy: "50" },
-  { cx: "77", cy: "32.45" },
-  { cx: "95", cy: "52.475" },
-];
 
 describe("Line animation", () => {
-  let original: (() => number) | undefined;
-  beforeAll(() => {
-    const proto = SVGElement.prototype as WithTotalLength;
-    original = proto.getTotalLength;
-    proto.getTotalLength = (): number => 100;
-  });
-  afterAll(() => {
-    (SVGElement.prototype as WithTotalLength).getTotalLength = original;
-  });
   beforeEach(() => {
-    mockGetBoundingClientRect({ width: 100, height: 100 });
+    mockSequenceOfGetBoundingClientRect([
+      { width: 0, height: 0, left: 0, top: 50 },
+      { width: 50, height: 50, left: 0, top: 50 },
+    ]);
   });
 
-  it("draws the curve via stroke-dasharray (d unchanged) to fully revealed at t=1", async () => {
-    const manager = new MockProgressAnimationManager("line-anim");
-    const { container } = render(() => (
-      <AnimationControllerProvider value={manager.factory}>
-        <LineChart width={400} height={400} data={PageData}>
-          <Line dataKey="uv" />
-        </LineChart>
-      </AnimationControllerProvider>
-    ));
-    flush();
-
-    const curve = container.querySelector(".recharts-line-curve");
-    expect(curve).not.toBeNull();
-    const dInitial = curve?.getAttribute("d");
-    expect(dInitial).toBeTruthy();
-    expect(curve?.getAttribute("stroke-dasharray") ?? "").toMatch(/^0px/);
-
-    await manager.completeAnimation();
-    flush();
-
-    // v3.9: a fully-revealed line removes its entrance stroke-dasharray entirely.
-    expect(
-      container.querySelector(".recharts-line-curve")?.getAttribute("stroke-dasharray"),
-    ).toBeNull();
-    expect(container.querySelector(".recharts-line-curve")?.getAttribute("d")).toBe(dInitial);
+  beforeAll(() => {
+    mockGetTotalLength(100);
   });
+
+  afterAll(() => {
+    restoreMockGetTotalLength();
+  });
+
+  const expectedUvLabels: ReadonlyArray<ExpectedLabel> = [
+    {
+      height: "0",
+      offset: "5",
+      textContent: "400",
+      width: "0",
+      x: "5",
+      y: "5",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "300",
+      width: "0",
+      x: "23",
+      y: "27.5",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "300",
+      width: "0",
+      x: "41",
+      y: "27.5",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "200",
+      width: "0",
+      x: "59",
+      y: "50",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "278",
+      width: "0",
+      x: "77",
+      y: "32.45",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "189",
+      width: "0",
+      x: "95",
+      y: "52.475",
+    },
+  ];
+
+  const expectedPvLabels: ReadonlyArray<ExpectedLabel> = [
+    {
+      height: "0",
+      offset: "5",
+      textContent: "2400",
+      width: "0",
+      x: "5",
+      y: "73.4",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "4567",
+      width: "0",
+      x: "23",
+      y: "53.897000000000006",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "1398",
+      width: "0",
+      x: "41",
+      y: "82.41799999999999",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "9800",
+      width: "0",
+      x: "59",
+      y: "6.8000000000000025",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "3908",
+      width: "0",
+      x: "77",
+      y: "59.827999999999996",
+    },
+    {
+      height: "0",
+      offset: "5",
+      textContent: "4800",
+      width: "0",
+      x: "95",
+      y: "51.8",
+    },
+  ];
 
   describe("with isAnimationActive={false}", () => {
-    const renderStatic = () =>
-      render(() => (
-        <LineChart data={PageData} width={100} height={100}>
-          <Line dataKey="uv" isAnimationActive={false} label />
-        </LineChart>
-      ));
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <LineChart data={PageData} width={100} height={100}>
+        <Line dataKey="uv" isAnimationActive={false} label />
+        {props.children}
+      </LineChart>
+    ));
 
     it("should render the line without stroke-dasharray", () => {
-      const { container } = renderStatic();
-      flush();
+      const { container } = renderTestCase();
+
       const line = getLine(container);
       expect(line).toBeInTheDocument();
+      // the path is fully rendered
       expect(line).toHaveAttribute("d", "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475");
+      // the line never receives stroke-dasharray, so it is fully visible straight away
       expect(line).not.toHaveAttribute("stroke-dasharray");
     });
 
     it("should render all the dots without animation", () => {
-      const { container } = renderStatic();
-      flush();
-      expectDots(container, expectedDots);
+      const { container } = renderTestCase();
+
+      expectDots(container, [
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "23",
+          cy: "27.5",
+        },
+        {
+          cx: "41",
+          cy: "27.5",
+        },
+        {
+          cx: "59",
+          cy: "50",
+        },
+        {
+          cx: "77",
+          cy: "32.45",
+        },
+        {
+          cx: "95",
+          cy: "52.475",
+        },
+      ]);
     });
 
     it("should render all labels without animation", () => {
-      const { container } = renderStatic();
-      flush();
+      const { container } = renderTestCase();
+
       expectLabels(container, expectedUvLabels);
     });
   });
 
   describe("with simple props", () => {
-    const renderAnimated = () => {
-      const manager = new MockProgressAnimationManager("line-simple");
-      const result = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <LineChart data={PageData} width={100} height={100}>
-            <Line dataKey="uv" animationEasing="linear" label />
-          </LineChart>
-        </AnimationControllerProvider>
-      ));
-      return { ...result, animationManager: manager };
-    };
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <LineChart data={PageData} width={100} height={100}>
+        <Line dataKey="uv" animationEasing="linear" label />
+        {props.children}
+      </LineChart>
+    ));
 
-    it("should start the line with fully generated path and a 0-length visible dash", () => {
-      const { container } = renderAnimated();
-      flush();
+    it("should start the line with fully generated path but 0 stroke-dasharray", () => {
+      const { container } = renderTestCase();
+
       const line = getLine(container);
       expect(line).toBeInTheDocument();
+      // the path is fully rendered
       expect(line).toHaveAttribute("d", "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475");
-      // recharts asserts "0px 0px" here, but only because its initial render has not
-      // yet measured the path (totalLength=0). Solid's pathRef measures eagerly during
-      // the flush, so the gap is the real totalLength (100). The visible length is 0
-      // either way — the line is invisible at t=0, which is the property under test.
-      expect(line.getAttribute("stroke-dasharray")).toMatch(/^0px /);
+      // but the strokeDasharray is 0px (dash) - 100px (gap) so the line is not visible
+      expect(line).toHaveAttribute("stroke-dasharray", "0px 100px");
     });
 
     it("should animate line left-to-right by continually extending the stroke-dasharray", async () => {
-      const { container, animationManager } = renderAnimated();
-      flush();
+      const { container, animationManager } = renderTestCase();
 
       await animationManager.setAnimationProgress(0.1);
-      flush();
-      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "10px 100px");
+
+      const line = getLine(container);
+      // after travelling 10% of the path, the stroke-dasharray should be 10px visible with a totalLength gap
+      expect(line).toHaveAttribute("stroke-dasharray", "10px 100px");
 
       await animationManager.setAnimationProgress(0.2);
-      flush();
-      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "20px 100px");
 
-      // v3.9: once the line is fully revealed, useAnimatedLineLength returns null
-      // and LineDrawShape removes the entrance stroke-dasharray (nothing to mask).
+      // after travelling 20% of the path, the stroke-dasharray should be 20px visible with a totalLength gap
+      expect(line).toHaveAttribute("stroke-dasharray", "20px 100px");
+
       await animationManager.setAnimationProgress(1);
-      flush();
-      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+      // after the line is fully visible, stroke-dasharray is removed (no need to mask anything)
+      expect(line).not.toHaveAttribute("stroke-dasharray");
 
       await animationManager.completeAnimation();
-      flush();
-      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+      // After the animation is completed, stroke-dasharray should remain absent.
+      expect(line).not.toHaveAttribute("stroke-dasharray");
     });
 
     it("should remove the stroke-dasharray when the animation is completed", async () => {
-      const { container, animationManager } = renderAnimated();
-      flush();
+      const { container, animationManager } = renderTestCase();
+
       await animationManager.setAnimationProgress(1);
-      flush();
-      // v3.9: fully-revealed line carries no entrance stroke-dasharray.
-      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      const line = getLine(container);
+      expect(line).not.toHaveAttribute("stroke-dasharray");
     });
 
     it("should render all the dots without animation", () => {
-      const { container } = renderAnimated();
-      flush();
-      expectDots(container, expectedDots);
+      const { container } = renderTestCase();
+
+      expectDots(container, [
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "23",
+          cy: "27.5",
+        },
+        {
+          cx: "41",
+          cy: "27.5",
+        },
+        {
+          cx: "59",
+          cy: "50",
+        },
+        {
+          cx: "77",
+          cy: "32.45",
+        },
+        {
+          cx: "95",
+          cy: "52.475",
+        },
+      ]);
     });
 
     it("should hide all labels until the animation is completed", async () => {
-      const { container, animationManager } = renderAnimated();
-      flush();
-      // v3.9: onAnimationStart fires synchronously when the animation is created, so
-      // labels are hidden from the very first render (matches recharts 3.9).
+      const { container, animationManager } = renderTestCase();
+
+      /*
+       * ... the very first tick, the first render, no labels
+       */
       expectLabels(container, []);
 
+      // but after the first tick, all labels are hidden
       await animationManager.setAnimationProgress(0.1);
-      flush();
+
       expectLabels(container, []);
 
+      // just before the end, still hidden
       await animationManager.setAnimationProgress(0.9);
-      flush();
       expectLabels(container, []);
 
+      // and after the animation is completed, all labels pop up all at once
       await animationManager.completeAnimation();
-      flush();
       expectLabels(container, expectedUvLabels);
     });
 
     it("should not move the path itself during the animation", async () => {
-      const { container, animationManager } = renderAnimated();
-      flush();
+      const { container, animationManager } = renderTestCase();
+
       const line = getLine(container);
+      expect(line).toBeInTheDocument();
+      // the path is fully rendered
       const initialPath = line.getAttribute("d");
       expect(initialPath).toBe("M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475");
+      expect(line.getAttribute("d")).toBe(initialPath);
+
+      // the path should not move during the animation
 
       await animationManager.setAnimationProgress(0.1);
-      flush();
-      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      expect(line.getAttribute("d")).toBe(initialPath);
 
       await animationManager.setAnimationProgress(0.9);
-      flush();
-      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      expect(line.getAttribute("d")).toBe(initialPath);
 
       await animationManager.completeAnimation();
-      flush();
-      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      expect(line.getAttribute("d")).toBe(initialPath);
     });
   });
 
-  // Data-change tween (recharts CurveWithAnimation prevPoints branch): on a new
-  // data array the path MORPHS from the previous frame's geometry to the new one
-  // and the dasharray continues from the furthest length already drawn. All
-  // expected values are byte-identical to the recharts reference.
-  describe("tests that change data array", () => {
-    type DataType = Array<{ name: string; val: number }>;
-    const uvData: DataType = PageData.map((d) => ({ name: d.name, val: d.uv }));
-    const pvData: DataType = PageData.map((d) => ({ name: d.name, val: d.pv }));
-
-    const expectedPvLabels: ReadonlyArray<ExpectedLabel> = [
-      { height: "0", offset: "5", textContent: "2400", width: "0", x: "5", y: "73.4" },
-      {
-        height: "0",
-        offset: "5",
-        textContent: "4567",
-        width: "0",
-        x: "23",
-        y: "53.897000000000006",
-      },
-      {
-        height: "0",
-        offset: "5",
-        textContent: "1398",
-        width: "0",
-        x: "41",
-        y: "82.41799999999999",
-      },
-      {
-        height: "0",
-        offset: "5",
-        textContent: "9800",
-        width: "0",
-        x: "59",
-        y: "6.8000000000000025",
-      },
-      {
-        height: "0",
-        offset: "5",
-        textContent: "3908",
-        width: "0",
-        x: "77",
-        y: "59.827999999999996",
-      },
-      { height: "0", offset: "5", textContent: "4800", width: "0", x: "95", y: "51.8" },
+  describe("in ComposedChart with sparse best-fit line data", () => {
+    const data = [
+      { index: 10000, red: 1643, blue: 790 },
+      { index: 1666, red: 182, blue: 42 },
+      { index: 625, red: 56, blue: 11 },
+      { index: 300, redLine: 0 },
+      { index: 10000, redLine: 1522 },
+      { index: 600, blueLine: 0 },
+      { index: 10000, blueLine: 678 },
     ];
 
-    const renderDataSwitch = () => {
-      const manager = new MockProgressAnimationManager("line-data-change");
-      const [data, setData] = createSignal<DataType>(uvData);
-      const result = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <LineChart data={data()} width={100} height={100}>
-            <Line dataKey="val" animationEasing="linear" label />
-          </LineChart>
-        </AnimationControllerProvider>
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <ComposedChart data={data} width={100} height={100}>
+        <XAxis dataKey="index" type="number" />
+        <YAxis type="number" />
+        <Scatter name="red" dataKey="red" fill="red" />
+        <Scatter name="blue" dataKey="blue" fill="blue" />
+        <Line
+          dataKey="blueLine"
+          stroke="blue"
+          dot={false}
+          activeDot={false}
+          legendType="none"
+          animationEasing="linear"
+        />
+        <Line
+          dataKey="redLine"
+          stroke="red"
+          dot={false}
+          activeDot={false}
+          legendType="none"
+          animationEasing="linear"
+        />
+        {props.children}
+      </ComposedChart>
+    ));
+
+    function getAnimatedLines(container: HTMLElement) {
+      return Array.from(container.querySelectorAll<SVGPathElement>(".recharts-line-curve"));
+    }
+
+    it("should keep the sparse line path present while stroke-dasharray grows during the entrance animation", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      const linesAtStart = getAnimatedLines(container);
+      expect(linesAtStart).toHaveLength(2);
+      expect(linesAtStart[0]).toHaveAttribute("d");
+      expect(linesAtStart[0]?.getAttribute("d")).not.toBe("");
+      expect(linesAtStart[0]).toHaveAttribute("stroke-dasharray", "0px 100px");
+
+      await animationManager.setAnimationProgress(0.5);
+
+      const linesMidAnimation = getAnimatedLines(container);
+      expect(linesMidAnimation).toHaveLength(2);
+      expect(linesMidAnimation[0]).toHaveAttribute("d");
+      expect(linesMidAnimation[0]?.getAttribute("d")).not.toBe("");
+      expect(linesMidAnimation[0]).toHaveAttribute("stroke-dasharray", "50px 100px");
+    });
+  });
+
+  describe("with stroke-dasharray prop", () => {
+    describe("with isAnimationActive={false}", () => {
+      const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+        <LineChart data={PageData} width={100} height={100}>
+          <Line dataKey="uv" strokeDasharray="5 5" isAnimationActive={false} />
+          {props.children}
+        </LineChart>
       ));
-      // The reference's button click: swap uv <-> pv data, then flush the
-      // deferred propagation so the keyed remount starts the new animation.
-      const changeData = (): void => {
-        setData((prev) => (prev === uvData ? pvData : uvData));
-        flush();
-      };
-      return { ...result, animationManager: manager, changeData };
-    };
 
-    describe("interrupting the initial animation", () => {
-      it("should continue growing the line where it left off", async () => {
-        const { container, animationManager, changeData } = renderDataSwitch();
-        flush();
-        await animationManager.setAnimationProgress(0.3);
-        flush();
-        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "30px 100px");
+      it("should render the line with stroke-dasharray", () => {
+        const { container } = renderTestCase();
 
-        changeData();
-        // The new animation has not ticked yet: the dash stays at the furthest
-        // length already drawn (startingPoint = longestAnimatedLength = 30).
-        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "30px 100px");
-
-        await animationManager.setAnimationProgress(0.1);
-        flush();
-        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "40px 100px");
-
-        await animationManager.setAnimationProgress(0.2);
-        flush();
-        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "50px 100px");
-
-        await animationManager.setAnimationProgress(0.3);
-        flush();
-        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "60px 100px");
-
-        // Because the animation had a head start, it arrives at full length
-        // quicker than the initial animation would. v3.9: once fully revealed the
-        // entrance stroke-dasharray is removed entirely.
-        await animationManager.setAnimationProgress(0.7);
-        flush();
-        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
-
-        await animationManager.completeAnimation();
-        flush();
-        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
-      });
-
-      it("should hide labels during the animation", async () => {
-        const { container, animationManager, changeData } = renderDataSwitch();
-        flush();
-        await animationManager.setAnimationProgress(0.3);
-        flush();
-        changeData();
-
-        // v3.9: the swap immediately starts the new animation (sync onAnimationStart),
-        // so labels are hidden right away (no brief reappearance).
-        expectLabels(container, []);
-
-        await animationManager.setAnimationProgress(0.2);
-        flush();
-        expectLabels(container, []);
-
-        await animationManager.setAnimationProgress(0.5);
-        flush();
-        expectLabels(container, []);
-
-        await animationManager.completeAnimation();
-        flush();
-        expectLabels(container, expectedPvLabels);
+        const line = getLine(container);
+        expect(line).toBeInTheDocument();
+        // the path is fully rendered
+        expect(line).toHaveAttribute("d", "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475");
+        // the line has stroke-dasharray set to 5 5
+        expect(line).toHaveAttribute("stroke-dasharray", "5 5");
       });
     });
 
-    describe("interaction after initial animation completes", () => {
-      const prime = async (
-        container: Element,
-        animationManager: MockProgressAnimationManager,
-        changeData: () => void,
-      ): Promise<void> => {
-        flush();
-        await animationManager.completeAnimation();
-        flush();
-        changeData();
-      };
+    describe("with isAnimationActive={true}", () => {
+      const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+        <LineChart data={PageData} width={100} height={100}>
+          <Line dataKey="uv" animationEasing="linear" strokeDasharray="7 3" />
+          {props.children}
+        </LineChart>
+      ));
 
-      it("should keep the whole line visible during the animation", async () => {
-        const { container, animationManager, changeData } = renderDataSwitch();
-        await prime(container, animationManager, changeData);
+      it("should start the line with fully generated path but 0 stroke-dasharray", () => {
+        const { container } = renderTestCase();
 
-        // v3.9: the entrance reached full visibility on the first animation, so
-        // useAnimatedLineLength returns null forever after. The data-change animation
-        // works by morphing the path (not the dash), and the line carries NO entrance
-        // stroke-dasharray throughout — i.e. it stays fully visible.
-        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+        const line = getLine(container);
+        expect(line).toBeInTheDocument();
+        // the path is fully rendered
+        expect(line).toHaveAttribute("d", "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475");
+        // but the strokeDasharray is 0 so the line is not visible
+        expect(line).toHaveAttribute("stroke-dasharray", "0px, 100px");
+      });
+
+      it("should animate line left-to-right by continually extending the stroke-dasharray", async () => {
+        const { container, animationManager } = renderTestCase();
 
         await animationManager.setAnimationProgress(0.1);
-        flush();
-        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
 
-        await animationManager.setAnimationProgress(0.5);
-        flush();
+        const line = getLine(container);
+        // after travelling 10% of the path, the stroke-dasharray should be 10px visible with a totalLength gap
+        // but as the line grows, it leaves behind the 7,3 dashed stroke as instructed by the prop
+        expect(line).toHaveAttribute("stroke-dasharray", "7px, 3px, 0px, 100px");
+
+        await animationManager.setAnimationProgress(0.2);
+
+        // after travelling 20% of the path, the stroke-dasharray should be 20px visible with a totalLength gap
+        expect(line).toHaveAttribute("stroke-dasharray", "7px, 3px, 7px, 3px, 0px, 100px");
+
+        await animationManager.setAnimationProgress(1);
+        // after the line is fully visible, stroke-dasharray reverts to the user-provided value
+        expect(line).toHaveAttribute("stroke-dasharray", "7 3");
+
+        await animationManager.completeAnimation();
+        // After the animation is completed, stroke-dasharray is the user-provided value.
+        expect(line).toHaveAttribute("stroke-dasharray", "7 3");
+      });
+
+      it("should preserve single-value dash gaps during animation", async () => {
+        const renderSingleDash = createAnimatedTestCase((props: { children: JSX.Element }) => (
+          <LineChart data={PageData} width={100} height={100}>
+            <Line dataKey="uv" animationEasing="linear" strokeDasharray="5" />
+            {props.children}
+          </LineChart>
+        ));
+        const { container, animationManager } = renderSingleDash();
+
+        await animationManager.setAnimationProgress(0.1);
+
+        const line = getLine(container);
+        expect(line).toHaveAttribute("stroke-dasharray", "5px, 5px, 0px, 100px");
+      });
+    });
+  });
+
+  describe("with <Legend /> sibling", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <LineChart data={PageData} width={100} height={100}>
+        <Legend />
+        <Line dataKey="uv" animationEasing="linear" label />
+        {props.children}
+      </LineChart>
+    ));
+
+    it("should not move the path during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      const line = getLine(container);
+      expect(line).toBeInTheDocument();
+      // the path is fully rendered
+      const initialPath = line.getAttribute("d");
+      expect(initialPath).toBe("M5,5L23,15L41,15L59,25L77,17.2L95,26.1");
+      expect(line.getAttribute("d")).toBe(initialPath);
+
+      // the path should not move during the animation but unfortunately it does
+      await animationManager.setAnimationProgress(0.1);
+      expect(line.getAttribute("d")).toBe(initialPath);
+
+      await animationManager.setAnimationProgress(0.9);
+      expect(line.getAttribute("d")).toBe(initialPath);
+
+      await animationManager.completeAnimation();
+      expect(line.getAttribute("d")).toBe(initialPath);
+    });
+  });
+
+  describe("in responsive charts that receive size after mount", () => {
+    let resizeObserverCallback: (entries: ResizeObserverEntry[]) => void;
+
+    beforeEach(() => {
+      mockGetBoundingClientRect({ width: 0, height: 0 });
+      vi.stubGlobal(
+        "ResizeObserver",
+        vi.fn(function ResizeObserverMock(cb) {
+          resizeObserverCallback = cb;
+          return {
+            observe: vi.fn(),
+            unobserve: vi.fn(),
+            disconnect: vi.fn(),
+          };
+        }),
+      );
+    });
+
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <LineChart responsive data={PageData}>
+        <Line dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </LineChart>
+    ));
+
+    it("should keep revealing the line after a late resize instead of staying fully hidden until animation end", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      act(() => {
+        // The chart reads its size from the DOM, the entry only tells it to measure again
+        mockHTMLElementProperty("clientWidth", 500);
+        mockHTMLElementProperty("clientHeight", 400);
+        resizeObserverCallback([] as ResizeObserverEntry[]);
+        vi.runOnlyPendingTimers();
+      });
+
+      const line = getLine(container);
+      expect(line).toHaveAttribute("stroke-dasharray");
+
+      await animationManager.setAnimationProgress(0.5);
+      expect(line).toHaveAttribute("stroke-dasharray", "50px 100px");
+
+      await animationManager.completeAnimation();
+      expect(line).not.toHaveAttribute("stroke-dasharray");
+    });
+
+    it("should keep revealing sparse best-fit lines in responsive ComposedChart after a late resize", async () => {
+      const data = [
+        { index: 10000, red: 1643, blue: 790 },
+        { index: 1666, red: 182, blue: 42 },
+        { index: 625, red: 56, blue: 11 },
+        { index: 300, redLine: 0 },
+        { index: 10000, redLine: 1522 },
+        { index: 600, blueLine: 0 },
+        { index: 10000, blueLine: 678 },
+      ];
+
+      const renderResponsiveComposed = createAnimatedTestCase(
+        (props: { children: JSX.Element }) => (
+          <ComposedChart responsive data={data}>
+            <Legend />
+            <XAxis dataKey="index" type="number" />
+            <YAxis type="number" width="auto" />
+            <Scatter name="red" dataKey="red" fill="red" />
+            <Scatter name="blue" dataKey="blue" fill="blue" />
+            <Line
+              dataKey="blueLine"
+              stroke="blue"
+              dot={false}
+              activeDot={false}
+              legendType="none"
+              animationEasing="linear"
+            />
+            <Line
+              dataKey="redLine"
+              stroke="red"
+              dot={false}
+              activeDot={false}
+              legendType="none"
+              animationEasing="linear"
+            />
+            {props.children}
+          </ComposedChart>
+        ),
+      );
+
+      const { container, animationManager } = renderResponsiveComposed();
+
+      act(() => {
+        // The chart reads its size from the DOM, the entry only tells it to measure again
+        mockHTMLElementProperty("clientWidth", 500);
+        mockHTMLElementProperty("clientHeight", 400);
+        resizeObserverCallback([] as ResizeObserverEntry[]);
+        vi.runOnlyPendingTimers();
+      });
+
+      const lines1 = Array.from(container.querySelectorAll<SVGPathElement>(".recharts-line-curve"));
+      expect(lines1).toHaveLength(2);
+      expect(lines1[0]).toHaveAttribute("stroke-dasharray");
+
+      const lines2 = Array.from(container.querySelectorAll<SVGPathElement>(".recharts-line-curve"));
+      await animationManager.setAnimationProgress(0.5);
+      expect(lines2[0]).toHaveAttribute("stroke-dasharray", "50px 100px");
+      expect(lines2[1]).toHaveAttribute("stroke-dasharray", "50px 100px");
+    });
+  });
+
+  describe("when layout changes during the entrance animation", () => {
+    const BaseChart = (props: { children: JSX.Element }) => (
+      <LineChart data={PageData} width={100} height={100}>
+        <Line dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </LineChart>
+    );
+
+    const ChartWithLegend = (props: { children: JSX.Element }) => (
+      <LineChart data={PageData} width={100} height={100}>
+        <Legend />
+        <Line dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </LineChart>
+    );
+
+    const ChartWithAutoYAxis = (props: { children: JSX.Element }) => (
+      <LineChart data={PageData} width={100} height={100}>
+        <YAxis width="auto" />
+        <Line dataKey="uv" animationEasing="linear" />
+        {props.children}
+      </LineChart>
+    );
+
+    const renderTestCase = createAnimatedTestCase(BaseChart);
+
+    it("should not reset the visible stroke length when Legend is added mid-animation", async () => {
+      const { container, animationManager, rerender } = renderTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "50px 100px");
+
+      rerender(ChartWithLegend);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "0px 100px");
+    });
+
+    it('should not reset the visible stroke length when YAxis width="auto" is added mid-animation', async () => {
+      const { container, animationManager, rerender } = renderTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "50px 100px");
+
+      rerender(ChartWithAutoYAxis);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "0px 100px");
+    });
+  });
+
+  describe('with <YAxis width="auto" /> sibling', () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <LineChart data={PageData} width={100} height={100}>
+        <YAxis width="auto" />
+        <Line dataKey="uv" animationEasing="linear" label />
+        {props.children}
+      </LineChart>
+    ));
+
+    it("should not move the path during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      const line = getLine(container);
+      expect(line).toBeInTheDocument();
+      // the path is fully rendered
+      const initialPath = line.getAttribute("d");
+      expect(initialPath).toBe("M63,5L69.4,27.5L75.8,27.5L82.2,50L88.6,32.45L95,52.475");
+      expect(line.getAttribute("d")).toBe(initialPath);
+
+      // the path should not move during the animation
+      await animationManager.setAnimationProgress(0.1);
+      expect(line.getAttribute("d")).toBe(initialPath);
+
+      await animationManager.setAnimationProgress(0.9);
+      expect(line.getAttribute("d")).toBe(initialPath);
+
+      await animationManager.completeAnimation();
+      expect(line.getAttribute("d")).toBe(initialPath);
+    });
+  });
+
+  describe("when changing dataKey prop", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const changeDataKey = () => {
+        setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <LineChart data={PageData} width={100} height={100}>
+            <Line dataKey={dataKey()} animationEasing="linear" label />
+            {props.children}
+          </LineChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    describe("interrupting the initial animation", () => {
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        /*
+         * In this test, we wait for the initial animation to start, but not to complete.
+         * We interrupt it by changing the dataKey prop, in the middle.
+         */
+        await animationManager.setAnimationProgress(0.3);
+
+        // change the dataKey prop
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        expect(button).toBeInTheDocument();
+        act(() => {
+          button.click();
+        });
+
+        // now the chart is ready for assertions
+      }
+
+      it("should continue growing the line where it left off", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+
+        /*
+         * During priming we have progressed the animation to 30% of the path,
+         * so the stroke-dasharray should be 30px visible with a totalLength gap.
+         */
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "30px 100px");
+
+        /*
+         * Now, the line should continue growing from where it left off. Previously it was 30% of the path, so 30px visible with a totalLength gap.
+         * Even though a new animation is started, it should not reset the stroke-dasharray
+         * and it should continue growing from the most recent length.
+         */
+        await animationManager.setAnimationProgress(0.1);
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "40px 100px");
+
+        await animationManager.setAnimationProgress(0.2);
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "50px 100px");
+
+        await animationManager.setAnimationProgress(0.3);
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "60px 100px");
+
+        // Because the animation had a head start, it will arrive to full length quicker than the initial animation would.
+        await animationManager.setAnimationProgress(0.7);
         expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
 
         await animationManager.completeAnimation();
-        flush();
         expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
       });
 
       it("should hide labels during the animation", async () => {
-        const { container, animationManager, changeData } = renderDataSwitch();
-        await prime(container, animationManager, changeData);
+        const { container, animationManager } = renderTestCase();
 
-        // Right after the data swap the new animation has already started (sync
-        // onAnimationStart) so labels are hidden immediately (v3.9).
+        // Chart starts with UV dataKey, but animation is running so labels are hidden
         expectLabels(container, []);
 
+        await prime(container, animationManager);
+
+        /*
+         * The labels should still be hidden! and indeed they are
+         */
+        expectLabels(container, []);
         await animationManager.setAnimationProgress(0.2);
-        flush();
+        // the labels should be hidden by now because the animation is in progress
         expectLabels(container, []);
 
         await animationManager.setAnimationProgress(0.5);
-        flush();
+        // the labels should still be hidden
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(1);
+        // the labels should still be hidden
         expectLabels(container, []);
 
         await animationManager.completeAnimation();
-        flush();
+
+        // after the animation is completed, the labels should appear again
         expectLabels(container, expectedPvLabels);
       });
 
       it("should animate the line path", async () => {
-        const { container, animationManager, changeData } = renderDataSwitch();
-        await prime(container, animationManager, changeData);
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
 
         const initialPath = "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475";
-        // Immediately after the swap the line has new data but the path still
-        // shows the OLD geometry, then morphs to the new one.
+        /*
+         * Immediately after clicking the button, line should receive new dataKey, but path should be the same
+         * and then animate to the new path slowly.
+         */
         expect(getLine(container).getAttribute("d")).toBe(initialPath);
 
+        // path changes little by little as the animation progresses
         await animationManager.setAnimationProgress(0.2);
-        flush();
         expect(getLine(container).getAttribute("d")).toBe(
           "M5,18.68L23,32.779L41,38.484L59,41.36L77,37.926L95,52.34",
         );
+        expect(getLine(container).getAttribute("d")).not.toBe(initialPath);
 
         await animationManager.setAnimationProgress(0.5);
-        flush();
         expect(getLine(container).getAttribute("d")).toBe(
           "M5,39.2L23,40.699L41,54.959L59,28.4L77,46.139L95,52.138",
         );
 
         await animationManager.setAnimationProgress(1);
-        flush();
         expect(getLine(container).getAttribute("d")).toBe(
           "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
         );
 
+        // path should not change after the animation is completed
         await animationManager.completeAnimation();
-        flush();
         expect(getLine(container).getAttribute("d")).toBe(
           "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
         );
       });
 
       it("should animate the dots", async () => {
-        const { container, animationManager, changeData } = renderDataSwitch();
-        await prime(container, animationManager, changeData);
+        const { container, animationManager } = renderTestCase();
 
-        // Dots are still at the UV positions right after the swap.
-        expectDots(container, expectedDots);
+        await prime(container, animationManager);
 
+        // dots should be at the UV position initially
+        expectDots(container, [
+          { cx: "5", cy: "5" },
+          { cx: "23", cy: "27.5" },
+          { cx: "41", cy: "27.5" },
+          { cx: "59", cy: "50" },
+          { cx: "77", cy: "32.45" },
+          { cx: "95", cy: "52.475" },
+        ]);
+
+        // dots should animate to the new position
         await animationManager.setAnimationProgress(0.2);
-        flush();
         expectDots(container, [
           { cx: "5", cy: "18.68" },
           { cx: "23", cy: "32.7794" },
@@ -480,7 +847,6 @@ describe("Line animation", () => {
         ]);
 
         await animationManager.setAnimationProgress(0.5);
-        flush();
         expectDots(container, [
           { cx: "5", cy: "39.2" },
           { cx: "23", cy: "40.6985" },
@@ -491,7 +857,559 @@ describe("Line animation", () => {
         ]);
 
         await animationManager.setAnimationProgress(1);
-        flush();
+        const finalDotPositions = [
+          {
+            cx: "5",
+            cy: "73.4",
+          },
+          {
+            cx: "23",
+            cy: "53.897000000000006",
+          },
+          {
+            cx: "41",
+            cy: "82.41799999999999",
+          },
+          {
+            cx: "59",
+            cy: "6.8000000000000025",
+          },
+          {
+            cx: "77",
+            cy: "59.827999999999996",
+          },
+          {
+            cx: "95",
+            cy: "51.8",
+          },
+        ];
+        expectDots(container, finalDotPositions);
+
+        // dots should not change after the animation is completed
+        await animationManager.completeAnimation();
+        expectDots(container, finalDotPositions);
+      });
+    });
+
+    describe("when the initial animation ends with its final frame and onAnimationEnd in one render", () => {
+      it("should not mask the line again when the data changes", async () => {
+        const { container, animationManager } = renderTestCase();
+        await animationManager.setAnimationProgress(0.9);
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "90px 100px");
+
+        // what the browser does: the final frame and the end of the animation in one batch
+        await animationManager.finishAnimationInOneFrame();
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        act(() => {
+          button.click();
+        });
+
+        // the line was fully drawn: the new animation must not draw it in again from 90px
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+        await animationManager.setAnimationProgress(0.5);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+      });
+    });
+
+    describe("interaction after initial animation completes", () => {
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        // The test begins initially with the UV dataKey, so we need to run the animation to completion.
+        await animationManager.completeAnimation();
+
+        // change the dataKey prop
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        expect(button).toBeInTheDocument();
+        act(() => {
+          button.click();
+        });
+
+        // now the chart is ready for assertions
+      }
+
+      it("should keep the whole line visible during the animation", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+
+        // Once the line is fully visible, stroke-dasharray is removed entirely
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.setAnimationProgress(0.1);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.setAnimationProgress(0.5);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.setAnimationProgress(1);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.completeAnimation();
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+      });
+
+      it("should hide labels during the animation", async () => {
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
+
+        /*
+         * The labels should still be hidden!
+         */
+        expectLabels(container, []);
+        await animationManager.setAnimationProgress(0.2);
+        // the labels should be hidden by now because the animation is in progress
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(0.5);
+        // the labels should still be hidden
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(1);
+        // the labels should still be hidden
+        expectLabels(container, []);
+
+        await animationManager.completeAnimation();
+
+        // after the animation is completed, the labels should appear again
+        expectLabels(container, expectedPvLabels);
+      });
+
+      it("should animate the line path", async () => {
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
+
+        const initialPath = "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475";
+        /*
+         * Immediately after clicking the button, line should receive new dataKey, but path should be the same
+         * and then animate to the new path slowly.
+         */
+        expect(getLine(container).getAttribute("d")).toBe(initialPath);
+
+        // path changes little by little as the animation progresses
+        await animationManager.setAnimationProgress(0.2);
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,18.68L23,32.779L41,38.484L59,41.36L77,37.926L95,52.34",
+        );
+        expect(getLine(container).getAttribute("d")).not.toBe(initialPath);
+
+        await animationManager.setAnimationProgress(0.5);
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,39.2L23,40.699L41,54.959L59,28.4L77,46.139L95,52.138",
+        );
+
+        await animationManager.setAnimationProgress(1);
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
+        );
+
+        // path should not change after the animation is completed
+        await animationManager.completeAnimation();
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
+        );
+      });
+
+      it("should animate the dots", async () => {
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
+
+        // dots should be at the UV position initially
+        expectDots(container, [
+          { cx: "5", cy: "5" },
+          { cx: "23", cy: "27.5" },
+          { cx: "41", cy: "27.5" },
+          { cx: "59", cy: "50" },
+          { cx: "77", cy: "32.45" },
+          { cx: "95", cy: "52.475" },
+        ]);
+
+        // dots should animate to the new position
+        await animationManager.setAnimationProgress(0.2);
+        expectDots(container, [
+          { cx: "5", cy: "18.68" },
+          { cx: "23", cy: "32.7794" },
+          { cx: "41", cy: "38.4836" },
+          { cx: "59", cy: "41.36" },
+          { cx: "77", cy: "37.9256" },
+          { cx: "95", cy: "52.34" },
+        ]);
+
+        await animationManager.setAnimationProgress(0.5);
+        expectDots(container, [
+          { cx: "5", cy: "39.2" },
+          { cx: "23", cy: "40.6985" },
+          { cx: "41", cy: "54.959" },
+          { cx: "59", cy: "28.4" },
+          { cx: "77", cy: "46.139" },
+          { cx: "95", cy: "52.1375" },
+        ]);
+
+        await animationManager.setAnimationProgress(1);
+        const finalDotPositions = [
+          {
+            cx: "5",
+            cy: "73.4",
+          },
+          {
+            cx: "23",
+            cy: "53.897000000000006",
+          },
+          {
+            cx: "41",
+            cy: "82.41799999999999",
+          },
+          {
+            cx: "59",
+            cy: "6.8000000000000025",
+          },
+          {
+            cx: "77",
+            cy: "59.827999999999996",
+          },
+          {
+            cx: "95",
+            cy: "51.8",
+          },
+        ];
+        expectDots(container, finalDotPositions);
+
+        // dots should not change after the animation is completed
+        await animationManager.completeAnimation();
+        expectDots(container, finalDotPositions);
+      });
+    });
+  });
+
+  describe("when the Line has a key prop to force re-animation", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const changeDataKey = () => {
+        setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <LineChart data={PageData} width={100} height={100}>
+            {/* Thanks to the key prop, React will force re-render.
+             * This effectively makes it so that the Line always does the initial animation
+             * even if it has already been rendered before.
+             */}
+            <Show when={dataKey()} keyed>
+              {(keyeddataKey) => <Line dataKey={keyeddataKey} animationEasing="linear" label />}
+            </Show>
+            {props.children}
+          </LineChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      // The test begins initially with the UV dataKey, so we need to run the animation to completion.
+      await animationManager.completeAnimation();
+
+      // change the dataKey prop
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+
+      // now the chart is ready for assertions
+    }
+
+    it("should animate the line length from 0 to full length", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+
+      const initialPath = "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8";
+      /*
+       * Immediately after clicking the button, line should receive new dataKey, but thanks to the key prop,
+       * this renders the "appear" animation from 0 to full length.
+       */
+      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      // stroke-dasharray should be 0px, 0px because the animation is not started yet
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "0px 100px");
+
+      // path changes little by little as the animation progresses
+      await animationManager.setAnimationProgress(0.2);
+      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "20px 100px");
+
+      await animationManager.setAnimationProgress(0.5);
+      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "50px 100px");
+
+      await animationManager.setAnimationProgress(1);
+      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      // path should not change after the animation is completed
+      await animationManager.completeAnimation();
+      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+    });
+  });
+
+  describe("tests that change data array", () => {
+    type DataType = Array<{
+      name: string;
+      val: number;
+    }>;
+    const uvData: DataType = PageData.map((d) => ({ name: d.name, val: d.uv }));
+    const pvData: DataType = PageData.map((d) => ({ name: d.name, val: d.pv }));
+
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(uvData);
+      const changeData = () => {
+        setData((prevData) => {
+          // switch between uv and pv data
+          if (prevData === uvData) {
+            return pvData;
+          }
+          return uvData;
+        });
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeData}>
+            Add data
+          </button>
+          <LineChart data={data()} width={100} height={100}>
+            <Line dataKey="val" animationEasing="linear" label />
+            {props.children}
+          </LineChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    describe("interrupting the initial animation", () => {
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        /*
+         * In this test, we wait for the initial animation to start, but not to complete.
+         * We interrupt it by changing the data array, in the middle.
+         */
+        await animationManager.setAnimationProgress(0.3);
+
+        // change the data array
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        expect(button).toBeInTheDocument();
+        act(() => {
+          button.click();
+        });
+
+        // now the chart is ready for assertions
+      }
+
+      it("should continue growing the line where it left off", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+
+        /*
+         * The path had arrived at 30% of the path, so it should be 30px visible with a totalLength gap
+         * before the next animation starts.
+         */
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "30px 100px");
+
+        /*
+         * Now, the line should continue growing from where it left off. Previously it was 30% of the path, so 30px visible with a totalLength gap.
+         * Even though a new animation is started, it should not reset the stroke-dasharray
+         * and it should continue growing from the most recent length.
+         */
+        await animationManager.setAnimationProgress(0.1);
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "40px 100px");
+
+        await animationManager.setAnimationProgress(0.2);
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "50px 100px");
+
+        await animationManager.setAnimationProgress(0.3);
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "60px 100px");
+
+        // Because the animation had a head start, it will arrive to full length quicker than the initial animation would.
+        await animationManager.setAnimationProgress(0.7);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.completeAnimation();
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+      });
+
+      it("should hide labels during the animation", async () => {
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
+
+        /*
+         * The labels should still be hidden!
+         */
+        expectLabels(container, []);
+        await animationManager.setAnimationProgress(0.2);
+        // the labels should be hidden by now because the animation is in progress
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(0.5);
+        // the labels should still be hidden
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(1);
+        // the labels should still be hidden
+        expectLabels(container, []);
+
+        await animationManager.completeAnimation();
+
+        // after the animation is completed, the labels should appear again
+        expectLabels(container, expectedPvLabels);
+      });
+    });
+
+    describe("interaction after initial animation completes", () => {
+      async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+        // The test begins initially with the UV dataKey, so we need to run the animation to completion.
+        await animationManager.completeAnimation();
+
+        // change the data array
+        const button = container.querySelector("button");
+        assertNotNull(button);
+        expect(button).toBeInTheDocument();
+        act(() => {
+          button.click();
+        });
+
+        // now the chart is ready for assertions
+      }
+
+      it("should keep the whole line visible during the animation", async () => {
+        const { container, animationManager } = renderTestCase();
+        await prime(container, animationManager);
+
+        // Once the line is fully visible, stroke-dasharray is removed entirely
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.setAnimationProgress(0.1);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.setAnimationProgress(0.5);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.setAnimationProgress(1);
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        await animationManager.completeAnimation();
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+      });
+
+      it("should hide labels during the animation", async () => {
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
+
+        /*
+         * The labels should still be hidden!
+         */
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(0.2);
+        // the labels should be hidden by now because the animation is in progress
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(0.5);
+        // the labels should still be hidden
+        expectLabels(container, []);
+
+        await animationManager.setAnimationProgress(1);
+        // the labels should still be hidden
+        expectLabels(container, []);
+
+        await animationManager.completeAnimation();
+
+        // after the animation is completed, the labels should appear again, this time at the new position
+        expectLabels(container, expectedPvLabels);
+      });
+
+      it("should animate the line path", async () => {
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
+
+        const initialPath = "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475";
+        /*
+         * Immediately after clicking the button, line should receive new data, but path should be the same
+         * and then animate to the new path slowly.
+         */
+        expect(getLine(container).getAttribute("d")).toBe(initialPath);
+
+        // path changes little by little as the animation progresses
+        await animationManager.setAnimationProgress(0.2);
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,18.68L23,32.779L41,38.484L59,41.36L77,37.926L95,52.34",
+        );
+        expect(getLine(container).getAttribute("d")).not.toBe(initialPath);
+
+        await animationManager.setAnimationProgress(0.5);
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,39.2L23,40.699L41,54.959L59,28.4L77,46.139L95,52.138",
+        );
+
+        await animationManager.setAnimationProgress(1);
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
+        );
+
+        // path should not change after the animation is completed
+        await animationManager.completeAnimation();
+        expect(getLine(container).getAttribute("d")).toBe(
+          "M5,73.4L23,53.897L41,82.418L59,6.8L77,59.828L95,51.8",
+        );
+      });
+
+      it("should animate the dots", async () => {
+        const { container, animationManager } = renderTestCase();
+
+        await prime(container, animationManager);
+
+        // dots should be at the UV position initially
+        expectDots(container, [
+          { cx: "5", cy: "5" },
+          { cx: "23", cy: "27.5" },
+          { cx: "41", cy: "27.5" },
+          { cx: "59", cy: "50" },
+          { cx: "77", cy: "32.45" },
+          { cx: "95", cy: "52.475" },
+        ]);
+
+        // dots should animate to the new position
+        await animationManager.setAnimationProgress(0.2);
+        expectDots(container, [
+          { cx: "5", cy: "18.68" },
+          { cx: "23", cy: "32.7794" },
+          { cx: "41", cy: "38.4836" },
+          { cx: "59", cy: "41.36" },
+          { cx: "77", cy: "37.9256" },
+          { cx: "95", cy: "52.34" },
+        ]);
+
+        await animationManager.setAnimationProgress(0.5);
+        expectDots(container, [
+          { cx: "5", cy: "39.2" },
+          { cx: "23", cy: "40.6985" },
+          { cx: "41", cy: "54.959" },
+          { cx: "59", cy: "28.4" },
+          { cx: "77", cy: "46.139" },
+          { cx: "95", cy: "52.1375" },
+        ]);
+
+        await animationManager.setAnimationProgress(1);
         const finalDotPositions = [
           { cx: "5", cy: "73.4" },
           { cx: "23", cy: "53.897000000000006" },
@@ -502,142 +1420,655 @@ describe("Line animation", () => {
         ];
         expectDots(container, finalDotPositions);
 
+        // dots should not change after the animation is completed
         await animationManager.completeAnimation();
-        flush();
         expectDots(container, finalDotPositions);
       });
     });
   });
 
-  // Exercises the prevPointsDiffFactor index scaling: 2 -> 4 points means each
-  // new point starts at the previous point at the scaled-down index (the two
-  // inserted points begin on top of their nearest predecessor). All expected
-  // values are byte-identical to the recharts reference (clean decimals).
   describe("tests that add more elements to the data array", () => {
     const data1 = PageData.slice(0, 2);
     const data2 = PageData.slice(0, 4);
 
-    const renderAddData = () => {
-      const manager = new MockProgressAnimationManager("line-add-data");
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
       const [data, setData] = createSignal(data1);
-      const result = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
+      const addMoreData = () => {
+        setData((prevData) => {
+          if (prevData === data1) {
+            return data2;
+          }
+          return data1;
+        });
+      };
+      return (
+        <div>
+          <button type="button" onClick={addMoreData}>
+            Add more data
+          </button>
           <LineChart data={data()} width={100} height={100}>
             <Line dataKey="uv" animationEasing="linear" label />
+            {props.children}
           </LineChart>
-        </AnimationControllerProvider>
-      ));
-      const addMoreData = (): void => {
-        setData((prev) => (prev === data1 ? data2 : data1));
-        flush();
-      };
-      return { ...result, animationManager: manager, addMoreData };
-    };
+        </div>
+      );
+    });
 
-    const prime = async (
-      animationManager: MockProgressAnimationManager,
-      addMoreData: () => void,
-    ): Promise<void> => {
-      flush();
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      // The test begins initially with the first data array, so we need to run the animation to completion.
       await animationManager.completeAnimation();
-      flush();
-      addMoreData();
-    };
+
+      // change the data array
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+
+      // now the chart is ready for assertions
+    }
 
     it("should keep the whole line visible during the animation", async () => {
-      const { container, animationManager, addMoreData } = renderAddData();
-      await prime(animationManager, addMoreData);
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
 
-      // v3.9: the entrance reached full on the first animation, so the add-more
-      // animation morphs the path with NO entrance stroke-dasharray (fully visible).
+      // Once the line is fully visible, stroke-dasharray is removed entirely
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      await animationManager.setAnimationProgress(0.1);
       expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
 
       await animationManager.setAnimationProgress(0.5);
-      flush();
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      await animationManager.setAnimationProgress(1);
       expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
 
       await animationManager.completeAnimation();
-      flush();
       expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
     });
 
-    it("should animate the line path", async () => {
-      const { container, animationManager, addMoreData } = renderAddData();
-      await prime(animationManager, addMoreData);
+    it("should hide labels during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
 
-      const initialPath = "M5,5L5,5L95,27.5L95,27.5";
-      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+      await prime(container, animationManager);
+
+      /*
+       * The labels should still be hidden!
+       */
+      expectLabels(container, []);
 
       await animationManager.setAnimationProgress(0.2);
-      flush();
-      expect(getLine(container).getAttribute("d")).toBe("M5,5L11,9.5L89,27.5L95,32");
+      // the labels should be hidden by now because the animation is in progress
+      expectLabels(container, []);
 
       await animationManager.setAnimationProgress(0.5);
-      flush();
+      // the labels should still be hidden
+      expectLabels(container, []);
+
+      await animationManager.setAnimationProgress(1);
+      // the labels should still be hidden
+      expectLabels(container, []);
+
+      await animationManager.completeAnimation();
+
+      // after the animation is completed, the labels should appear again, this time at the new position
+      expectLabels(container, [
+        {
+          height: "0",
+          offset: "5",
+          textContent: "400",
+          width: "0",
+          x: "5",
+          y: "5",
+        },
+        {
+          height: "0",
+          offset: "5",
+          textContent: "300",
+          width: "0",
+          x: "35",
+          y: "27.5",
+        },
+        {
+          height: "0",
+          offset: "5",
+          textContent: "300",
+          width: "0",
+          x: "65",
+          y: "27.5",
+        },
+        {
+          height: "0",
+          offset: "5",
+          textContent: "200",
+          width: "0",
+          x: "95",
+          y: "50",
+        },
+      ]);
+    });
+
+    it("should animate the line path", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      await prime(container, animationManager);
+
+      const initialPath = "M5,5L5,5L95,27.5L95,27.5";
+      /*
+       * Immediately after clicking the button, line should receive new data, but path should be the same
+       * and then animate to the new path slowly.
+       */
+      expect(getLine(container).getAttribute("d")).toBe(initialPath);
+
+      // path changes little by little as the animation progresses
+      await animationManager.setAnimationProgress(0.2);
+      expect(getLine(container).getAttribute("d")).toBe("M5,5L11,9.5L89,27.5L95,32");
+      expect(getLine(container).getAttribute("d")).not.toBe(initialPath);
+
+      await animationManager.setAnimationProgress(0.5);
       expect(getLine(container).getAttribute("d")).toBe("M5,5L20,16.25L80,27.5L95,38.75");
 
       await animationManager.setAnimationProgress(1);
-      flush();
       expect(getLine(container).getAttribute("d")).toBe("M5,5L35,27.5L65,27.5L95,50");
 
+      // path should not change after the animation is completed
       await animationManager.completeAnimation();
-      flush();
       expect(getLine(container).getAttribute("d")).toBe("M5,5L35,27.5L65,27.5L95,50");
     });
 
     it("should add more dots and animate them", async () => {
-      const { container, animationManager, addMoreData } = renderAddData();
-      flush();
+      const { container, animationManager } = renderTestCase();
 
-      // Only 2 dots initially: the source data has 2 elements.
+      // at the beginning, there are only 2 dots because the source data has only 2 elements
       expectDots(container, [
-        { cx: "5", cy: "5" },
-        { cx: "95", cy: "27.5" },
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "95",
+          cy: "27.5",
+        },
       ]);
 
-      await animationManager.completeAnimation();
-      flush();
-      addMoreData();
+      await prime(container, animationManager);
 
-      // Two new dots appear, starting on top of their nearest predecessor.
+      /*
+       * After animation begins, two new dots appear.
+       * They begin at the same position as the nearest previous, but they animate to the new position.
+       */
       expectDots(container, [
-        { cx: "5", cy: "5" },
-        { cx: "5", cy: "5" },
-        { cx: "95", cy: "27.5" },
-        { cx: "95", cy: "27.5" },
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "95",
+          cy: "27.5",
+        },
+        {
+          cx: "95",
+          cy: "27.5",
+        },
       ]);
 
+      // dots should animate to the new position
       await animationManager.setAnimationProgress(0.2);
-      flush();
       expectDots(container, [
-        { cx: "5", cy: "5" },
-        { cx: "11", cy: "9.5" },
-        { cx: "89", cy: "27.5" },
-        { cx: "95", cy: "32" },
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "11",
+          cy: "9.5",
+        },
+        {
+          cx: "89",
+          cy: "27.5",
+        },
+        {
+          cx: "95",
+          cy: "32",
+        },
       ]);
 
       await animationManager.setAnimationProgress(0.5);
-      flush();
       expectDots(container, [
-        { cx: "5", cy: "5" },
-        { cx: "20", cy: "16.25" },
-        { cx: "80", cy: "27.5" },
-        { cx: "95", cy: "38.75" },
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "20",
+          cy: "16.25",
+        },
+        {
+          cx: "80",
+          cy: "27.5",
+        },
+        {
+          cx: "95",
+          cy: "38.75",
+        },
       ]);
 
       await animationManager.setAnimationProgress(1);
-      flush();
       const finalDotPositions = [
-        { cx: "5", cy: "5" },
-        { cx: "35", cy: "27.5" },
-        { cx: "65", cy: "27.5" },
-        { cx: "95", cy: "50" },
+        {
+          cx: "5",
+          cy: "5",
+        },
+        {
+          cx: "35",
+          cy: "27.5",
+        },
+        {
+          cx: "65",
+          cy: "27.5",
+        },
+        {
+          cx: "95",
+          cy: "50",
+        },
       ];
       expectDots(container, finalDotPositions);
 
+      // dots should not change after the animation is completed
       await animationManager.completeAnimation();
-      flush();
       expectDots(container, finalDotPositions);
+    });
+  });
+
+  describe("when totalLength increases after initial animation completes (issue #7207)", () => {
+    // In real browsers, adding more data points or widening the chart increases the
+    // totalLength of the SVG path. The default mockGetTotalLength(100) mock hides this
+    // scenario because all paths return the same constant length.
+    // This test overrides the mock mid-test to simulate a totalLength increase.
+    let mockTotalLength = 100;
+
+    beforeEach(() => {
+      // Use a closure variable so we can change the returned value mid-test.
+      // @ts-expect-error - patching SVGElement prototype in tests
+      SVGElement.prototype.getTotalLength = () => mockTotalLength;
+    });
+
+    afterEach(() => {
+      mockTotalLength = 100;
+      // @ts-expect-error - patching SVGElement prototype in tests
+      SVGElement.prototype.getTotalLength = () => 100;
+    });
+
+    const data1 = PageData.slice(0, 2); // fewer data points → shorter SVG path
+    const data2 = PageData.slice(0, 4); // more data points → longer SVG path
+
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(data1);
+      const addMoreData = () => {
+        setData((prevData) => (prevData === data1 ? data2 : data1));
+      };
+      return (
+        <div>
+          <button type="button" onClick={addMoreData}>
+            Add more data
+          </button>
+          <LineChart data={data()} width={100} height={100}>
+            <Line dataKey="uv" animationEasing="linear" />
+            {props.children}
+          </LineChart>
+        </div>
+      );
+    });
+
+    it("should keep the whole line visible when totalLength increases after data changes", async () => {
+      // Start with a shorter path (fewer data points, totalLength = 50)
+      mockTotalLength = 50;
+
+      const { container, animationManager } = renderTestCase();
+
+      // Complete the initial animation so the line is fully visible (50px out of 50px)
+      await animationManager.completeAnimation();
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      // Simulate switching to a longer path (e.g., more data points or a wider chart)
+      mockTotalLength = 100;
+
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+
+      /*
+       * The line was fully visible before (50px out of 50px = 100%).
+       * After data changes to a longer path (totalLength = 100px), the line should
+       * remain fully visible — stroke-dasharray should stay absent.
+       *
+       * Bug (issue #7207): the animation would start at '50px 100px' (only 50% visible)
+       * because longestAnimatedLengthRef stored the previous absolute path length (50px).
+       * The fix uses useAnimatedLineLength hook which tracks "reached full" state
+       * and returns null (no dasharray) once the line has been fully visible.
+       */
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      await animationManager.setAnimationProgress(0.5);
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      await animationManager.completeAnimation();
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+    });
+  });
+
+  describe("when totalLength grows during the transition animation", () => {
+    // In real browsers, the SVG path length (totalLength) can grow mid-animation.
+    // This happens, for example, with matchAppend: new data points immediately appear
+    // at their final positions at t=0, making the path immediately longer than the old one.
+    // As t progresses, totalLength stays large, but startingPoint is still the old absolute
+    // pixel count — causing curLength/totalLength to shrink ("line shrinks" visual bug).
+    //
+    // Reproduction: MatchingStrategiesExample.tsx — Line shrinks on dataset swap.
+    let mockTotalLength = 100;
+
+    beforeEach(() => {
+      // @ts-expect-error - patching SVGElement prototype in tests
+      SVGElement.prototype.getTotalLength = () => mockTotalLength;
+    });
+
+    afterEach(() => {
+      mockTotalLength = 100;
+      // @ts-expect-error - patching SVGElement prototype in tests
+      SVGElement.prototype.getTotalLength = () => 100;
+    });
+
+    const data1 = PageData.slice(0, 2);
+    const data2 = PageData.slice(0, 4);
+
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(data1);
+      const addMoreData = () => {
+        setData((prevData) => (prevData === data1 ? data2 : data1));
+      };
+      return (
+        <div>
+          <button type="button" onClick={addMoreData}>
+            Add more data
+          </button>
+          <LineChart data={data()} width={100} height={100}>
+            <Line dataKey="uv" animationEasing="linear" />
+            {props.children}
+          </LineChart>
+        </div>
+      );
+    });
+
+    it("should keep the whole line visible when totalLength grows during animation", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      // Complete initial animation — line is fully visible
+      await animationManager.completeAnimation();
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      // Change data, triggering a new path animation
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+
+      // Immediately after data change: still fully visible (no dasharray)
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      // Now simulate the path GROWING during the transition animation.
+      // This happens in real browsers when, e.g., matchAppend places new points at
+      // their final positions immediately, making the SVG path instantly longer.
+      mockTotalLength = 200;
+      await animationManager.setAnimationProgress(0.1);
+
+      /*
+       * The line was fully visible before (proportion reached 1.0), so it should
+       * remain fully visible regardless of how totalLength changes.
+       * The useAnimatedLineLength hook returns null once reachedFull is set,
+       * so no stroke-dasharray is applied.
+       */
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+      await animationManager.completeAnimation();
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+    });
+  });
+
+  describe("when the line element hides during the animation", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
+      const [isVisible, setIsVisible] = createSignal(true);
+      const toggleVisibility = () => {
+        setIsVisible((prev) => !prev);
+      };
+      return (
+        <div>
+          <button type="button" onClick={toggleVisibility}>
+            Toggle visibility
+          </button>
+          <LineChart data={PageData} width={100} height={100}>
+            <Line dataKey="uv" animationEasing="linear" label hide={!isVisible()} />
+            {props.children}
+          </LineChart>
+        </div>
+      );
+    });
+
+    it("should not crash when the line hides during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      // start the initial animation but do not complete it
+      await animationManager.setAnimationProgress(0.3);
+
+      // hide the line element
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+
+      // the chart should not crash and should not throw any errors
+      expectLines(container, []);
+    });
+
+    it("should restart the animation from the beginning when the line element appears again", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      // start the initial animation but do not complete it
+      await animationManager.setAnimationProgress(0.3);
+
+      // hide the line element
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+
+      expectLines(container, []);
+
+      // show the line element again
+      act(() => {
+        button.click();
+      });
+
+      // the animation should restart from the beginning
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "0px 100px");
+      expect(getLine(container).getAttribute("d")).toBe(
+        "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475",
+      );
+
+      await animationManager.setAnimationProgress(0.3);
+      // the line should be partially visible again
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "30px 100px");
+
+      // complete the animation
+      await animationManager.completeAnimation();
+
+      // now the chart should show the full line
+      expectLines(container, [{ d: "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475" }]);
+    });
+  });
+
+  describe("when strokeWidth changes during the animation (issue #6044)", () => {
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
+      const [strokeWidth, setStrokeWidth] = createSignal(1);
+      const changeStrokeWidth = () => {
+        setStrokeWidth((prev) => (prev === 1 ? 5 : 1));
+      };
+      return (
+        <div>
+          <button type="button" onClick={changeStrokeWidth}>
+            Change strokeWidth
+          </button>
+          <LineChart data={PageData} width={100} height={100}>
+            <Line dataKey="uv" strokeWidth={strokeWidth()} animationEasing="linear" />
+            {props.children}
+          </LineChart>
+        </div>
+      );
+    });
+
+    it("should continue animation from current position when strokeWidth changes", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      // start the initial animation and progress to 30%
+      await animationManager.setAnimationProgress(0.3);
+
+      // verify the line is partially visible at 30%
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "30px 100px");
+
+      // change the strokeWidth while animation is in progress
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      expect(button).toBeInTheDocument();
+      act(() => {
+        button.click();
+      });
+
+      // the animation should continue from 30%, not restart from 0
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "30px 100px");
+
+      // continue animation to 60%
+      await animationManager.setAnimationProgress(0.6);
+
+      // the line should be at 60%, not at 30% (which would indicate a restart)
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "60px 100px");
+
+      // complete the animation
+      await animationManager.completeAnimation();
+
+      // the full line should be visible
+      expectLines(container, [{ d: "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475" }]);
+      expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+    });
+
+    it("should not reset animation progress when strokeWidth changes multiple times", async () => {
+      const { container, animationManager } = renderTestCase();
+
+      // start the initial animation and progress to 40%
+      await animationManager.setAnimationProgress(0.4);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "40px 100px");
+
+      // change strokeWidth first time
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => {
+        button.click();
+      });
+
+      // animation should still be at 40%
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "40px 100px");
+
+      // progress to 70%
+      await animationManager.setAnimationProgress(0.7);
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "70px 100px");
+
+      // change strokeWidth second time
+      act(() => {
+        button.click();
+      });
+
+      // animation should still be at 70%, not reset to 40% or 0%
+      expect(getLine(container)).toHaveAttribute("stroke-dasharray", "70px 100px");
+
+      // complete the animation
+      await animationManager.completeAnimation();
+      expectLines(container, [{ d: "M5,5L23,27.5L41,27.5L59,50L77,32.45L95,52.475" }]);
+    });
+  });
+
+  describe("shape prop", () => {
+    function CustomLineShape(props: {
+      animationElapsedTime?: number;
+      isAnimating?: boolean;
+      isEntrance?: boolean;
+    }) {
+      return (
+        <path
+          class="custom-line-shape"
+          data-t={props.animationElapsedTime}
+          data-is-animating={String(props.isAnimating)}
+          data-is-entrance={String(props.isEntrance)}
+        />
+      );
+    }
+
+    const renderShapeTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <LineChart width={100} height={100} data={PageData}>
+        <Line dataKey="uv" animationEasing="linear" shape={CustomLineShape} />
+        {props.children}
+      </LineChart>
+    ));
+
+    it("should render custom shape instead of default Curve", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+      await animationManager.completeAnimation();
+
+      const customShapes = container.querySelectorAll(".custom-line-shape");
+      expect(customShapes.length).toBeGreaterThan(0);
+    });
+
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape during animation", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      const shape = container.querySelector(".custom-line-shape");
+      assertNotNull(shape);
+      expect(shape.getAttribute("data-t")).toBe("0.5");
+      expect(shape.getAttribute("data-is-animating")).toBe("true");
+      expect(shape.getAttribute("data-is-entrance")).toBe("true");
+    });
+
+    it("should skip strokeDasharray entrance animation when custom shape is provided", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      const shape = container.querySelector(".custom-line-shape");
+      assertNotNull(shape);
+      // When custom shape is provided, strokeDasharray should not be set
+      expect(shape.getAttribute("stroke-dasharray")).toBeNull();
+    });
+
+    it("should have isAnimating=true on the very first render to prevent flash of wrong content", () => {
+      const { container } = renderShapeTestCase();
+
+      // On the first synchronous render, before any useEffect fires,
+      // the shape should already know animation is pending.
+      const shape = container.querySelector(".custom-line-shape");
+      assertNotNull(shape);
+      expect(shape.getAttribute("data-is-animating")).toBe("true");
+      expect(shape.getAttribute("data-is-entrance")).toBe("true");
+      expect(shape.getAttribute("data-t")).toBe("0");
     });
   });
 });

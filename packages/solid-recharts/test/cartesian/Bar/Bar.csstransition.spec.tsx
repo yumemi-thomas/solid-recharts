@@ -240,25 +240,13 @@ describe("Bar CSS transitions", () => {
       showTooltip(container, barChartMouseHoverTooltipSelector);
 
       /*
-       * Solid re-renders inactive bars in originalDataIndex order (1 then 0) during
-       * the enter-layer staging pass; React may interleave differently. All calls
-       * remain isActive:false while the bar is in the active layer (reference
-       * Bar.csstransition.spec.tsx L221–254).
+       * Only the hovered bar renders again, because it enters the active layer. It is still isActive: false.
+       * Upstream counts more calls, because React renders the other bar too.
        */
-      expect(shapeSpy).toHaveBeenCalledTimes(4);
+      expect(shapeSpy).toHaveBeenCalledTimes(3);
       expectNthCalledWith(
         shapeSpy,
         3,
-        expect.objectContaining({
-          index: 1,
-          isActive: false,
-        }),
-        1,
-      );
-
-      expectNthCalledWith(
-        shapeSpy,
-        4,
         expect.objectContaining({
           index: 0,
           isActive: false,
@@ -269,35 +257,32 @@ describe("Bar CSS transitions", () => {
       hideTooltip(container, barChartMouseHoverTooltipSelector);
       flush();
 
-      expect(shapeSpy).toHaveBeenCalledTimes(6);
-      expectNthCalledWith(
-        shapeSpy,
-        5,
-        expect.objectContaining({
-          index: 1,
-          isActive: false,
-        }),
-        1,
-      );
-      expectNthCalledWith(
-        shapeSpy,
-        6,
-        expect.objectContaining({
-          index: 0,
-          isActive: false,
-        }),
-        0,
-      );
+      /*
+       * The first bar becomes inactive again. It was never isActive: true, so the CSS transition can begin now.
+       * Upstream renders it again here; its shape props did not change, so this port does not call the shape.
+       */
+      expect(shapeSpy).toHaveBeenCalledTimes(3);
 
+      // Nothing happens until the CSS transition ends.
       runPendingTimers();
-      expect(shapeSpy).toHaveBeenCalledTimes(6);
+      expect(shapeSpy).toHaveBeenCalledTimes(3);
 
       const lastTransitionEndProp = shapeSpy.mock.lastCall?.[0].onTransitionEnd;
       assertNotNull(lastTransitionEndProp);
       lastTransitionEndProp();
       flush();
 
-      expect(shapeSpy).toHaveBeenCalledTimes(7);
+      // The bar leaves the active layer.
+      expect(shapeSpy).toHaveBeenCalledTimes(4);
+      expectNthCalledWith(
+        shapeSpy,
+        4,
+        expect.objectContaining({
+          index: 0,
+          isActive: false,
+        }),
+        0,
+      );
     });
 
     it("should remove the old active layer bar when another bar becomes active", () => {

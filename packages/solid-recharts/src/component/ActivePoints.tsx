@@ -1,13 +1,20 @@
-// Ported from recharts 3.8.1 src/component/ActivePoints.tsx (commit 7a23854).
-// Solid deviations: state is computed in a parent createMemo (plain data only);
-// JSX is built in the parent's JSX scope via `renderActivePointsLayerFromState`.
-// Mounting a child component that subscribes to tooltip selectors trips STRICT_READ.
-// ZIndexLayer deferred.
+// Ported from recharts 3.11.3 src/component/ActivePoints.tsx.
+// Deviations: a custom `activeDot` is a render function, not an element (see ActiveDotType).
+import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { isNullish } from "../util/DataUtils";
+import { Dot } from "../shape/Dot";
+import { DotSymbol, getDotSymbol } from "../shape/DotSymbol";
+import { Layer } from "../container/Layer";
+import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
+import { useActiveTooltipDataPoints } from "../hooks";
 import type { ActiveDotProps, ActiveDotType, DataKey } from "../util/types";
+import { adaptEventHandlers } from "../util/adaptEventHandlers";
 import { svgPropertiesNoEventsFromUnknownKeepCase } from "../util/svgPropertiesNoEvents";
-import type { TooltipIndex } from "../state/tooltipSlice";
+import { type ZIndexable, ZIndexLayer } from "../zIndex/ZIndexLayer";
+import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
+import { readEntryFill } from "../fill/fillDefinitions";
+import { getActiveStyleOverrides } from "../theme/activeStyles";
+import type { ColorStyles2D } from "../theme/themeFill";
 
 export interface PointType {
   readonly x: number | null;
@@ -16,112 +23,120 @@ export interface PointType {
   readonly payload?: unknown;
 }
 
-export interface ActivePointsProps {
-  points: ReadonlyArray<PointType>;
-  mainColor: string | undefined;
-  itemDataKey: DataKey<unknown> | undefined;
-  activeDot: ActiveDotType;
-  clipPath?: string;
-  zIndex?: number;
-}
-
-export interface ActivePointsLayerArgs extends ActivePointsProps {
-  activeTooltipIndex: TooltipIndex | null | undefined;
-  activeDataPoints: ReadonlyArray<unknown> | undefined;
-}
-
-export interface ActivePointState {
+interface ActivePointProps {
   point: PointType;
-  /** Narrowed coordinates of `point` (guaranteed non-null when this state exists). */
-  cx: number;
-  cy: number;
   childIndex: number;
+  /**
+   * Different graphical elements have different opinion on what is their main color.
+   * Sometimes stroke, sometimes fill, sometimes combination.
+   */
+  mainColor: string | undefined;
+  activeDot: ActiveDotType;
+  themedActiveStyles: ColorStyles2D | undefined;
+  dataKey: DataKey<unknown> | undefined;
+  clipPath?: string;
 }
 
-export function findActivePointByIndex(
-  points: ReadonlyArray<PointType>,
-  activeDot: ActiveDotType,
-  activeIndex: TooltipIndex | null | undefined,
-): PointType | undefined {
-  if (activeDot === false || activeIndex == null) {
-    return undefined;
-  }
-  const indexNum = Number(activeIndex);
-  if (!Number.isFinite(indexNum)) {
-    return undefined;
-  }
-  return points[indexNum];
-}
-
-/** Resolve the active point from plain inputs (safe inside a parent createMemo). */
-export function computeActivePointState(args: ActivePointsLayerArgs): ActivePointState | null {
-  if (args.points == null || args.activeDataPoints == null || args.activeDot === false) {
-    return null;
-  }
-
-  const activeDataPoints = args.activeDataPoints;
-  const activePoint = args.points.find((p) => activeDataPoints.includes(p.payload));
-  if (isNullish(activePoint) || activePoint.x == null || activePoint.y == null) {
-    return null;
-  }
-
-  return {
-    point: activePoint,
-    cx: activePoint.x,
-    cy: activePoint.y,
-    childIndex: Number(args.activeTooltipIndex ?? 0),
-  };
-}
-
-function renderActiveDot(activeDot: ActiveDotType, dotProps: ActiveDotProps): JSX.Element {
-  if (typeof activeDot === "function") {
-    return activeDot(dotProps);
-  }
-  if (typeof activeDot === "object" && activeDot != null && "type" in activeDot) {
-    return activeDot;
-  }
-  // Default <Dot> uses <Show> internally, which trips STRICT_READ when this
-  // layer mounts during tooltip effect-apply — render the circle directly instead.
-  // An object-form activeDot's `class`/`className` is dropped by the svg-prop
-  // renamer (it allowlists out `class`), so apply it explicitly here.
-  const customClass =
-    typeof activeDot === "object" && activeDot != null && "class" in activeDot
-      ? activeDot.class
+function ActivePoint(props: ActivePointProps): JSX.Element {
+  const dotProps = createMemo<ActiveDotProps>(() => {
+    const { payload, value, x, y } = props.point;
+    return {
+      index: props.childIndex,
+      dataKey: props.dataKey,
+      cx: x ?? undefined,
+      cy: y ?? undefined,
+      r: 4,
+      // the active dot takes the fill of its data entry instead of the series color
+      fill: readEntryFill(payload).color ?? props.mainColor ?? "none",
+      strokeWidth: 2,
+      stroke: "#fff",
+      ...getActiveStyleOverrides(props.activeDot, props.themedActiveStyles, payload),
+      payload,
+      value,
+      ...svgPropertiesNoEventsFromUnknownKeepCase(props.activeDot),
+      ...adaptEventHandlers(props.activeDot),
+    };
+  });
+  const customClass = (): string | undefined =>
+    typeof props.activeDot === "object" && typeof props.activeDot.class === "string"
+      ? props.activeDot.class
       : undefined;
+  const renderDot = (): JSX.Element => {
+    if (typeof props.activeDot === "function") {
+      return props.activeDot(dotProps());
+    }
+    const symbol = getDotSymbol(props.activeDot);
+    if (symbol != null) {
+      return <DotSymbol {...dotProps()} type={symbol} class={customClass()} />;
+    }
+    return <Dot {...dotProps()} class={customClass()} />;
+  };
+
   return (
-    <circle
-      class={["recharts-dot", customClass]}
-      cx={dotProps.cx}
-      cy={dotProps.cy}
-      r={dotProps.r}
-      fill={dotProps.fill}
-      stroke={dotProps.stroke}
-      stroke-width={dotProps.strokeWidth}
-    />
+    <Layer class="recharts-active-dot" clipPath={props.clipPath}>
+      {renderDot()}
+    </Layer>
   );
 }
 
-/** Render the active-dot layer from pre-resolved state (call in parent JSX). */
-export function renderActivePointsLayerFromState(
-  state: ActivePointState,
-  args: ActivePointsProps,
-): JSX.Element {
-  const dotProps: ActiveDotProps = {
-    index: state.childIndex,
-    dataKey: args.itemDataKey,
-    cx: state.cx,
-    cy: state.cy,
-    r: 4,
-    fill: args.mainColor ?? "none",
-    strokeWidth: 2,
-    stroke: "#fff",
-    payload: state.point.payload,
-    value: state.point.value,
-    ...svgPropertiesNoEventsFromUnknownKeepCase(args.activeDot),
-  };
+export interface ActivePointsProps extends ZIndexable {
+  points: ReadonlyArray<PointType> | undefined;
+  /**
+   * Different graphical elements have different opinion on what is their main color.
+   * Sometimes stroke, sometimes fill, sometimes combination.
+   * `undefined` means that the color is not set, and the point will be transparent.
+   */
+  mainColor: string | undefined;
+  itemDataKey: DataKey<unknown> | undefined;
+  activeDot: ActiveDotType;
+  themedActiveStyles?: ColorStyles2D;
+  clipPath?: string;
+}
+
+/**
+ * Renders the first series point matching the active tooltip payload.
+ * Skips the point search when active dots are disabled or the active payload is empty.
+ */
+export function ActivePoints(props: ActivePointsProps): JSX.Element {
+  // Disabled series need neither the index nor their own copy of the tooltip payload.
   return (
-    <g class={["recharts-layer", "recharts-active-dot"]} clip-path={args.clipPath}>
-      {renderActiveDot(args.activeDot, dotProps)}
-    </g>
+    <Show when={props.activeDot !== false}>
+      <EnabledActivePoints {...props} />
+    </Show>
+  );
+}
+
+function EnabledActivePoints(props: ActivePointsProps): JSX.Element {
+  const activeTooltipIndex = useActiveTooltipIndexSelector();
+  const activeDataPoints = useActiveTooltipDataPoints();
+
+  const activePoint = createMemo((): PointType | undefined => {
+    if (props.points == null) {
+      return undefined;
+    }
+    const payloads = activeDataPoints();
+    if (payloads == null || payloads.length === 0) {
+      return undefined;
+    }
+    const point = props.points.find(({ payload }) => payloads.includes(payload));
+    return point == null || point.x == null || point.y == null ? undefined : point;
+  });
+
+  return (
+    <Show when={activePoint()}>
+      {(point) => (
+        <ZIndexLayer zIndex={props.zIndex ?? DefaultZIndexes.activeDot}>
+          <ActivePoint
+            point={point()}
+            childIndex={Number(activeTooltipIndex())}
+            mainColor={props.mainColor}
+            dataKey={props.itemDataKey}
+            activeDot={props.activeDot}
+            themedActiveStyles={props.themedActiveStyles}
+            clipPath={props.clipPath}
+          />
+        </ZIndexLayer>
+      )}
+    </Show>
   );
 }

@@ -1,19 +1,17 @@
-// Ported from recharts 3.8.1 src/cartesian/Bar.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/Bar.tsx.
 //
-// MINIMAL PORT — a second graphical item, reusing the axis spine + the band scale.
-// Deferred (documented): range bars (scalar values only), element-form shape,
-// ErrorBar.
-// activeBar CSS transition + ZIndexLayer: vendor/recharts-reference/src/cartesian/Bar.tsx L573–671.
-// (Stacks, animation, labels,
-// tooltip/legend, Cells — per-bar fill/stroke/class via <Cell> children — and the
-// function-form custom `shape` render prop are wired.)
-// Solid deviations: `resolveDefaultProps`→`merge`; RegisterGraphicalItemId +
-// Set* effect-dispatch components → a `createEffect` add/replace + `onCleanup`
-// remove (the same idiom as <Line>).
-import { createEffect, createMemo, createSignal, For, merge, Show } from "solid-js";
+// Solid deviations: the RegisterGraphicalItemId and Set* dispatch components become registrations
+// (state/registry.ts, the same idiom as <Line>); element-form shapes are dropped; children mount
+// next to the bars instead of inside them, so that they survive every change of the rectangles.
+import { createEffect, createMemo, createSignal, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { useAppSelector, useAppStore } from "../state/hooks";
+import {
+  useActiveTooltipDataKeySelector,
+  useActiveTooltipIndexSelector,
+} from "../state/sharedSelectors";
+import { createSelection } from "../util/createSelection";
 import {
   AnimatedItems,
   type AnimationInterpolateFn,
@@ -27,6 +25,40 @@ import { RegisterGraphicalItemId } from "../context/RegisterGraphicalItemId";
 import { SetErrorBarContext } from "../context/ErrorBarContext";
 import type { ErrorBarDataItem, ErrorBarDataPointFormatter } from "./ErrorBar";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
+import {
+  getEntryColor,
+  getEntryShapeColors,
+  getEntryStyleOverrides,
+  omitEntrySvgProps,
+  type UnthemedColors,
+  useUnthemedColors,
+} from "../theme/dataEntryStyles";
+import { getActiveStyleOverrides, useThemedActiveStyles } from "../theme/activeStyles";
+import type { Styles2D } from "../theme/RechartsTheme";
+import type { ColorStyles2D } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import {
+  useGraphicalItemIdentity,
+  useGraphicalItemThemeFill,
+} from "../theme/useGraphicalItemIdentity";
+import {
+  type DataLabelColors,
+  DataLabelColorsContextProvider,
+  DataLabelThemeContextProvider,
+  useSeriesLabelThemeResolver,
+} from "../theme/labelTheme";
+import type { RechartsFill } from "../fill/RechartsFill";
+import {
+  EntryFillDefinitions,
+  FillObjectDefinition,
+  getEntryFillId,
+  getFillUrl,
+  getSeriesFillId,
+  hasEntryFillObjects,
+  readEntryFill,
+  splitFill,
+  withEntryFillColor,
+} from "../fill/fillDefinitions";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import { SetLegendPayload } from "../state/SetLegendPayload";
 import { LegendPayload } from "../component/DefaultLegendContent";
@@ -38,14 +70,25 @@ import {
 } from "../context/tooltipContext";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useUniqueId } from "../util/useUniqueId";
+import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
 import { Layer } from "../container/Layer";
 import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
-import { type CellProps, collectCells } from "../component/Cell";
+import type { CellProps } from "../component/Cell";
+import { useCells } from "../util/useCells";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import {
+  createMouseBoundary,
+  createMouseBoundaryGroup,
+  withMouseBoundary,
+} from "../util/mouseBoundary";
+import { pickSvgProps } from "../util/pickSvgProps";
 import {
   type CartesianLabelListEntry,
   CartesianLabelListContextProvider,
   type ImplicitLabelListType,
   LabelListFromLabelProp,
+  SetLabelListClipArea,
 } from "../component/LabelList";
 import { selectBarRectangles } from "../state/selectors/barSelectors";
 import { BarSettings } from "../state/types/BarSettings";
@@ -74,26 +117,26 @@ import type { StackSeries } from "../util/stacks/stackTypes";
 import { interpolate, isNan, isNotNil, mathSign } from "../util/DataUtils";
 import {
   BarRectangle,
+  BarShape,
   defaultBarShape,
   MinPointSize,
   minPointSizeCallback,
   type BarRectangleProps,
+  type BarRectangleShapeProps,
 } from "../util/BarUtils";
 import { ActiveShape, ChartOffsetInternal } from "../util/types";
-import type { RectRadius } from "../shape/Rectangle";
+import type { RectangleProps, RectRadius } from "../shape/Rectangle";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { getZIndexFromUnknown } from "../zIndex/getZIndexFromUnknown";
 import { ZIndexLayer, type ZIndexable } from "../zIndex/ZIndexLayer";
-import { svgPropertiesAndEventsFromUnknown } from "../util/svgPropertiesAndEvents";
-import { svgPropertiesNoEventsFromUnknown } from "../util/svgPropertiesNoEvents";
 import {
-  selectActiveTooltipDataKey,
-  selectActiveTooltipIndex,
-} from "../state/selectors/tooltipSelectors";
+  type CamelSvgProps,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+} from "../util/svgPropertiesNoEvents";
+import {} from "../state/selectors/tooltipSelectors";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { StackId } from "../util/ChartUtils";
 import { BarStackClipLayer, useStackIdAccessor } from "./BarStack";
-import { registerInStore } from "../state/registerInStore";
 import { trackData } from "../state/opaque";
 
 const defaultMinPointSize = 0;
@@ -105,14 +148,40 @@ type BarRectangleType = {
   height: number;
 };
 
+/**
+ * `id` from a data entry is never spread on rendered elements to avoid duplicate DOM ids.
+ * The raw entry, id included, stays available through `payload`.
+ */
 function spreadableDataEntry(entry: unknown): Record<string, unknown> {
   if (entry != null && typeof entry === "object" && !Array.isArray(entry)) {
-    return { ...entry };
+    const { id: _id, ...rest }: Record<string, unknown> = { ...entry };
+    return rest;
   }
   return {};
 }
 
-export interface BarRectangleItem {
+/** Custom shapes receive the class of a Cell as a plain string, so a structured Solid class is left out. */
+function spreadableCell(cell: CellProps | undefined): Record<string, unknown> {
+  if (cell == null) {
+    return {};
+  }
+  const { class: cellClass, ...rest } = cell;
+  return typeof cellClass === "string" ? { ...rest, class: cellClass } : rest;
+}
+
+export interface BarRectangleItem extends Omit<
+  RectangleProps,
+  | "fill"
+  | "stroke"
+  | "class"
+  | "x"
+  | "y"
+  | "width"
+  | "height"
+  | "onAnimationStart"
+  | "onAnimationEnd"
+  | "onTransitionEnd"
+> {
   x: number;
   y: number;
   width: number;
@@ -127,9 +196,7 @@ export interface BarRectangleItem {
   stackedBarStart: number | undefined;
   /** Stable pre-filter index within the displayed data slice. */
   originalDataIndex: number;
-  /** Per-bar presentation overrides from a matching <Cell> child (if any). */
-  cell?: CellProps | undefined;
-  /** From <Cell> children or data row spread (recharts merges cell.props onto the item). */
+  /** The color of the entry. A fill object in the props paints the entry with its definition. */
   fill?: string;
   stroke?: string;
   class?: string;
@@ -151,9 +218,9 @@ export type BarShapeProps = Omit<BarRectangleItem, "value" | "tooltipPosition"> 
     onTransitionEnd?: () => void;
   };
 
-type BarPointerEvent = MouseEvent | TouchEvent;
+export type BarMouseEvent = (data: BarRectangleItem, index: number, event: MouseEvent) => void;
 
-export type BarMouseEvent = (data: BarRectangleItem, index: number, event: BarPointerEvent) => void;
+export type BarTouchEvent = (data: BarRectangleItem, index: number, event: TouchEvent) => void;
 
 export function computeBarRectangles({
   layout,
@@ -168,6 +235,7 @@ export function computeBarRectangles({
   displayedData,
   parentViewBox,
   stackedData,
+  stackedMinPointSizeShift,
   stackedDomain,
   cells,
   dataStartIndex = 0,
@@ -185,6 +253,13 @@ export function computeBarRectangles({
   parentViewBox: CartesianViewBoxRequired;
   /** Stacked series for this bar (undefined → unstacked [base, value]). */
   stackedData?: StackSeries | undefined;
+  /**
+   * How far the segments before this one in the same stack were pushed out by their own
+   * `minPointSize` inflation, indexed by data index. This segment's whole rectangle gets
+   * translated by the same amount so it stays attached to its stack neighbor instead of
+   * overlapping it. See {@link selectStackedMinPointSizeShift}.
+   */
+  stackedMinPointSizeShift?: ReadonlyArray<number> | undefined;
   stackedDomain?: ReadonlyArray<number> | null;
   /** Per-bar <Cell> presentation props, indexed by displayed-data position. */
   cells?: ReadonlyArray<CellProps> | undefined;
@@ -242,6 +317,10 @@ export function computeBarRectangles({
         const computedHeight = baseValueScale - currentValueScale;
         height = isNan(computedHeight) ? 0 : computedHeight;
 
+        if (stackedData) {
+          y -= stackedMinPointSizeShift?.[index + dataStartIndex] ?? 0;
+        }
+
         if (Math.abs(minPointSize) > 0 && Math.abs(height) < Math.abs(minPointSize)) {
           const delta =
             mathSign(height || minPointSize) * (Math.abs(minPointSize) - Math.abs(height));
@@ -270,6 +349,10 @@ export function computeBarRectangles({
         width = currentValueScale - baseValueScale;
         height = pos.size;
 
+        if (stackedData) {
+          x += stackedMinPointSizeShift?.[index + dataStartIndex] ?? 0;
+        }
+
         if (Math.abs(minPointSize) > 0 && Math.abs(width) < Math.abs(minPointSize)) {
           const delta =
             mathSign(width || minPointSize) * (Math.abs(minPointSize) - Math.abs(width));
@@ -295,10 +378,8 @@ export function computeBarRectangles({
 
       const labelValue = getValueByDataKey(entry, "label");
       const label = typeof labelValue === "string" ? labelValue : undefined;
-      const cell = cells?.[index];
-      const cellClass = typeof cell?.class === "string" ? cell.class : undefined;
 
-      return {
+      const item: BarRectangleItem = {
         ...spreadableDataEntry(entry),
         x,
         y,
@@ -307,16 +388,14 @@ export function computeBarRectangles({
         value: stackedData ? value : value[1],
         payload: entry,
         ...(label != null ? { label } : {}),
-        ...(cell?.fill != null ? { fill: cell.fill } : {}),
-        ...(cell?.stroke != null ? { stroke: cell.stroke } : {}),
-        ...(cellClass != null ? { class: cellClass } : {}),
         background,
         tooltipPosition: { x: x + width / 2, y: y + height / 2 },
         parentViewBox,
         stackedBarStart: stackedBarStart ?? undefined,
         originalDataIndex: index,
-        ...(cell != null ? { cell } : {}),
+        ...spreadableCell(cells?.[index]),
       };
+      return withEntryFillColor(item, entry);
     })
     .filter(isNotNil);
 }
@@ -380,226 +459,192 @@ const defaultBarAnimateItems: AnimationInterpolateFn<BarRectangleItem, Cartesian
   });
 };
 
+/** The handlers that dispatch the active item, so they are not adapted like the other events. */
+const itemDispatchEvents: ReadonlyArray<string> = ["onMouseEnter", "onMouseLeave", "onClick"];
+
+const defaultLegacyBarBackgroundProps: Pick<Styles2D, "fill"> = {
+  fill: "#eee",
+};
+
 function BarBackground(props: {
-  background?: ActiveShape<BarShapeProps, SVGPathElement> | undefined;
+  background: ActiveShape<BarShapeProps, SVGPathElement>;
   data: ReadonlyArray<BarRectangleItem>;
   dataKey: DataKey<unknown> | undefined;
   graphicalItemId: string;
-  onClick?: BarMouseEvent;
-  onMouseEnter?: BarMouseEvent;
-  onMouseLeave?: BarMouseEvent;
-  onMouseMove?: BarMouseEvent;
-  onMouseDown?: BarMouseEvent;
-  onMouseUp?: BarMouseEvent;
-  onMouseOver?: BarMouseEvent;
-  onMouseOut?: BarMouseEvent;
-  onTouchMove?: BarMouseEvent;
-  onTouchEnd?: BarMouseEvent;
+  /** Props of the Bar, for its event handlers. */
+  barProps: Omit<BarProps, "data" | "dataKey">;
 }): JSX.Element {
-  const activeIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeIndex = useActiveTooltipIndexSelector();
+  const selected = createSelection(activeIndex);
+  const backgroundProps = createMemo(
+    () => svgPropertiesNoEventsFromUnknownKeepCase(props.background) ?? {},
+  );
+  const themedBackgroundProps = useBackwardsCompatibleTheme<Record<string, unknown>>(
+    (theme) => theme.barBackground,
+    backgroundProps,
+    defaultLegacyBarBackgroundProps,
+  );
   // Getter args: the hooks read handler/dataKey at event time (fresh, never stale).
   const onMouseEnter = useMouseEnterItemDispatch(
-    () => props.onMouseEnter,
+    () => props.barProps.onMouseEnter,
     () => props.dataKey,
     () => props.graphicalItemId,
   );
-  const onMouseLeave = useMouseLeaveItemDispatch(() => props.onMouseLeave);
+  const onMouseLeave = useMouseLeaveItemDispatch(() => props.barProps.onMouseLeave);
   const onClick = useMouseClickItemDispatch(
-    () => props.onClick,
+    () => props.barProps.onClick,
     () => props.dataKey,
     () => props.graphicalItemId,
   );
 
-  // Per-background-rectangle BarRectangle props (DATA, not JSX). Recomputes on data /
-  // active-index change; the `<Show>`/`<For>` below render it. Returning JSX from a
-  // memo and feeding it into <ZIndexLayer> (a Portal) leaked ownerless effects on
-  // recompute — see the Bar main-layer note. The <Show> wraps <ZIndexLayer> so the
-  // Portal subtree stays stable and only the <For> rows update.
-  const backgroundRects = createMemo<ReadonlyArray<BarRectangleProps> | undefined>(() => {
-    const backgroundFromProps = props.background;
-    if (!backgroundFromProps) {
-      return undefined;
-    }
-    // NOTE: intentionally does NOT read activeIndex() here — that would rebuild
-    // the whole rects array (and recreate every background-rect DOM node) on
-    // every hover move. `isActive` is derived per-rect in the JSX below, so the
-    // array stays stable across hover and only the active flag updates.
-    const dataKey = props.dataKey;
-    const backgroundProps = svgPropertiesNoEventsFromUnknown(backgroundFromProps);
-    const backgroundEventProps = svgPropertiesAndEventsFromUnknown({
-      onMouseOver: props.onMouseOver,
-      onMouseOut: props.onMouseOut,
-      onMouseMove: props.onMouseMove,
-      onMouseDown: props.onMouseDown,
-      onMouseUp: props.onMouseUp,
-      onTouchMove: props.onTouchMove,
-      onTouchEnd: props.onTouchEnd,
-    });
-
-    const rects = props.data.flatMap((entry, i): BarRectangleProps[] => {
-      const bg = entry.background;
-      if (bg == null) {
+  // `isActive` is left out of this array and read by each rectangle below: otherwise every hover
+  // would rebuild the array, and recreate the DOM of all backgrounds.
+  const backgroundRects = createMemo<ReadonlyArray<Omit<BarRectangleProps, "isActive">>>(() =>
+    props.data.flatMap((entry, i) => {
+      const { value: _value, background, tooltipPosition: _tooltipPosition, ...rest } = entry;
+      if (background == null) {
         return [];
       }
-      const { value: _value, background: _bg, tooltipPosition: _tp, ...rest } = entry;
       return [
         {
-          option: backgroundFromProps,
-          isActive: false, // placeholder; derived reactively per-rect in the JSX below
-          ...rest,
-          fill: "#eee",
-          ...bg,
-          ...(backgroundProps ?? {}),
-          ...(backgroundEventProps ?? {}),
+          option: props.background,
+          parentViewBox: entry.parentViewBox,
+          stackedBarStart: entry.stackedBarStart,
+          originalDataIndex: entry.originalDataIndex,
+          ...omitEntrySvgProps(rest),
+          ...themedBackgroundProps(),
+          ...background,
+          ...backgroundProps(),
+          ...adaptEventsOfChild(
+            props.barProps,
+            () => entry,
+            () => entry.originalDataIndex,
+            itemDispatchEvents,
+          ),
           onMouseEnter: onMouseEnter(entry, entry.originalDataIndex),
           onMouseLeave: onMouseLeave(entry, entry.originalDataIndex),
           onClick: onClick(entry, entry.originalDataIndex),
-          dataKey,
+          dataKey: props.dataKey,
           index: i,
           class: "recharts-bar-background-rectangle",
         },
       ];
-    });
-    return rects.length > 0 ? rects : undefined;
-  });
+    }),
+  );
 
   return (
-    <Show when={backgroundRects()}>
-      {(rects) => (
-        <ZIndexLayer zIndex={getZIndexFromUnknown(props.background, DefaultZIndexes.barBackground)}>
-          <Layer>
-            <For each={rects()}>
-              {(barRectangleProps) => (
-                <BarRectangle
-                  {...barRectangleProps}
-                  isActive={String(barRectangleProps.originalDataIndex) === activeIndex()}
-                />
-              )}
-            </For>
-          </Layer>
-        </ZIndexLayer>
-      )}
-    </Show>
+    <ZIndexLayer zIndex={getZIndexFromUnknown(props.background, DefaultZIndexes.barBackground)}>
+      <For each={backgroundRects()}>
+        {(barRectangleProps) => (
+          <BarRectangle
+            {...barRectangleProps}
+            isActive={selected[barRectangleProps.originalDataIndex] === true}
+          />
+        )}
+      </For>
+    </ZIndexLayer>
   );
 }
 
-function barEntryShapeProps(
-  entry: BarRectangleItem,
-  displayIndex: number,
-  dataKey: DataKey<unknown> | undefined,
-  fill: string,
-  stroke: string | undefined,
-  cellClass: string | undefined,
-  radius: RectRadius | undefined,
-  // v3.9: forwarded so a function-form custom shape can react to the animation state.
-  animationState: ShapeAnimationProps,
+/**
+ * What a rectangle draws: recharts builds it for every rectangle in one map (`BarRectangles`,
+ * Bar.tsx:904-993); the port in one memo per frame, and each rectangle reads only its own.
+ */
+type BarRectangleRow = ShapeAnimationProps & {
+  /** SVG props of the Bar, theme included, that every bar inherits. */
+  baseProps: Record<string, unknown>;
+  /** Removes the theme colors from an entry that has its own colors. */
+  entryStyleOverrides: UnthemedColors | undefined;
+  entry: BarRectangleItem;
+  /** `url(#…)` of the entry's own fill definition. */
+  entryPaintFill: string | undefined;
+  index: number;
+  dataKey: DataKey<unknown> | undefined;
+};
+
+/** Follows the precedence of recharts: Bar (theme included), then the entry, then the active styles. */
+function getBarShapeProps(
+  row: BarRectangleRow,
+  activeStyleOverrides?: ColorStyles2D,
 ): Omit<BarRectangleProps, "option" | "isActive"> {
-  const { background: _bg, value: _v, tooltipPosition: _tp, ...rest } = entry;
   return {
-    ...rest,
-    fill,
-    stroke,
-    radius,
-    dataKey,
-    index: displayIndex,
-    class: cellClass,
-    animationElapsedTime: animationState.animationElapsedTime,
-    isAnimating: animationState.isAnimating,
-    isEntrance: animationState.isEntrance,
+    ...row.baseProps,
+    ...row.entryStyleOverrides,
+    ...row.entry,
+    ...(row.entryPaintFill == null ? {} : { fill: row.entryPaintFill }),
+    ...activeStyleOverrides,
+    index: row.index,
+    dataKey: row.dataKey,
+    animationElapsedTime: row.animationElapsedTime,
+    isAnimating: row.isAnimating,
+    isEntrance: row.isEntrance,
   };
 }
 
 function BarRectangleNeverActive(props: {
+  row: BarRectangleRow;
   shape: ActiveShape<BarShapeProps, SVGPathElement>;
-  entry: BarRectangleItem;
-  displayIndex: number;
-  dataKey: DataKey<unknown> | undefined;
-  fill: string;
-  stroke?: string;
-  cellClass?: string;
-  radius?: RectRadius;
-  animationElapsedTime?: number;
-  isAnimating?: boolean;
-  isEntrance?: boolean;
-  onMouseMove?: (event: MouseEvent) => void;
-  onMouseDown?: (event: MouseEvent) => void;
-  onMouseUp?: (event: MouseEvent) => void;
 }): JSX.Element {
-  return (
-    <BarRectangle
-      {...barEntryShapeProps(
-        props.entry,
-        props.displayIndex,
-        props.dataKey,
-        props.fill,
-        props.stroke,
-        props.cellClass,
-        props.radius,
-        {
-          animationElapsedTime: props.animationElapsedTime,
-          isAnimating: props.isAnimating,
-          isEntrance: props.isEntrance,
-        },
-      )}
-      option={props.shape}
-      isActive={false}
-      onMouseMove={props.onMouseMove}
-      onMouseDown={props.onMouseDown}
-      onMouseUp={props.onMouseUp}
-    />
-  );
+  // The shape props in one memo: recharts builds the same object on each render (Bar.tsx BarRectangles).
+  const shapeProps = createMemo((): BarRectangleShapeProps => ({
+    ...getBarShapeProps(props.row),
+    isActive: false,
+  }));
+  return <BarShape option={props.shape} shapeProps={shapeProps()} />;
 }
 
+type ActiveBarPredicate = (
+  entry: BarRectangleItem,
+  dataKey: DataKey<unknown> | undefined,
+) => boolean;
+
 function BarRectangleWithActiveState(props: {
+  row: BarRectangleRow;
   shape: ActiveShape<BarShapeProps, SVGPathElement>;
   activeBar: Exclude<BarProps["activeBar"], false | undefined>;
-  entry: BarRectangleItem;
-  displayIndex: number;
-  dataKey: DataKey<unknown> | undefined;
-  fill: string;
-  stroke?: string;
-  cellClass?: string;
-  radius?: RectRadius;
-  animationElapsedTime?: number;
-  isAnimating?: boolean;
-  isEntrance?: boolean;
-  isEntryActive: (entry: BarRectangleItem, dataKey: DataKey<unknown> | undefined) => boolean;
-  isAnotherBarActive: (entry: BarRectangleItem, dataKey: DataKey<unknown> | undefined) => boolean;
-  onMouseMove?: (event: MouseEvent) => void;
-  onMouseDown?: (event: MouseEvent) => void;
-  onMouseUp?: (event: MouseEvent) => void;
+  themedActiveStyles: ColorStyles2D | undefined;
+  isEntryActive: ActiveBarPredicate;
+  isAnotherBarActive: ActiveBarPredicate;
 }): JSX.Element {
-  const isActive = (): boolean => props.isEntryActive(props.entry, props.dataKey);
-  const isAnotherBarActive = (): boolean => props.isAnotherBarActive(props.entry, props.dataKey);
+  // Memos, so that a hover only updates the bars that become active or inactive.
+  const isActive = createMemo(() => props.isEntryActive(props.row.entry, props.row.dataKey));
+  const isAnotherBarActive = (): boolean =>
+    props.isAnotherBarActive(props.row.entry, props.row.dataKey);
 
-  const [stayInLayer, setStayInLayer] = createSignal(false);
-  const [hasMountedActive, setHasMountedActive] = createSignal(false);
+  // recharts keeps both in state, set by an effect when `isActive` or `isAnotherBarActive` changes
+  // (Bar.tsx:787-811). Here they are derived from them in the same pass, and written by the events
+  // that recharts' setters follow (the end of the exit transition, the next frame).
+  //
+  // An active bar enters the layer at once. It leaves it when its exit transition ends
+  // (`handleTransitionEnd`), or when another bar becomes active first. Another active bar only
+  // matters to a bar that stayed in the layer, so only such a bar reads it: every other bar would
+  // re-run on each move of the active index.
+  const [stayInLayer, setStayInLayer] = createSignal<boolean>((stayed = false) => {
+    if (isActive()) {
+      return true;
+    }
+    return stayed && !isAnotherBarActive();
+  });
+  // Inactive (the size it has outside of the layer) until the frame after the bar became active, so that
+  // the browser paints the inactive bar in its new layer and the switch runs the CSS transition.
+  const [hasMountedActive, setHasMountedActive] = createSignal<boolean>(() => {
+    isActive();
+    return false;
+  });
+  createEffect(isActive, (active) => {
+    if (!active) {
+      return undefined;
+    }
+    const rafId = requestAnimationFrame(() => {
+      setHasMountedActive(true);
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  });
 
-  createEffect(
-    () => ({ active: isActive(), anotherBarActive: isAnotherBarActive() }),
-    ({ active, anotherBarActive }) => {
-      let rafId: number | undefined;
-      if (active) {
-        setStayInLayer(true);
-        rafId = requestAnimationFrame(() => {
-          setHasMountedActive(true);
-        });
-      } else {
-        setHasMountedActive(false);
-        if (anotherBarActive) {
-          setStayInLayer(false);
-        }
-      }
-      return () => {
-        if (rafId != null) {
-          cancelAnimationFrame(rafId);
-        }
-      };
-    },
-  );
-
-  const isVisuallyActive = (): boolean => isActive() && hasMountedActive();
-  const shouldRenderInLayer = (): boolean => isActive() || stayInLayer();
+  const isVisuallyActive = createMemo(() => isActive() && hasMountedActive());
+  const shouldRenderInLayer = createMemo(() => isActive() || stayInLayer());
 
   const handleTransitionEnd = (): void => {
     if (!isActive()) {
@@ -607,45 +652,41 @@ function BarRectangleWithActiveState(props: {
     }
   };
 
-  const renderRectangle = (): JSX.Element => {
-    const active = isActive();
-    let option: ActiveShape<BarShapeProps, SVGPathElement>;
-    if (active) {
-      option = props.activeBar === true ? props.shape : props.activeBar;
-    } else {
-      option = props.shape;
+  const option = (): ActiveShape<BarShapeProps, SVGPathElement> =>
+    isActive() && props.activeBar !== true ? props.activeBar : props.shape;
+
+  /*
+   * Follows `isVisuallyActive` so that the theme styles change together with the `isActive` prop of the shape.
+   *
+   * `activeBar={true}` renders the `shape`, so a custom `shape` is a custom active bar too,
+   * and it decides on its own how the active state looks like.
+   */
+  const activeStyleOverrides = (): ColorStyles2D | undefined => {
+    if (!isVisuallyActive()) {
+      return undefined;
     }
-    return (
-      <BarRectangle
-        {...barEntryShapeProps(
-          props.entry,
-          props.displayIndex,
-          props.dataKey,
-          props.fill,
-          props.stroke,
-          props.cellClass,
-          props.radius,
-          {
-            animationElapsedTime: props.animationElapsedTime,
-            isAnimating: props.isAnimating,
-            isEntrance: props.isEntrance,
-          },
-        )}
-        option={option}
-        isActive={isVisuallyActive()}
-        onTransitionEnd={handleTransitionEnd}
-        onMouseMove={props.onMouseMove}
-        onMouseDown={props.onMouseDown}
-        onMouseUp={props.onMouseUp}
-      />
+    const activeOption = option();
+    return getActiveStyleOverrides(
+      activeOption === defaultBarShape ? true : activeOption,
+      props.themedActiveStyles,
+      props.row.entryPaintFill == null ? props.row.entry : { fill: props.row.entryPaintFill },
     );
   };
+
+  const shapeProps = createMemo((): BarRectangleShapeProps => ({
+    ...getBarShapeProps(props.row, activeStyleOverrides()),
+    isActive: isVisuallyActive(),
+    onTransitionEnd: handleTransitionEnd,
+  }));
+  const renderRectangle = (): JSX.Element => (
+    <BarShape option={option()} shapeProps={shapeProps()} />
+  );
 
   return (
     <>
       <Show when={shouldRenderInLayer()}>
         <ZIndexLayer zIndex={DefaultZIndexes.activeBar}>
-          <BarStackClipLayer index={props.entry.originalDataIndex}>
+          <BarStackClipLayer index={props.row.entry.originalDataIndex}>
             {renderRectangle()}
           </BarStackClipLayer>
         </ZIndexLayer>
@@ -655,94 +696,16 @@ function BarRectangleWithActiveState(props: {
   );
 }
 
-function BarRectangleLayer(props: {
-  entry: BarRectangleItem;
-  displayIndex: number;
-  dataKey: DataKey<unknown> | undefined;
-  shape: ActiveShape<BarShapeProps, SVGPathElement>;
-  activeBar: BarProps["activeBar"];
-  fill: string;
-  stroke?: string;
-  cellClass?: string;
-  radius?: RectRadius;
-  animationElapsedTime?: number;
-  isAnimating?: boolean;
-  isEntrance?: boolean;
-  isEntryActive: (entry: BarRectangleItem, dataKey: DataKey<unknown> | undefined) => boolean;
-  isAnotherBarActive: (entry: BarRectangleItem, dataKey: DataKey<unknown> | undefined) => boolean;
-  onMouseEnter: (event: MouseEvent) => void;
-  onMouseLeave: (event: MouseEvent) => void;
-  onClick: (event: MouseEvent) => void;
-  onMouseMove?: (event: MouseEvent) => void;
-  onMouseDown?: (event: MouseEvent) => void;
-  onMouseUp?: (event: MouseEvent) => void;
-  onMouseOver?: (event: MouseEvent) => void;
-  onMouseOut?: (event: MouseEvent) => void;
-  onTouchMove?: (event: TouchEvent) => void;
-  onTouchEnd?: (event: TouchEvent) => void;
-}): JSX.Element {
-  return (
-    <BarStackClipLayer
-      index={props.entry.originalDataIndex}
-      class="recharts-bar-rectangle"
-      onMouseEnter={props.onMouseEnter}
-      onMouseLeave={props.onMouseLeave}
-      onClick={props.onClick}
-      onMouseOver={props.onMouseOver}
-      onMouseOut={props.onMouseOut}
-      onTouchMove={props.onTouchMove}
-      onTouchEnd={props.onTouchEnd}
-    >
-      {/* move/down/up ride the rectangle path itself (reference puts them on the
-          wrapping g via adaptEventsOfChild; the path is the g's only child, and
-          these events bubble, so this is behavior-equivalent). */}
-      {props.activeBar ? (
-        <BarRectangleWithActiveState
-          shape={props.shape}
-          activeBar={props.activeBar}
-          entry={props.entry}
-          displayIndex={props.displayIndex}
-          dataKey={props.dataKey}
-          fill={props.fill}
-          stroke={props.stroke}
-          cellClass={props.cellClass}
-          radius={props.radius}
-          animationElapsedTime={props.animationElapsedTime}
-          isAnimating={props.isAnimating}
-          isEntrance={props.isEntrance}
-          isEntryActive={props.isEntryActive}
-          isAnotherBarActive={props.isAnotherBarActive}
-          onMouseMove={props.onMouseMove}
-          onMouseDown={props.onMouseDown}
-          onMouseUp={props.onMouseUp}
-        />
-      ) : (
-        <BarRectangleNeverActive
-          shape={props.shape}
-          entry={props.entry}
-          displayIndex={props.displayIndex}
-          dataKey={props.dataKey}
-          fill={props.fill}
-          stroke={props.stroke}
-          cellClass={props.cellClass}
-          radius={props.radius}
-          animationElapsedTime={props.animationElapsedTime}
-          isAnimating={props.isAnimating}
-          isEntrance={props.isEntrance}
-          onMouseMove={props.onMouseMove}
-          onMouseDown={props.onMouseDown}
-          onMouseUp={props.onMouseUp}
-        />
-      )}
-    </BarStackClipLayer>
-  );
-}
-
-export interface BarProps extends ZIndexable {
+interface BarOwnProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
+  extends ZIndexable, ItemEventHandlers<BarRectangleItem> {
   xAxisId?: AxisId;
   yAxisId?: AxisId;
-  dataKey?: DataKey<unknown>;
-  data?: ChartData;
+  dataKey?: DataKey<DataPointType, DataValueType>;
+  /**
+   * The data of this Bar. It wins over the data of the chart.
+   * It can have a different number of entries than the chart data, or a different shape.
+   */
+  data?: ChartData<DataPointType>;
   /** Series name shown in tooltip/legend; falls back to a string dataKey. */
   name?: string | number;
   /** Unit appended to the value in the tooltip. */
@@ -751,16 +714,40 @@ export interface BarProps extends ZIndexable {
   tooltipType?: TooltipType;
   /** Formats this Bar's tooltip value; takes precedence over the Tooltip-level `formatter`. */
   formatter?: Formatter;
-  fill?: string;
+  /**
+   * The fill of the bars. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient.
+   *
+   * With a fill object, Recharts renders the definition with a unique ID, in the chart and in the Legend icon.
+   * Tooltip and labels use the solid `color` of the fill object.
+   * If the fill object has no `color`, the bars keep the theme colors and the definition gets the theme color.
+   *
+   * A custom `shape` always receives `fill` as a string.
+   *
+   * @example <Bar fill="blue" />
+   * @example <Bar fill={{ definition: pattern(patterns.diagonal) }} />
+   * @example <Bar fill={{ color: "blue", definition: linearGradient(gradients.fadeDown) }} />
+   */
+  fill?: string | RechartsFill;
   fillOpacity?: number | string;
   opacity?: number | string;
   cursor?: string;
   stroke?: string;
-  strokeWidth?: number;
+  strokeWidth?: number | string;
+  strokeOpacity?: number | string;
+  strokeDasharray?: number | string;
   hide?: boolean;
   stackId?: StackId;
   barSize?: number;
   maxBarSize?: number;
+  /**
+   * The minimum size of a bar in pixels, or a function of the value that returns it.
+   *
+   * In stacked bar charts, a segment inflated by minPointSize pushes the segments stacked
+   * on top of it outward by the same amount, so segments never overlap. This does mean that
+   * a stack with several undersized segments can grow taller (or wider) than the axis domain
+   * would otherwise imply.
+   */
   minPointSize?: MinPointSize;
   /** Corner radius of each bar (single number or [tl, tr, br, bl]). @defaultValue 0 */
   radius?: RectRadius;
@@ -798,14 +785,24 @@ export interface BarProps extends ZIndexable {
   onMouseUp?: BarMouseEvent;
   onMouseOver?: BarMouseEvent;
   onMouseOut?: BarMouseEvent;
-  onTouchMove?: BarMouseEvent;
-  onTouchEnd?: BarMouseEvent;
+  onTouchStart?: BarTouchEvent;
+  onTouchMove?: BarTouchEvent;
+  onTouchEnd?: BarTouchEvent;
   /** <Cell> children supplying per-bar fill/stroke/class overrides. */
   children?: JSX.Element;
 }
 
+export interface BarProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
+  extends
+    Omit<
+      CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
+      keyof BarOwnProps | "ref" | "style" | `on${string}`
+    >,
+    BarOwnProps<DataPointType, DataValueType> {
+  style?: JSX.CSSProperties;
+}
+
 export const barDefaultProps = {
-  fill: "#3182bd",
   shape: defaultBarShape,
   background: false,
   hide: false,
@@ -823,49 +820,113 @@ export const barDefaultProps = {
   yAxisId: 0,
 } as const;
 
-// Coerces an error value (read via dataKey) to the number / [low, high] shape an
-// ErrorBar needs; anything else yields undefined (no whisker). Mirrors Line.
-const coerceErrorVal = (value: unknown): number[] | number | undefined => {
-  if (typeof value === "number") {
-    return value;
-  }
-  if (value != null && Array.isArray(value)) {
-    const nums = value.filter((v): v is number => typeof v === "number");
-    return nums.length === value.length ? nums : undefined;
-  }
-  return undefined;
-};
-
-// Maps a BarRectangleItem (erased to `unknown` through the ErrorBar context) to the
-// {x, y, value, errorVal} an ErrorBar draws from. Stacked bars carry a [start, end]
-// value array → use the end value (recharts' errorBarDataPointFormatter).
+// Stacked bars carry a [start, end] value, and an error bar sits at the end of the bar.
 const barErrorBarFormatter: ErrorBarDataPointFormatter = (entry, dataKey): ErrorBarDataItem => {
   const x = getValueByDataKey(entry, "x");
   const y = getValueByDataKey(entry, "y");
-  const rawValue = getValueByDataKey(entry, "value");
-  // Array.isArray narrows `unknown` to `any[]`; keep the element `unknown` (the
-  // `any → unknown` assignment is safe) so the typeof guard below stays sound.
-  const value: unknown = Array.isArray(rawValue) ? rawValue[rawValue.length - 1] : rawValue;
-  const payload = getValueByDataKey(entry, "payload");
+  const value = getValueByDataKey(entry, "value");
   return {
     x: typeof x === "number" ? x : undefined,
     y: typeof y === "number" ? y : undefined,
-    value: typeof value === "number" ? value : 0,
-    errorVal: coerceErrorVal(getValueByDataKey(payload, dataKey)),
+    value: Array.isArray(value) ? value[1] : value,
+    errorVal: getValueByDataKey(entry, dataKey),
   };
 };
 
-export const Bar = (props: BarProps): JSX.Element => {
+const themedStyleKeys = [
+  "fill",
+  "stroke",
+  "strokeWidth",
+  "strokeOpacity",
+  "strokeDasharray",
+  "fillOpacity",
+] as const;
+
+export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unknown>(
+  props: BarProps<DataPointType, DataValueType>,
+): JSX.Element => {
   const store = useAppStore();
-  const merged = merge(barDefaultProps, props);
+  // From here on, `fill` is the base color. The fill object only paints the shapes.
+  const explicitProps = merge(omit(props, "fill"), {
+    get fill(): string | undefined {
+      return splitFill(props.fill).color;
+    },
+  });
+  const resolved = resolveDefaultProps(props, barDefaultProps);
+  const effectiveDataKey = useEffectiveDataKey(resolved);
+  const graphicalItemThemeSelector = useGraphicalItemIdentity(effectiveDataKey, explicitProps);
+  const resolveLabelTheme = useSeriesLabelThemeResolver(graphicalItemThemeSelector);
+  const unthemedColors = useUnthemedColors(explicitProps);
+  const themedActiveStyles = useThemedActiveStyles(graphicalItemThemeSelector, explicitProps);
+  const themedProps = useBackwardsCompatibleTheme<ColorStyles2D>(
+    graphicalItemThemeSelector,
+    () => explicitProps,
+    undefined,
+  );
+  // Compared by value: the registration below reads the styles, and the theme entry depends on
+  // the registered items, so a new object for the same styles would register in a loop.
+  const styles = createMemo<ColorStyles2D>(
+    () => {
+      const { fill, stroke, strokeWidth, strokeOpacity, strokeDasharray, fillOpacity } =
+        themedProps();
+      return { fill, stroke, strokeWidth, strokeOpacity, strokeDasharray, fillOpacity };
+    },
+    { equals: (a, b) => themedStyleKeys.every((key) => a[key] === b[key]) },
+  );
+  // On its own, because the settings below report it: a new color must not register the Bar again,
+  // that would compute new rectangles and start their animation over.
+  const strokeWidth = createMemo(() => styles().strokeWidth);
+  const merged = merge(omit(resolved, "dataKey", ...themedStyleKeys), {
+    get dataKey() {
+      return effectiveDataKey();
+    },
+    get fill() {
+      return styles().fill;
+    },
+    get stroke() {
+      return styles().stroke;
+    },
+    get strokeWidth() {
+      return strokeWidth();
+    },
+    get strokeOpacity() {
+      return styles().strokeOpacity;
+    },
+    get strokeDasharray() {
+      return styles().strokeDasharray;
+    },
+    get fillOpacity() {
+      return styles().fillOpacity;
+    },
+  });
+
+  // The Bar's own fill object wins. Without one, it paints with the fill object of its theme entry, if there is one.
+  const themeFillObject = useGraphicalItemThemeFill(effectiveDataKey, explicitProps);
+  const fillObject = createMemo<RechartsFill | undefined>(
+    () => splitFill(props.fill).fillObject ?? themeFillObject(),
+  );
+
   const isPanorama = useIsPanorama();
   const id = useUniqueId("recharts-bar", () => props.id);
   const stackId = useStackIdAccessor(() => props.stackId);
-  // Custom shape render prop (function form).
-  const shape = (): ActiveShape<BarShapeProps, SVGPathElement> => merged.shape ?? defaultBarShape;
+
+  // What every bar inherits from the Bar. The shapes paint with the pattern or gradient.
+  const baseProps = createMemo<Record<string, unknown>>(() => {
+    const { name, class: barClass } = merged;
+    const result = pickSvgProps(merged);
+    return {
+      // recharts gives the shapes `{ ...props, fill: fillColor }` (Bar.tsx:1459-1461, 914-917): the key is there
+      // also when the Bar has no fill.
+      fill: merged.fill,
+      ...result,
+      ...(name == null ? {} : { name: String(name) }),
+      ...(barClass == null ? {} : { class: barClass }),
+      ...(fillObject() == null ? {} : { fill: getFillUrl(getSeriesFillId(id)) }),
+    };
+  });
 
   if (store != null) {
-    registerInStore<BarSettings>(
+    store.actions.graphicalItems.registerCartesianGraphicalItem(
       () => ({
         id,
         type: "bar",
@@ -880,44 +941,41 @@ export const Bar = (props: BarProps): JSX.Element => {
         barSize: merged.barSize,
         maxBarSize: merged.maxBarSize,
         minPointSize: merged.minPointSize,
-        hasCustomShape: shape() !== defaultBarShape,
+        hasCustomShape: merged.shape != null && merged.shape !== defaultBarShape,
+        strokeWidth: merged.strokeWidth,
       }),
-      {
-        add: (next) => store.actions.graphicalItems.addCartesianGraphicalItem(next),
-        replace: (prev, next) =>
-          store.actions.graphicalItems.replaceCartesianGraphicalItem({ prev, next }),
-        remove: (prev) => store.actions.graphicalItems.removeCartesianGraphicalItem(prev),
-      },
+      merge(resolved, { id }),
     );
   }
 
   // Per-bar <Cell> overrides (collected from children, in data order).
-  const cells = collectCells(() => props.children);
+  const cells = useCells(() => props.children);
   const rectangles = useAppSelector((state) => selectBarRectangles(state, id, isPanorama, cells()));
 
-  // Registers this bar's tooltip payload entry (an explicit `name` prop wins,
-  // else it falls back to a string dataKey).
-  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => ({
-    dataDefinedOnItem: trackData(merged.data),
-    getPosition: noop,
-    settings: {
-      stroke: merged.stroke,
-      strokeWidth: merged.strokeWidth,
-      // recharts' defaultBarProps has NO `fill` — the #3182bd default is applied
-      // only at render time, so the tooltip entry carries the RAW prop fill
-      // (undefined when unset). Use props.fill, not merged.fill, for parity.
-      fill: props.fill,
-      dataKey: merged.dataKey,
-      nameKey: undefined,
-      name: getTooltipNameProp(merged.name, merged.dataKey),
-      hide: merged.hide,
-      type: merged.tooltipType,
-      color: props.fill,
-      unit: merged.unit,
-      formatter: merged.formatter,
-      graphicalItemId: id,
-    },
-  }));
+  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => {
+    const fill = merged.fill;
+    const stroke = merged.stroke;
+    const unthemed = unthemedColors();
+    return {
+      dataDefinedOnItem: undefined,
+      getPosition: noop,
+      getEntryColor: (entry) => getEntryColor(entry, fill, stroke, unthemed),
+      settings: {
+        stroke,
+        strokeWidth: merged.strokeWidth,
+        fill,
+        dataKey: merged.dataKey,
+        nameKey: undefined,
+        name: getTooltipNameProp(merged.name, merged.dataKey),
+        hide: merged.hide,
+        type: merged.tooltipType,
+        color: fill,
+        unit: merged.unit,
+        formatter: merged.formatter,
+        graphicalItemId: id,
+      },
+    };
+  });
 
   // Item-type tooltip dispatch: hovering/clicking a single rectangle activates the
   // tooltip for this bar (the `item` eventType path — `<Tooltip shared={false}>`).
@@ -928,78 +986,79 @@ export const Bar = (props: BarProps): JSX.Element => {
     id,
   );
   const onItemLeave = useMouseLeaveItemDispatch(() => props.onMouseLeave);
+  const itemBoundaries = createMouseBoundaryGroup();
   const onItemClick = useMouseClickItemDispatch(
     () => props.onClick,
     () => merged.dataKey,
     id,
   );
   // Legend payload entry for this bar.
+  // Without the children: reading them would render them.
+  const legendProps = omit(merged, "children");
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
       dataKey: merged.dataKey,
       type: merged.legendType,
-      // recharts' defaultBarProps has NO `fill` — the #3182bd default is applied
-      // only at render time, so the legend color is the RAW prop fill (undefined
-      // when unset → Bar legend has no default color).
-      color: props.fill,
+      color: merged.fill,
+      fill: fillObject(),
       value: getTooltipNameProp(merged.name, merged.dataKey),
-      payload: props,
+      payload: { ...legendProps },
     },
   ]);
 
-  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
-  const activeTooltipDataKey = useAppSelector(selectActiveTooltipDataKey);
-  const isEntryActive = (
-    entry: BarRectangleItem,
-    dataKey: DataKey<unknown> | undefined,
-  ): boolean => {
-    const idx = activeTooltipIndex();
-    if (idx == null) {
-      return false;
-    }
-    const dk = activeTooltipDataKey();
-    return String(entry.originalDataIndex) === idx && (dk == null || dataKey === dk);
-  };
-  const isAnotherBarActive = (
-    entry: BarRectangleItem,
-    dataKey: DataKey<unknown> | undefined,
-  ): boolean => {
-    const idx = activeTooltipIndex();
-    if (idx == null) {
-      return false;
-    }
-    const dk = activeTooltipDataKey();
-    return String(entry.originalDataIndex) !== idx || (dk != null && dataKey !== dk);
-  };
-
+  const activeTooltipIndex = useActiveTooltipIndexSelector();
+  const selected = createSelection(() => (merged.activeBar ? activeTooltipIndex() : null));
+  const activeTooltipDataKey = useActiveTooltipDataKeySelector();
+  const isEntryActive: ActiveBarPredicate = (entry, dataKey) =>
+    selected[entry.originalDataIndex] === true &&
+    (activeTooltipDataKey() == null || activeTooltipDataKey() === dataKey);
+  const hasSelection = createMemo(() => activeTooltipIndex() != null, { lazy: true });
+  const isAnotherBarActive: ActiveBarPredicate = (entry, dataKey) =>
+    hasSelection() && !isEntryActive(entry, dataKey);
   // One LabelList entry per rectangle (its trapezoid viewBox + value/payload),
   // provided to LabelList via context.
   const shouldRenderBars = createMemo(() => !merged.hide && rectangles());
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(() => {
-    const rects = rectangles();
-    if (!rects) {
-      return [];
-    }
-    return rects.map((r) => {
-      const viewBox: TrapezoidViewBox = {
-        x: r.x,
-        y: r.y,
-        upperWidth: r.width,
-        lowerWidth: r.width,
-        width: r.width,
-        height: r.height,
-      };
-      return {
-        ...viewBox,
-        viewBox,
-        parentViewBox: r.parentViewBox,
-        value: r.value,
-        payload: r.payload,
-        fill: r.fill,
-      };
-    });
-  });
+  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(
+    () => {
+      const rects = rectangles();
+      if (!rects) {
+        return [];
+      }
+      return rects.map((r) => {
+        const viewBox: TrapezoidViewBox = {
+          x: r.x,
+          y: r.y,
+          upperWidth: r.width,
+          lowerWidth: r.width,
+          width: r.width,
+          height: r.height,
+        };
+        return {
+          ...viewBox,
+          viewBox,
+          parentViewBox: r.parentViewBox,
+          value: r.value,
+          payload: r.payload,
+          fill: r.fill,
+          // rects skip bars without a size, so the position in rects is not the index of the data entry
+          originalDataIndex: r.originalDataIndex,
+        };
+      });
+    },
+    { lazy: true },
+  );
+  // The same color as in Tooltip and Legend.
+  const labelColors: DataLabelColors = {
+    hasFilledShapes: true,
+    getShapeColors: (index) =>
+      getEntryShapeColors(
+        rectangles()?.[index]?.payload,
+        merged.fill,
+        merged.stroke,
+        unthemedColors(),
+      ),
+  };
 
   const layout = useCartesianChartLayout();
   // ErrorBar whiskers are centered on each bar: offset by half the bar's cross size
@@ -1025,40 +1084,16 @@ export const Bar = (props: BarProps): JSX.Element => {
   // Cartesian layout for the interpolation fn (Bar is only horizontal | vertical).
   const cartesianLayout = (): CartesianLayout =>
     layout() === "vertical" ? "vertical" : "horizontal";
-  // Animation state, sourced the same way upstream does (useAnimationCallbacks):
-  // `isAnimating` flips true on start / false on end (and forwards the user
-  // onAnimationStart/onAnimationEnd callbacks). Labels are hidden while animating
-  // (recharts: BarLabelListProvider showLabels={!isAnimating}); custom shapes also
-  // receive `isAnimating` (combined with `animationElapsedTime < 1` below, matching
-  // upstream's `isAnimating || animationElapsedTime < 1`).
+  // Labels are hidden while the bars animate.
   const { isAnimating, handleAnimationStart, handleAnimationEnd } = useAnimationCallbacks(
     () => props.onAnimationStart?.(),
     () => props.onAnimationEnd?.(),
   );
-  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()));
+  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()), {
+    lazy: true,
+  });
 
   // Gate: render only in a cartesian layout AND when there are rectangles to draw.
-  // Mirrors <Line>/<Area>'s inline `<Show when={!hide && points()}>` template: the
-  // animated subtree is created ONCE under this Show and its inner reactive reads
-  // update in place.
-  //
-  // Two NO_OWNER_EFFECT leaks shaped this structure (the `<Show>` wraps `<ZIndexLayer>`,
-  // NOT the other way around):
-  //   1. The previous `barLayer = createMemo(() => <JSX>)` returned a JSX subtree from
-  //      a memo; on a data change the memo recomputed and the `{barLayer()}` insert
-  //      re-created the whole subtree during the flush queue, leaking ownerless
-  //      render-effects. A non-keyed `<Show>` keeps the subtree stable across data
-  //      changes (only inner reads update), so that leak is gone.
-  //   2. Unlike <Line>/<Area>, Bar wraps its content in <ZIndexLayer>, which renders
-  //      its children through a <Portal> (bar zIndex is non-zero). A <Portal> whose
-  //      children are a reactive `<Show>` makes the Portal's internal `insert`
-  //      re-create an ownerless render-effect when the portal target settles (e.g. a
-  //      no-data chart with a sibling chart mounting). Keeping <ZIndexLayer> OUTSIDE
-  //      the Show would put a live `<Show>` into the Portal even with no rects; nesting
-  //      it INSIDE the Show means an empty Bar mounts no Portal at all (nothing to
-  //      leak), and a populated Bar mounts a stable subtree into the Portal.
-  // (`[]` is truthy, matching the old memo which rendered an empty `<For>` for an
-  // empty rects array.)
   const renderableRects = createMemo<ReadonlyArray<BarRectangleItem> | undefined>(() => {
     const chartLayout = layout();
     if (chartLayout !== "horizontal" && chartLayout !== "vertical") {
@@ -1071,169 +1106,202 @@ export const Bar = (props: BarProps): JSX.Element => {
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
       <SetLegendPayload id={id} legendPayload={legendPayload()} />
-      <Show when={renderableRects()}>
-        {(rects) => (
-          <ZIndexLayer zIndex={merged.zIndex}>
-            <Layer id={id} class={merged.class ? `recharts-bar ${merged.class}` : "recharts-bar"}>
-              <Show when={needClip()}>
-                <defs>
-                  <GraphicalItemClipPath
-                    clipPathId={id}
-                    xAxisId={merged.xAxisId}
-                    yAxisId={merged.yAxisId}
-                  />
-                </defs>
-              </Show>
-              <Layer class="recharts-bar-rectangles" clipPath={barClipPath()}>
-                <BarBackground
-                  background={merged.background}
-                  data={rects()}
-                  dataKey={merged.dataKey}
-                  graphicalItemId={id}
-                  onClick={props.onClick}
-                  onMouseEnter={props.onMouseEnter}
-                  onMouseLeave={props.onMouseLeave}
-                  onMouseMove={props.onMouseMove}
-                  onMouseDown={props.onMouseDown}
-                  onMouseUp={props.onMouseUp}
-                  onMouseOver={props.onMouseOver}
-                  onMouseOut={props.onMouseOut}
-                  onTouchMove={props.onTouchMove}
-                  onTouchEnd={props.onTouchEnd}
-                />
-                <CartesianLabelListContextProvider value={labelContextEntries}>
-                  <AnimatedItems
-                    animationInput={rects()}
-                    animationIdPrefix="recharts-bar-"
-                    items={rects()}
-                    previousItemsRef={previousRectanglesRef}
-                    isAnimationActive={merged.isAnimationActive}
-                    animationBegin={merged.animationBegin}
-                    animationDuration={merged.animationDuration}
-                    animationEasing={merged.animationEasing}
-                    onAnimationStart={handleAnimationStart}
-                    onAnimationEnd={handleAnimationEnd}
-                    animationInterpolateFn={merged.animationInterpolateFn}
-                    animationMatchBy={merged.animationMatchBy}
-                    layout={cartesianLayout()}
-                  >
-                    {(frame, animationElapsedTime, isEntrance) => (
-                      <Layer>
-                        {/* keyed={false} (index-keyed): `frame` is a fresh array of
-                            fresh rect objects every animation tick; reference-keyed
-                            <For> would dispose+recreate every bar's DOM node and
-                            rebuild its ~10 event closures per frame. Index-keying
-                            reuses the rows (geometry updates reactively via the
-                            getter-wrapped props) and builds the handlers once per
-                            slot. `r` is now an accessor — event handlers read `r()`
-                            at dispatch time so they see the current frame's rect. */}
-                        <For each={frame} keyed={false}>
-                          {(r, i) => (
-                            // Render every selector-output rectangle, matching recharts
-                            // (zero-dimension genuinely-empty bars are already dropped at
-                            // the selector level — selectBarRectangles). We must NOT also
-                            // filter on width/height here: mid-animation a growing bar is
-                            // momentarily collapsed (t≈0 → height/width 0) and recharts
-                            // keeps that element in the DOM, so the rectangles render while
-                            // the chart animates (e.g. a Brush window narrowing). Filtering
-                            // here suppressed all animated bars until the animation was
-                            // driven to a non-zero frame.
-                            <BarRectangleLayer
-                              entry={r()}
-                              displayIndex={i}
-                              dataKey={merged.dataKey}
-                              activeBar={merged.activeBar}
-                              fill={r().fill ?? r().cell?.fill ?? merged.fill}
-                              stroke={r().stroke ?? r().cell?.stroke ?? merged.stroke}
-                              radius={merged.radius}
-                              shape={shape()}
-                              animationElapsedTime={animationElapsedTime}
-                              // Mirror upstream's `isAnimating || animationElapsedTime < 1`.
-                              isAnimating={isAnimating() || animationElapsedTime < 1}
-                              isEntrance={isEntrance}
-                              isEntryActive={isEntryActive}
-                              isAnotherBarActive={isAnotherBarActive}
-                              cellClass={typeof r().class === "string" ? r().class : undefined}
-                              onMouseEnter={(event) =>
-                                onItemEnter(r(), r().originalDataIndex)(event)
-                              }
-                              onMouseLeave={(event) =>
-                                onItemLeave(r(), r().originalDataIndex)(event)
-                              }
-                              onClick={(event) => onItemClick(r(), r().originalDataIndex)(event)}
-                              onMouseOver={
-                                props.onMouseOver != null
-                                  ? (event) =>
-                                      props.onMouseOver?.(r(), r().originalDataIndex, event)
-                                  : undefined
-                              }
-                              onMouseOut={
-                                props.onMouseOut != null
-                                  ? (event) => props.onMouseOut?.(r(), r().originalDataIndex, event)
-                                  : undefined
-                              }
-                              onMouseMove={
-                                props.onMouseMove != null
-                                  ? (event) =>
-                                      props.onMouseMove?.(r(), r().originalDataIndex, event)
-                                  : undefined
-                              }
-                              onMouseDown={
-                                props.onMouseDown != null
-                                  ? (event) =>
-                                      props.onMouseDown?.(r(), r().originalDataIndex, event)
-                                  : undefined
-                              }
-                              onMouseUp={
-                                props.onMouseUp != null
-                                  ? (event) => props.onMouseUp?.(r(), r().originalDataIndex, event)
-                                  : undefined
-                              }
-                              onTouchMove={
-                                props.onTouchMove != null
-                                  ? (event) => props.onTouchMove?.(r(), i, event)
-                                  : undefined
-                              }
-                              onTouchEnd={
-                                props.onTouchEnd != null
-                                  ? (event) => props.onTouchEnd?.(r(), i, event)
-                                  : undefined
-                              }
-                            />
-                          )}
-                        </For>
-                      </Layer>
-                    )}
-                  </AnimatedItems>
-                  <LabelListFromLabelProp label={merged.label} />
-                </CartesianLabelListContextProvider>
-              </Layer>
-            </Layer>
-          </ZIndexLayer>
-        )}
-      </Show>
-      {/* Children (e.g. <ErrorBar>, <LabelList>) mount ONCE here at the stable
-          top-level return — NOT inside the rectangles-dependent `barLayer` memo,
-          which would re-mount them on every rect recompute (ErrorBar would then
-          churn add/removeErrorBar → re-extend the domain → recompute → loop).
-          recharts wraps the bar body in RegisterGraphicalItemId + SetErrorBarContext;
-          we provide them (plus the label-list context) here so children register and
-          draw against the live rectangles while staying mounted. */}
-      <RegisterGraphicalItemId type="bar" id={id}>
-        {() => (
-          <SetErrorBarContext
-            xAxisId={merged.xAxisId}
-            yAxisId={merged.yAxisId}
-            data={rectangles() ?? []}
-            dataPointFormatter={barErrorBarFormatter}
-            errorBarOffset={errorBarOffset()}
-          >
+      <DataLabelThemeContextProvider value={resolveLabelTheme}>
+        <DataLabelColorsContextProvider value={labelColors}>
+          <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
             <CartesianLabelListContextProvider value={labelContextEntries}>
-              {props.children}
+              {/* One layer that stays mounted, as in recharts (Bar.tsx:1537-1549): BarImpl returns null inside
+                  it when there is nothing to draw, so a custom zIndex keeps its (empty) layer. */}
+              <ZIndexLayer zIndex={merged.zIndex}>
+                <Show when={renderableRects()}>
+                  {(rects) => {
+                    const hasEntryFills = createMemo(() =>
+                      hasEntryFillObjects(rects().map((rect) => rect.payload)),
+                    );
+                    return (
+                      <Layer
+                        id={id}
+                        class={merged.class ? `recharts-bar ${merged.class}` : "recharts-bar"}
+                      >
+                        <Show when={needClip() || fillObject() != null || hasEntryFills()}>
+                          <defs>
+                            <Show when={needClip()}>
+                              <GraphicalItemClipPath
+                                clipPathId={id}
+                                xAxisId={merged.xAxisId}
+                                yAxisId={merged.yAxisId}
+                              />
+                            </Show>
+                            <Show when={fillObject()}>
+                              {(seriesFill) => (
+                                <FillObjectDefinition
+                                  id={getSeriesFillId(id)}
+                                  fillObject={seriesFill()}
+                                  color={merged.fill}
+                                />
+                              )}
+                            </Show>
+                            <Show when={hasEntryFills()}>
+                              <EntryFillDefinitions
+                                id={id}
+                                entries={rects().map((rect) => ({
+                                  index: rect.originalDataIndex,
+                                  payload: rect.payload,
+                                  color: getEntryShapeColors(
+                                    rect.payload,
+                                    merged.fill,
+                                    merged.stroke,
+                                    unthemedColors(),
+                                  ).fill,
+                                }))}
+                              />
+                            </Show>
+                          </defs>
+                        </Show>
+                        <Layer class="recharts-bar-rectangles" clipPath={barClipPath()}>
+                          <Show when={merged.background}>
+                            {(background) => (
+                              <BarBackground
+                                background={background()}
+                                data={rects()}
+                                dataKey={merged.dataKey}
+                                graphicalItemId={id}
+                                barProps={props}
+                              />
+                            )}
+                          </Show>
+                          <AnimatedItems
+                            animationInput={rects()}
+                            animationIdPrefix="recharts-bar-"
+                            items={rects()}
+                            previousItemsRef={previousRectanglesRef}
+                            isAnimationActive={merged.isAnimationActive}
+                            animationBegin={merged.animationBegin}
+                            animationDuration={merged.animationDuration}
+                            animationEasing={merged.animationEasing}
+                            onAnimationStart={handleAnimationStart}
+                            onAnimationEnd={handleAnimationEnd}
+                            animationInterpolateFn={merged.animationInterpolateFn}
+                            animationMatchBy={merged.animationMatchBy}
+                            layout={cartesianLayout()}
+                            renderFrame={(frame) => {
+                              const rows = createMemo((): ReadonlyArray<BarRectangleRow> => {
+                                const { items, animationElapsedTime, isEntrance } = frame();
+                                const animating = isAnimating() || animationElapsedTime < 1;
+                                const base = baseProps();
+                                const colors = unthemedColors();
+                                const dataKey = merged.dataKey;
+                                return items.map((entry, index) => ({
+                                  baseProps: base,
+                                  entryStyleOverrides: getEntryStyleOverrides(entry, colors),
+                                  entry,
+                                  // a data entry with its own fill object paints with its own definition
+                                  entryPaintFill:
+                                    readEntryFill(entry.payload).fillObject == null
+                                      ? undefined
+                                      : getFillUrl(getEntryFillId(id, entry.originalDataIndex)),
+                                  index,
+                                  dataKey,
+                                  animationElapsedTime,
+                                  isAnimating: animating,
+                                  isEntrance,
+                                }));
+                              });
+                              return (
+                                <Layer>
+                                  {/* Keyed by index: the rectangles are new objects in every frame, and
+                                      their elements must stay mounted while they animate (recharts #8064).
+                                      Zero-size rectangles stay in the list, they are only collapsed. */}
+                                  <For each={rows()} keyed={false}>
+                                    {(row) => {
+                                      const entry = (): BarRectangleItem => row().entry;
+                                      const boundary = createMouseBoundary(
+                                        (event: MouseEvent) =>
+                                          onItemEnter(entry(), entry().originalDataIndex)(event),
+                                        (event: MouseEvent) =>
+                                          onItemLeave(entry(), entry().originalDataIndex)(event),
+                                        itemBoundaries,
+                                      );
+                                      const events = createMemo(() =>
+                                        withMouseBoundary(
+                                          {
+                                            ...adaptEventsOfChild(
+                                              props,
+                                              entry,
+                                              () => entry().originalDataIndex,
+                                              itemDispatchEvents,
+                                            ),
+                                            onClick: (event: MouseEvent) =>
+                                              onItemClick(
+                                                entry(),
+                                                entry().originalDataIndex,
+                                              )(event),
+                                          },
+                                          boundary,
+                                        ),
+                                      );
+                                      return (
+                                        <BarStackClipLayer
+                                          index={row().entry.originalDataIndex}
+                                          class="recharts-bar-rectangle"
+                                          events={events()}
+                                        >
+                                          <Show
+                                            when={merged.activeBar}
+                                            fallback={
+                                              <BarRectangleNeverActive
+                                                row={row()}
+                                                shape={merged.shape}
+                                              />
+                                            }
+                                          >
+                                            {(activeBar) => (
+                                              <BarRectangleWithActiveState
+                                                row={row()}
+                                                shape={merged.shape}
+                                                activeBar={activeBar()}
+                                                themedActiveStyles={themedActiveStyles()}
+                                                isEntryActive={isEntryActive}
+                                                isAnotherBarActive={isAnotherBarActive}
+                                              />
+                                            )}
+                                          </Show>
+                                        </BarStackClipLayer>
+                                      );
+                                    }}
+                                  </For>
+                                </Layer>
+                              );
+                            }}
+                          />
+                          <LabelListFromLabelProp label={merged.label} />
+                          {/* The children (ErrorBar, LabelList) are inside the rectangles' layer, after the
+                              labels, as in recharts (Bar.tsx:1110-1112): they mount once there are
+                              rectangles, and an ErrorBar then extends the domain. */}
+                          <RegisterGraphicalItemId type="bar" id={id}>
+                            {() => (
+                              <SetErrorBarContext
+                                xAxisId={merged.xAxisId}
+                                yAxisId={merged.yAxisId}
+                                data={rects()}
+                                dataPointFormatter={barErrorBarFormatter}
+                                errorBarOffset={errorBarOffset()}
+                                clipPath={barClipPath()}
+                              >
+                                {props.children}
+                              </SetErrorBarContext>
+                            )}
+                          </RegisterGraphicalItemId>
+                        </Layer>
+                      </Layer>
+                    );
+                  }}
+                </Show>
+              </ZIndexLayer>
             </CartesianLabelListContextProvider>
-          </SetErrorBarContext>
-        )}
-      </RegisterGraphicalItemId>
+          </SetLabelListClipArea>
+        </DataLabelColorsContextProvider>
+      </DataLabelThemeContextProvider>
     </>
   );
 };

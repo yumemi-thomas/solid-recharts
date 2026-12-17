@@ -1,11 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type Mock } from "vitest";
 import { createEffect, createSignal, flush, Show } from "solid-js";
 import {
   Area,
   Bar,
   BarChart,
+  CartesianGrid,
   ComposedChart,
   ErrorBar,
+  Legend,
   Line,
   LineChart,
   Pie,
@@ -14,6 +16,7 @@ import {
   RadialBarChart,
   Scatter,
   ScatterChart,
+  Tooltip,
   XAxis,
   YAxis,
 } from "../../../src";
@@ -38,8 +41,13 @@ import type { RechartsRootState, RechartsStore } from "../../../src/state/store"
 import type { AxisDomain } from "../../../src/util/types";
 import { PageData, misbehavedData } from "../../_data";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
+import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
 import { expectXAxisTicks } from "../../helper/expectAxisTicks";
-import { expectLastCalledWithScale } from "../../helper/expectScale";
+import {
+  expectLastCalledWithScale,
+  expectScale,
+  type ExpectedScale,
+} from "../../helper/expectScale";
 import { render } from "@solidjs/testing-library";
 import { useAppStore } from "../../../src/state/hooks";
 import {
@@ -64,6 +72,34 @@ const data1 = [
 
 describe("axisSelectors", () => {
   describe("selectAxisDomain", () => {
+    it("includes error bars from frozen series data alongside chart-level data", () => {
+      const chartData = Object.freeze([{ value: -10 }, { value: 20 }]);
+      const seriesData = Object.freeze([
+        Object.freeze({ value: -5, error: 2 }),
+        Object.freeze({ value: 30, error: 5 }),
+      ]);
+      const renderTestCase = createSelectorTestCase((props) => (
+        <ComposedChart width={400} height={300} data={chartData}>
+          <YAxis type="number" domain={["dataMin", "dataMax"]} />
+          <Bar dataKey="value" isAnimationActive={false} />
+          <Scatter dataKey="value" data={seriesData} isAnimationActive={false}>
+            <ErrorBar dataKey="error" direction="y" />
+          </Scatter>
+          {props.children}
+        </ComposedChart>
+      ));
+
+      const { spy } = renderTestCase((state) =>
+        selectAxisDomain(state, "yAxis", defaultAxisId, false),
+      );
+
+      expectLastCalledWith(spy, [-10, 35]);
+      expect(seriesData).toEqual([
+        { value: -5, error: 2 },
+        { value: 30, error: 5 },
+      ]);
+    });
+
     it("should return undefined if there is no data in the chart", () => {
       const renderTestCase = createSelectorTestCase((props) => (
         <BarChart data={[]} width={100} height={100}>
@@ -94,6 +130,44 @@ describe("axisSelectors", () => {
         selectAxisDomain(state, "xAxis", defaultAxisId, false),
       );
       expect(spy).toHaveBeenLastCalledWith([481, 672, 721, 446, 598, 774, 687, 762, 439, 569]);
+    });
+
+    it("should return domain from multiple axes", () => {
+      const renderTestCase = createSelectorTestCase((props) => (
+        <LineChart
+          width={500}
+          height={300}
+          data={PageData}
+          margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
+        >
+          <CartesianGrid strokeDasharray="3 3" />
+          <XAxis dataKey="name" />
+          <YAxis yAxisId="left" />
+          <YAxis yAxisId="right" orientation="right" />
+          <Legend />
+          <Line yAxisId="left" type="monotone" dataKey="pv" stroke="#8884d8" activeDot={{ r: 8 }} />
+          <Line yAxisId="right" type="monotone" dataKey="uv" stroke="#82ca9d" />
+          <Tooltip />
+          {props.children}
+        </LineChart>
+      ));
+      const last = (selector: (state: RechartsRootState) => unknown): unknown =>
+        renderTestCase(selector).spy.mock.lastCall?.[0];
+
+      expect(last((state) => selectAxisDomain(state, "yAxis", "left", false))).toEqual([0, 9800]);
+      expect(
+        last((state) => selectAxisDomainIncludingNiceTicks(state, "yAxis", "left", false)),
+      ).toEqual([0, 10000]);
+      expect(last((state) => selectAxisScale(state, "yAxis", "left", false)?.domain())).toEqual([
+        0, 10000,
+      ]);
+      expect(last((state) => selectAxisDomain(state, "yAxis", "right", false))).toEqual([0, 400]);
+      expect(
+        last((state) => selectAxisDomainIncludingNiceTicks(state, "yAxis", "right", false)),
+      ).toEqual([0, 400]);
+      expect(last((state) => selectAxisScale(state, "yAxis", "right", false)?.domain())).toEqual([
+        0, 400,
+      ]);
     });
 
     it("should return nothing for graphical items that do not have any explicit data prop on them", () => {
@@ -233,6 +307,83 @@ describe("axisSelectors", () => {
           { textContent: "5000", x: "50", y: "73" },
           { textContent: "7500", x: "72.5", y: "73" },
           { textContent: "10000", x: "95", y: "73" },
+        ]);
+      });
+
+      it(`should squish all data defined on all items, ignore chart root data,
+        compute min, max of the combination, and then readjust it based on nice ticks`, () => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <ComposedChart
+            data={[
+              // by far the largest here, but ignored!
+              { x: 100000, y: 99999 },
+              { x: 20, y: 2 },
+              { x: 30, y: 3 },
+            ]}
+            width={100}
+            height={100}
+          >
+            <Area
+              data={[
+                { x: 40, y: 4 },
+                { x: 50, y: 5 },
+                { x: 60, y: 6 },
+              ]}
+              dataKey="y"
+            />
+            <Area
+              data={[
+                { x: 70, y: 7 },
+                { x: 80, y: 8 },
+                { x: 90, y: 9 },
+              ]}
+              dataKey="x"
+            />
+            <Line
+              data={[
+                { x: 100, y: 10 },
+                { x: 110, y: 11 },
+                { x: 120, y: 12 },
+              ]}
+              dataKey="y"
+            />
+            <Line
+              data={[
+                { x: 130, y: 13 },
+                { x: 140, y: 14 },
+                { x: 150, y: 15 },
+              ]}
+            />
+            <Scatter
+              data={[
+                { x: 160, y: 16 },
+                { x: 170, y: 17 },
+                { x: 180, y: 18 },
+              ]}
+              dataKey="y"
+            />
+            <Scatter
+              data={[
+                { x: 190, y: 19 },
+                { x: 200, y: 20 },
+                { x: 210, y: 21 },
+              ]}
+            />
+            <XAxis dataKey="x" type="number" />
+            <YAxis dataKey="y" type="number" />
+            {props.children}
+          </ComposedChart>
+        ));
+        const { container, spy } = renderTestCase((state) =>
+          selectAxisDomain(state, "xAxis", 0, false),
+        );
+        expect(spy).toHaveBeenLastCalledWith([0, 210]);
+        expectXAxisTicks(container, [
+          { textContent: "0", x: "65", y: "73" },
+          { textContent: "55", x: "72.5", y: "73" },
+          { textContent: "110", x: "80", y: "73" },
+          { textContent: "165", x: "87.5", y: "73" },
+          { textContent: "220", x: "95", y: "73" },
         ]);
       });
     });
@@ -1009,6 +1160,29 @@ describe("selectNiceTicks", () => {
     },
   );
 
+  it("should return a well-formed domain in vertical orientation with a single datapoint", () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const renderTestCase = createSelectorTestCase((props) => (
+      <LineChart width={100} height={100} data={PageData.slice(0, 1)} layout="vertical">
+        <Line isAnimationActive={false} />
+        <XAxis type="number" dataKey="uv" />
+        <YAxis type="category" dataKey="name" />
+        {props.children}
+      </LineChart>
+    ));
+    const { spy: xAxisSpy } = renderTestCase((state) =>
+      selectNiceTicks(state, "xAxis", defaultAxisId, false),
+    );
+    const { spy: yAxisSpy } = renderTestCase((state) =>
+      selectNiceTicks(state, "yAxis", defaultAxisId, false),
+    );
+
+    expect(errSpy).not.toHaveBeenCalled();
+    errSpy.mockRestore();
+    expect(xAxisSpy).toHaveBeenLastCalledWith([0, 100, 200, 300, 400]);
+    expect(yAxisSpy).toHaveBeenLastCalledWith(undefined);
+  });
+
   it('should return undefined when niceTicks="none", ignoring domain type', () => {
     const renderTestCase = createSelectorTestCase((props) => (
       <LineChart width={100} height={100} data={PageData}>
@@ -1065,7 +1239,7 @@ describe("mergeDomains", () => {
 
   it("should find min, max when called with multiple domains", () => {
     expect(mergeDomains([100, 200], [150, 250])).toEqual([100, 250]);
-    expect(mergeDomains([100, 200], undefined, [150, 250], [50, 300])).toEqual([50, 300]);
+    expect(mergeDomains([100, 200], [150, 250], [0, 50])).toEqual([0, 250]);
   });
 
   it("should ignore domains that are undefined", () => {
@@ -1074,7 +1248,70 @@ describe("mergeDomains", () => {
   });
 });
 
+const expectedXAxis = {
+  allowDataOverflow: false,
+  allowDecimals: true,
+  allowDuplicatedCategory: true,
+  angle: 0,
+  domain: undefined,
+  height: 30,
+  includeHidden: false,
+  interval: "preserveEnd",
+  minTickGap: 5,
+  mirror: false,
+  name: undefined,
+  orientation: "bottom",
+  padding: { left: 0, right: 0 },
+  reversed: false,
+  niceTicks: "auto",
+  tick: true,
+  tickCount: 5,
+  tickFormatter: undefined,
+  ticks: undefined,
+  type: "category",
+  unit: undefined,
+};
+
+const expectedYAxis = {
+  allowDataOverflow: false,
+  allowDecimals: true,
+  allowDuplicatedCategory: true,
+  angle: 0,
+  dataKey: undefined,
+  domain: undefined,
+  hide: false,
+  id: 0,
+  includeHidden: false,
+  interval: "preserveEnd",
+  minTickGap: 5,
+  mirror: false,
+  name: undefined,
+  orientation: "left",
+  padding: { bottom: 0, top: 0 },
+  reversed: false,
+  niceTicks: "auto",
+  tick: true,
+  tickCount: 5,
+  tickFormatter: undefined,
+  ticks: undefined,
+  type: "number",
+  unit: undefined,
+  width: 60,
+};
+
+function expectAxisWithScale(spy: Mock, expectedAxis: object, expectedScale: ExpectedScale): void {
+  const { scale, ...axis } = spy.mock.lastCall?.[0] ?? {};
+  expect(axis).toEqual(expectedAxis);
+  expectScale(scale, expectedScale);
+}
+
 describe("selectAxisWithScale", () => {
+  const selector = (state: RechartsRootState) =>
+    selectAxisWithScale(state, "xAxis", defaultAxisId, false);
+
+  shouldReturnUndefinedOutOfContext(selector);
+  shouldReturnFromInitialState(selector, undefined);
+
   it("should return undefined in a chart with no data", () => {
     const renderTestCase = createSelectorTestCase((props) => (
       <BarChart width={100} height={100}>
@@ -1092,6 +1329,29 @@ describe("selectAxisWithScale", () => {
     expect(yAxisSpy).toHaveBeenLastCalledWith(undefined);
   });
 
+  it("should return implicit XAxis if there is no axis with matching ID, but undefined YAxis", () => {
+    const renderTestCase = createSelectorTestCase((props) => (
+      <LineChart width={100} height={100} data={PageData}>
+        <Line isAnimationActive={false} />
+        <XAxis type="number" />
+        {props.children}
+      </LineChart>
+    ));
+    const { spy: xAxisSpy } = renderTestCase((state) =>
+      selectAxisWithScale(state, "xAxis", "foo", false),
+    );
+    const { spy: yAxisSpy } = renderTestCase((state) =>
+      selectAxisWithScale(state, "yAxis", "bar", false),
+    );
+    // There is an XAxis but it has a different ID
+    expectAxisWithScale(
+      xAxisSpy,
+      { ...expectedXAxis, dataKey: undefined, hide: true, id: 0 },
+      { domain: [0, 1, 2, 3, 4, 5], range: [5, 95] },
+    );
+    expect(yAxisSpy).toHaveBeenLastCalledWith(undefined);
+  });
+
   describe("in chart with explicit axes", () => {
     const renderTestCase = createSelectorTestCase((props) => (
       <LineChart width={100} height={100} data={PageData}>
@@ -1101,6 +1361,59 @@ describe("selectAxisWithScale", () => {
         {props.children}
       </LineChart>
     ));
+
+    it("should select XAxis settings", () => {
+      const { spy } = renderTestCase(selector);
+      expectAxisWithScale(
+        spy,
+        { ...expectedXAxis, dataKey: "name", hide: false, id: defaultAxisId },
+        {
+          domain: ["Page A", "Page B", "Page C", "Page D", "Page E", "Page F"],
+          range: [65, 95],
+        },
+      );
+    });
+
+    it("should select YAxis settings", () => {
+      const { spy } = renderTestCase((state) =>
+        selectAxisWithScale(state, "yAxis", defaultAxisId, false),
+      );
+      expectAxisWithScale(spy, expectedYAxis, { domain: [0, 10000], range: [5, 65] });
+    });
+
+    // https://github.com/recharts/recharts/issues/5625
+    it("should keep the XAxis and update the YAxis when the dataKey of the Line changes", () => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const renderDataKeyTestCase = createSelectorTestCase((props) => (
+        <LineChart width={100} height={100} data={PageData}>
+          <Line isAnimationActive={false} dataKey={dataKey()} />
+          <XAxis dataKey="name" />
+          <YAxis />
+          {props.children}
+        </LineChart>
+      ));
+      const { spy: xAxisSpy } = renderDataKeyTestCase(selector);
+      const { spy: yAxisSpy } = renderDataKeyTestCase((state) =>
+        selectAxisWithScale(state, "yAxis", defaultAxisId, false),
+      );
+      const expectXAxis = (): void =>
+        expectAxisWithScale(
+          xAxisSpy,
+          { ...expectedXAxis, dataKey: "name", hide: false, id: defaultAxisId },
+          {
+            domain: ["Page A", "Page B", "Page C", "Page D", "Page E", "Page F"],
+            range: [65, 95],
+          },
+        );
+      expectXAxis();
+      expectAxisWithScale(yAxisSpy, expectedYAxis, { domain: [0, 400], range: [5, 65] });
+
+      setDataKey("pv");
+      flush();
+
+      expectXAxis();
+      expectAxisWithScale(yAxisSpy, expectedYAxis, { domain: [0, 10000], range: [5, 65] });
+    });
 
     it("selectNumericalDomain", () => {
       const { spy } = renderTestCase((state: RechartsRootState) =>

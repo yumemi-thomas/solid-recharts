@@ -11,9 +11,7 @@
 // onMouseEnter/onMouseLeave/onClick/onTouchMove/onTouchEnd to each sector's
 // wrapping <Layer> g. mouseenter does NOT bubble, so (per the repo pattern) the
 // ported cases fireEvent on that wrapping g (the parent of the sector path),
-// not on the inner path; the handler-arg assertions are unchanged except for the
-// extra `clockWise: false` field the Solid sector shape carries (see the selector
-// cases above).
+// not on the inner path; the handler-arg assertions are unchanged.
 import { createEffect, createSignal, flush, Show } from "solid-js";
 import type { Mock } from "vitest";
 import type { RadialBarDataItem } from "../../../src/polar/RadialBar";
@@ -40,6 +38,7 @@ import {
   selectPolarGraphicalItemAxisTicks,
 } from "../../../src/state/selectors/polarScaleSelectors";
 import {
+  pickMaxBarSize,
   selectBandSizeOfPolarAxis,
   selectPolarBarBandSize,
   selectPolarBarPosition,
@@ -59,38 +58,19 @@ import {
 import { selectRealScaleType } from "../../../src/state/selectors/axisSelectors";
 import type { RadialBarSettings } from "../../../src/state/types/RadialBarSettings";
 import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
-import { trim } from "../../helper/trim";
+import { expectRadialBars, getRadialBarPaths } from "../../helper/expectRadialBars";
+import { selectLegendPayload } from "../../../src/state/selectors/legendSelectors";
+import type { RechartsRootState } from "../../../src/state/store";
+import { rechartsTestRender } from "../../helper/rechartsTestRender";
 import { assertNotNull } from "../../helper/assertNotNull";
-
-// Inlined from recharts 3.8.1 test/helper/expectRadialBars.ts.
-type ExpectRadialBar = { d: string };
-
-function getRadialBarPaths(container: Element): ReadonlyArray<ExpectRadialBar> {
-  const bars = container.querySelectorAll(
-    ".recharts-radial-bar-sectors path.recharts-sector.recharts-radial-bar-sector",
-  );
-  return Array.from(bars).map((bar) => {
-    const trimmed = trim(bar.getAttribute("d"));
-    assertNotNull(trimmed);
-    return { d: trimmed };
-  });
-}
-
-function expectRadialBars(
-  container: Element,
-  expectedRadialBars: ReadonlyArray<ExpectRadialBar>,
-): void {
-  const actualBars = getRadialBarPaths(container);
-  expect(actualBars).toEqual(expectedRadialBars);
-}
 
 // Ported from recharts 3.8.1 test/_data.ts `ringsData` (not in the shared ported
 // fixtures).
 const ringsData = [
-  { name: "Elves", rings: 3, fill: "green" },
-  { name: "Dwarves", rings: 7, fill: "blue" },
-  { name: "Humans", rings: 9, fill: "red" },
-  { name: "Sauron", rings: 1, fill: "black" },
+  { name: "Elves", rings: 3, fill: "green", stroke: "green" },
+  { name: "Dwarves", rings: 7, fill: "blue", stroke: "blue" },
+  { name: "Humans", rings: 9, fill: "red", stroke: "red" },
+  { name: "Sauron", rings: 1, fill: "black", stroke: "black" },
 ];
 
 describe("<RadialBar />", () => {
@@ -98,6 +78,7 @@ describe("<RadialBar />", () => {
     const radialBarSettings: RadialBarSettings = {
       id: "radial-bar-uv",
       dataKey: "pv",
+      minAngle: 0,
       minPointSize: 0,
       stackId: undefined,
       maxBarSize: undefined,
@@ -120,8 +101,9 @@ describe("<RadialBar />", () => {
       const { spy } = renderTestCase((state) => selectPolarItemsSettings(state, "angleAxis", 0));
       expectLastCalledWith(spy, [
         {
-          id: expect.stringMatching("recharts-radial-bar-"),
+          id: expect.stringMatching("recharts-radialBar-"),
           maxBarSize: undefined,
+          minAngle: 0,
           minPointSize: 0,
           angleAxisId: 0,
           barSize: undefined,
@@ -214,6 +196,11 @@ describe("<RadialBar />", () => {
       expectLastCalledWith(spy, 32.666666666666664);
     });
 
+    it("should pick childMaxBarSize", () => {
+      const { spy } = renderTestCase((state) => pickMaxBarSize(state, 0, 0, radialBarSettings));
+      expectLastCalledWith(spy, undefined);
+    });
+
     it("should select selectRootMaxBarSize", () => {
       const { spy } = renderTestCase(selectRootMaxBarSize);
       expectLastCalledWith(spy, undefined);
@@ -269,7 +256,6 @@ describe("<RadialBar />", () => {
             outerRadius: 29.266666666666666,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 88.16326530612244,
@@ -292,7 +278,6 @@ describe("<RadialBar />", () => {
             outerRadius: 61.93333333333333,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 167.76734693877552,
@@ -315,7 +300,6 @@ describe("<RadialBar />", () => {
             outerRadius: 94.6,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 51.35510204081632,
@@ -338,7 +322,6 @@ describe("<RadialBar />", () => {
             outerRadius: 127.26666666666667,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 360,
@@ -361,7 +344,6 @@ describe("<RadialBar />", () => {
             outerRadius: 159.93333333333334,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 143.5591836734694,
@@ -384,7 +366,6 @@ describe("<RadialBar />", () => {
             outerRadius: 192.6,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 176.32653061224488,
@@ -426,10 +407,159 @@ describe("<RadialBar />", () => {
     });
   });
 
+  describe("minAngle", () => {
+    // https://github.com/recharts/recharts/issues/2986
+    const data = [
+      { name: "A", pv: 100 },
+      { name: "B", pv: 5 },
+      { name: "C", pv: 0 },
+    ];
+
+    const radialBarSettings: RadialBarSettings = {
+      id: "radial-bar-min-angle",
+      dataKey: "pv",
+      minAngle: 30,
+      minPointSize: 0,
+      stackId: undefined,
+      maxBarSize: undefined,
+      barSize: undefined,
+      type: "radialBar",
+      angleAxisId: 0,
+      radiusAxisId: 0,
+      data: undefined,
+      hide: false,
+    };
+
+    const renderTestCase = createSelectorTestCase((props) => (
+      <RadialBarChart width={500} height={500} data={data}>
+        <RadialBar isAnimationActive={false} dataKey="pv" minAngle={30} />
+        {props.children}
+      </RadialBarChart>
+    ));
+
+    it("forwards the minAngle prop from RadialBar into its Redux settings", () => {
+      const { spy } = renderTestCase((state) => selectPolarItemsSettings(state, "angleAxis", 0));
+      expectLastCalledWith(spy, [
+        {
+          id: expect.stringMatching("recharts-radialBar-"),
+          maxBarSize: undefined,
+          minAngle: 30,
+          minPointSize: 0,
+          angleAxisId: 0,
+          barSize: undefined,
+          data: undefined,
+          dataKey: "pv",
+          hide: false,
+          radiusAxisId: 0,
+          stackId: undefined,
+          type: "radialBar",
+        },
+      ]);
+    });
+
+    it("extends a bar below the threshold, leaves a zero-value bar at zero degrees, and leaves an already-large bar untouched", () => {
+      const { spy } = renderTestCase((state) =>
+        selectRadialBarSectors(state, 0, 0, radialBarSettings, undefined),
+      );
+      const lastResult: ReadonlyArray<RadialBarDataItem> | undefined = spy.mock.calls.at(-1)?.[0];
+      assertNotNull(lastResult);
+      const angles = lastResult.map(({ startAngle, endAngle }) => ({ startAngle, endAngle }));
+      expect(angles).toEqual([
+        // 100 out of a domain of [0, 100] naturally reaches the full 360°, well above minAngle
+        { startAngle: 0, endAngle: 360 },
+        // 5 out of 100 naturally is only 18°, extended up to the 30° minAngle
+        { startAngle: 0, endAngle: 30 },
+        // 0 stays at 0°, minAngle must never manufacture a visible sliver for an empty bar
+        { startAngle: 0, endAngle: 0 },
+      ]);
+    });
+
+    it("treats a negative minAngle the same as its positive counterpart, matching how Pie normalizes minAngle", () => {
+      const negativeSettings: RadialBarSettings = { ...radialBarSettings, minAngle: -30 };
+      const negativeRenderTestCase = createSelectorTestCase((props) => (
+        <RadialBarChart width={500} height={500} data={data}>
+          <RadialBar isAnimationActive={false} dataKey="pv" minAngle={-30} />
+          {props.children}
+        </RadialBarChart>
+      ));
+      const { spy } = negativeRenderTestCase((state) =>
+        selectRadialBarSectors(state, 0, 0, negativeSettings, undefined),
+      );
+      const lastResult: ReadonlyArray<RadialBarDataItem> | undefined = spy.mock.calls.at(-1)?.[0];
+      assertNotNull(lastResult);
+      const angles = lastResult.map(({ startAngle, endAngle }) => ({ startAngle, endAngle }));
+      // Same expansion as minAngle={30}: the small bar is still extended up to 30°.
+      expect(angles).toEqual([
+        { startAngle: 0, endAngle: 360 },
+        { startAngle: 0, endAngle: 30 },
+        { startAngle: 0, endAngle: 0 },
+      ]);
+    });
+
+    it("can overlap stacked bars, same as the pre-existing minPointSize behavior", () => {
+      // minAngle expands each bar's angle independently, without knowledge of its stacked
+      // neighbor. minPointSize has always had this same limitation in `radial` layout - this
+      // test pins the current, known-imperfect behavior rather than asserting it is correct.
+      const stackedData = [{ name: "A", a: 1, b: 99 }];
+
+      const stackedRenderTestCase = createSelectorTestCase((props) => (
+        <RadialBarChart width={500} height={500} data={stackedData}>
+          <RadialBar isAnimationActive={false} dataKey="a" stackId="s" minAngle={30} />
+          <RadialBar isAnimationActive={false} dataKey="b" stackId="s" minAngle={30} />
+          {props.children}
+        </RadialBarChart>
+      ));
+
+      // Settings must come from the real registered items (with their real, auto-generated
+      // ids) rather than a hand-rolled object, otherwise the stacked-data lookup silently
+      // fails to find a match and each bar falls back to its raw, non-cumulative value.
+      // Harness: a plain function instead of reselect's createSelector.
+      const selectStackedSectors = (
+        state: RechartsRootState,
+      ):
+        | { a: ReadonlyArray<RadialBarDataItem>; b: ReadonlyArray<RadialBarDataItem> }
+        | undefined => {
+        const allSettings = selectPolarItemsSettings(state, "angleAxis", 0);
+        // Both bars register asynchronously; ignore intermediate renders where only one has.
+        if (allSettings.length < 2) {
+          return undefined;
+        }
+        const settingsA = allSettings.find(
+          (s): s is RadialBarSettings => s.type === "radialBar" && s.dataKey === "a",
+        );
+        const settingsB = allSettings.find(
+          (s): s is RadialBarSettings => s.type === "radialBar" && s.dataKey === "b",
+        );
+        assertNotNull(settingsA);
+        assertNotNull(settingsB);
+        const a = selectRadialBarSectors(state, 0, 0, settingsA, undefined);
+        const b = selectRadialBarSectors(state, 0, 0, settingsB, undefined);
+        return a == null || b == null ? undefined : { a, b };
+      };
+
+      const { spy } = stackedRenderTestCase(selectStackedSectors);
+      const lastResult: ReturnType<typeof selectStackedSectors> = spy.mock.calls.at(-1)?.[0];
+      assertNotNull(lastResult);
+      const { a: resultA, b: resultB } = lastResult;
+
+      // The angle axis domain here is [0, 100], the stack total.
+      // Bar 'a' (cumulative range [0, 1]) naturally spans [0, 3.6], expanded to [0, 30] by minAngle.
+      expect(resultA[0]?.startAngle).toBe(0);
+      expect(resultA[0]?.endAngle).toBe(30);
+
+      // Bar 'b' (cumulative range [1, 100], stacked on top of 'a') naturally spans [3.6, 360],
+      // well above the threshold so it is untouched - but that overlaps bar 'a's expanded range
+      // by roughly 26.4°.
+      expect(resultB[0]?.startAngle).toBeCloseTo(360 / 100, 5);
+      expect(resultB[0]?.endAngle).toBe(360);
+    });
+  });
+
   describe("with configured axes", () => {
     const radialBarSettings: RadialBarSettings = {
       id: "my-radial-bar",
       dataKey: "pv",
+      minAngle: 0,
       minPointSize: 0,
       stackId: undefined,
       maxBarSize: undefined,
@@ -454,7 +584,7 @@ describe("<RadialBar />", () => {
       const { spy } = renderTestCase((state) => selectPolarItemsSettings(state, "angleAxis", 0));
       expectLastCalledWith(spy, [
         {
-          id: expect.stringMatching("recharts-radial-bar-"),
+          id: expect.stringMatching("recharts-radialBar-"),
           angleAxisId: 0,
           barSize: undefined,
           data: undefined,
@@ -464,6 +594,7 @@ describe("<RadialBar />", () => {
           stackId: undefined,
           type: "radialBar",
           maxBarSize: undefined,
+          minAngle: 0,
           minPointSize: 0,
         },
       ]);
@@ -604,7 +735,6 @@ describe("<RadialBar />", () => {
             outerRadius: 29.266666666666666,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 88.16326530612244,
@@ -627,7 +757,6 @@ describe("<RadialBar />", () => {
             outerRadius: 61.93333333333333,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 167.76734693877552,
@@ -650,7 +779,6 @@ describe("<RadialBar />", () => {
             outerRadius: 94.6,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 51.35510204081632,
@@ -673,7 +801,6 @@ describe("<RadialBar />", () => {
             outerRadius: 127.26666666666667,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 360,
@@ -696,7 +823,6 @@ describe("<RadialBar />", () => {
             outerRadius: 159.93333333333334,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 143.5591836734694,
@@ -719,7 +845,6 @@ describe("<RadialBar />", () => {
             outerRadius: 192.6,
             startAngle: 0,
           },
-          clockWise: false,
           cx: 250,
           cy: 250,
           endAngle: 176.32653061224488,
@@ -764,6 +889,7 @@ describe("<RadialBar />", () => {
     const radialBarSettings: RadialBarSettings = {
       id: "my-radial-bar",
       dataKey: "rings",
+      minAngle: 0,
       minPointSize: 0,
       stackId: undefined,
       maxBarSize: undefined,
@@ -789,7 +915,7 @@ describe("<RadialBar />", () => {
       const { spy } = renderTestCase((state) => selectPolarItemsSettings(state, "angleAxis", 0));
       expectLastCalledWith(spy, [
         {
-          id: expect.stringMatching("recharts-radial-bar-"),
+          id: expect.stringMatching("recharts-radialBar-"),
           angleAxisId: 0,
           barSize: undefined,
           data: undefined,
@@ -799,6 +925,7 @@ describe("<RadialBar />", () => {
           stackId: undefined,
           type: "radialBar",
           maxBarSize: undefined,
+          minAngle: 0,
           minPointSize: 0,
         },
       ]);
@@ -908,6 +1035,7 @@ describe("<RadialBar />", () => {
           name: "Elves",
           rings: 3,
           fill: "green",
+          stroke: "green",
           background: {
             cx: 250,
             cy: 250,
@@ -916,8 +1044,7 @@ describe("<RadialBar />", () => {
             startAngle: 0,
             endAngle: 360,
           },
-          clockWise: false,
-          payload: { name: "Elves", rings: 3, fill: "green" },
+          payload: { name: "Elves", rings: 3, fill: "green", stroke: "green" },
           value: 3,
           cx: 250,
           cy: 250,
@@ -930,6 +1057,7 @@ describe("<RadialBar />", () => {
           name: "Dwarves",
           rings: 7,
           fill: "blue",
+          stroke: "blue",
           background: {
             cx: 250,
             cy: 250,
@@ -938,8 +1066,7 @@ describe("<RadialBar />", () => {
             startAngle: 0,
             endAngle: 360,
           },
-          clockWise: false,
-          payload: { name: "Dwarves", rings: 7, fill: "blue" },
+          payload: { name: "Dwarves", rings: 7, fill: "blue", stroke: "blue" },
           value: 7,
           cx: 250,
           cy: 250,
@@ -952,6 +1079,7 @@ describe("<RadialBar />", () => {
           name: "Humans",
           rings: 9,
           fill: "red",
+          stroke: "red",
           background: {
             cx: 250,
             cy: 250,
@@ -960,8 +1088,7 @@ describe("<RadialBar />", () => {
             startAngle: 0,
             endAngle: 360,
           },
-          clockWise: false,
-          payload: { name: "Humans", rings: 9, fill: "red" },
+          payload: { name: "Humans", rings: 9, fill: "red", stroke: "red" },
           value: 9,
           cx: 250,
           cy: 250,
@@ -974,6 +1101,7 @@ describe("<RadialBar />", () => {
           name: "Sauron",
           rings: 1,
           fill: "black",
+          stroke: "black",
           background: {
             cx: 250,
             cy: 250,
@@ -982,8 +1110,7 @@ describe("<RadialBar />", () => {
             startAngle: 0,
             endAngle: 360,
           },
-          clockWise: false,
-          payload: { name: "Sauron", rings: 1, fill: "black" },
+          payload: { name: "Sauron", rings: 1, fill: "black", stroke: "black" },
           value: 1,
           cx: 250,
           cy: 250,
@@ -1099,7 +1226,6 @@ describe("<RadialBar />", () => {
         startAngle: 0,
         endAngle: 360,
       },
-      clockWise: false,
       payload: {
         name: "Page A",
         uv: 400,
@@ -1211,7 +1337,6 @@ describe("<RadialBar />", () => {
           startAngle: 0,
           endAngle: 360,
         },
-        clockWise: false,
         payload: {
           name: "Page A",
           uv: 400,
@@ -1273,7 +1398,11 @@ describe("<RadialBar />", () => {
   it("merges object-form activeShape props onto the active sector", () => {
     const withActive = render(() => (
       <RadialBarChart width={500} height={500} data={PageData} throttledEvents={[]}>
-        <RadialBar isAnimationActive={false} dataKey="amt" activeShape={{ fill: "red" }} />
+        <RadialBar
+          isAnimationActive={false}
+          dataKey="amt"
+          activeShape={{ fill: "red", stroke: "red" }}
+        />
         <Tooltip defaultIndex={0} />
       </RadialBarChart>
     ));
@@ -1286,13 +1415,78 @@ describe("<RadialBar />", () => {
     // Without an active index no sector uses the activeShape fill.
     const noActive = render(() => (
       <RadialBarChart width={500} height={500} data={PageData} throttledEvents={[]}>
-        <RadialBar isAnimationActive={false} dataKey="amt" activeShape={{ fill: "red" }} />
+        <RadialBar
+          isAnimationActive={false}
+          dataKey="amt"
+          activeShape={{ fill: "red", stroke: "red" }}
+        />
       </RadialBarChart>
     ));
     flush();
     expect(
       noActive.container.querySelectorAll('.recharts-radial-bar-sector[fill="red"]'),
     ).toHaveLength(0);
+  });
+
+  describe("with a null value", () => {
+    type Datum = { name: string; value: number | null };
+    const dataWithNull: Array<Datum> = [
+      { name: "A", value: 50 },
+      { name: "Missing", value: null },
+      { name: "B", value: 25 },
+    ];
+
+    const nullValueSettings: RadialBarSettings = {
+      id: "radial-bar-value",
+      dataKey: "value",
+      minPointSize: 0,
+      stackId: undefined,
+      maxBarSize: undefined,
+      minAngle: 0,
+      barSize: undefined,
+      type: "radialBar",
+      angleAxisId: 0,
+      radiusAxisId: 0,
+      data: undefined,
+      hide: false,
+    };
+
+    const createTestCase = (minPointSize: number) =>
+      createSelectorTestCase((props) => (
+        <RadialBarChart
+          width={400}
+          height={400}
+          data={dataWithNull}
+          innerRadius={20}
+          outerRadius={180}
+        >
+          <PolarAngleAxis type="number" domain={[0, 100]} />
+          <RadialBar isAnimationActive={false} dataKey="value" minPointSize={minPointSize} />
+          {props.children}
+        </RadialBarChart>
+      ));
+
+    it.each([0, 5])(
+      "should select an empty sector for a null value with minPointSize %s",
+      (minPointSize) => {
+        const settings: RadialBarSettings = { ...nullValueSettings, minPointSize };
+        const { spy } = createTestCase(minPointSize)((state) =>
+          selectRadialBarSectors(state, 0, 0, settings, undefined),
+        );
+        const sectors: ReadonlyArray<RadialBarDataItem> | undefined = spy.mock.lastCall?.[0];
+        assertNotNull(sectors);
+        expect(sectors.map(({ startAngle, endAngle }) => ({ startAngle, endAngle }))).toEqual([
+          { startAngle: 0, endAngle: 180 },
+          { startAngle: 0, endAngle: 0 },
+          { startAngle: 0, endAngle: 90 },
+        ]);
+      },
+    );
+
+    it("should not render a sector for a null value", () => {
+      const { container } = createTestCase(0)();
+      expect(getRadialBarPaths(container)).toHaveLength(2);
+    });
   });
 
   describe("state integration", () => {
@@ -1320,7 +1514,7 @@ describe("<RadialBar />", () => {
       flush();
 
       const expectedPolarItemsSettings: RadialBarSettings = {
-        id: expect.stringMatching("recharts-radial-bar-"),
+        id: expect.stringMatching("recharts-radialBar-"),
         barSize: undefined,
         stackId: undefined,
         type: "radialBar",
@@ -1329,6 +1523,7 @@ describe("<RadialBar />", () => {
         dataKey: "value",
         hide: false,
         radiusAxisId: 0,
+        minAngle: 0,
         minPointSize: 0,
         maxBarSize: undefined,
       };
@@ -1340,6 +1535,32 @@ describe("<RadialBar />", () => {
       flush();
 
       expect(polarItemsSpy).toHaveBeenLastCalledWith([]);
+    });
+
+    it("should keep the same legend payload when the chart rerenders with the same props", () => {
+      const renderTestCase = createSelectorTestCase((props) => (
+        <RadialBarChart width={100} height={100} data={PageData}>
+          <RadialBar dataKey="uv" />
+          {props.children}
+        </RadialBarChart>
+      ));
+      const { spy, rerenderSameComponent } = renderTestCase(selectLegendPayload);
+      const payloadBefore = spy.mock.lastCall?.[0];
+      assertNotNull(payloadBefore);
+      expect(payloadBefore).toHaveLength(PageData.length);
+
+      rerenderSameComponent();
+
+      expect(spy.mock.lastCall?.[0]).toBe(payloadBefore);
+    });
+
+    it("should not render any sectors when rendered outside of a chart", () => {
+      const { container } = render(() => (
+        <svg>
+          <RadialBar dataKey="uv" />
+        </svg>
+      ));
+      expect(container.querySelectorAll(".recharts-radial-bar-sector")).toHaveLength(0);
     });
   });
 });
@@ -1517,5 +1738,28 @@ describe("RadialBar background zIndex", () => {
 
     const backgroundSectors = container.querySelectorAll(".recharts-radial-bar-background-sector");
     expect(backgroundSectors).toHaveLength(dataWithBackground.length);
+  });
+});
+
+describe("RadialBar custom background", () => {
+  const data = [
+    { name: "A", pv: 2400 },
+    { name: "B", pv: 4567 },
+  ];
+
+  it("should call a custom background function with the background geometry of each bar", () => {
+    const background = vi.fn((_props: unknown) => <path class="custom-background" />);
+    const { container } = rechartsTestRender(() => (
+      <RadialBarChart width={500} height={500} data={data} startAngle={90} endAngle={-270}>
+        <RadialBar background={background} isAnimationActive={false} dataKey="pv" />
+      </RadialBarChart>
+    ));
+
+    expect(container.querySelectorAll(".custom-background")).toHaveLength(data.length);
+    expect(container.querySelectorAll(".recharts-radial-bar-background-sector")).toHaveLength(0);
+    expect(background).toHaveBeenCalledWith(
+      expect.objectContaining({ startAngle: 90, endAngle: -270, index: 1, payload: data[1] }),
+      1,
+    );
   });
 });

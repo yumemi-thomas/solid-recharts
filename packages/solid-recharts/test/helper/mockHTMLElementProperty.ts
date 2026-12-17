@@ -1,19 +1,31 @@
-// Ported verbatim from recharts 3.8.1 test/helper/mockHTMLElementProperty.ts.
-import { assertNotNull } from "./assertNotNull";
-
+// Ported verbatim from recharts 3.11.3 test/helper/mockHTMLElementProperty.ts.
 const mocks: Array<() => void> = [];
 
-export function mockHTMLElementProperty(name: keyof HTMLElement, value: number) {
+/**
+ * Like {@link mockHTMLElementProperty}, but calls the getter on every read.
+ * @param name the property to mock
+ * @param get returns the value of the property
+ */
+export function mockHTMLElementGetter(name: keyof HTMLElement, get: () => number) {
   const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, name);
-  Object.defineProperty(HTMLElement.prototype, name, { configurable: true, value });
+  Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get });
   function cleanup() {
-    assertNotNull(original);
+    if (original == null) {
+      // The property is inherited (for example clientWidth, from Element), so removing the mock restores it
+      Reflect.deleteProperty(HTMLElement.prototype, name);
+      return;
+    }
     Object.defineProperty(HTMLElement.prototype, name, original);
   }
   mocks.push(cleanup);
 }
 
+export function mockHTMLElementProperty(name: keyof HTMLElement, value: number) {
+  mockHTMLElementGetter(name, () => value);
+}
+
 export function restoreHTMLElementProperties() {
-  mocks.forEach((cleanup) => cleanup());
-  mocks.length = 0;
+  while (mocks.length > 0) {
+    mocks.pop()?.();
+  }
 }

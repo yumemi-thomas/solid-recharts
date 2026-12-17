@@ -5,17 +5,25 @@
 // per row in the tooltip/axis/series scopes). The data arrays of a chart are replaced
 // wholesale (the slice immutability contract, ADR-0002) and never edited in place, so
 // tracking each row buys nothing: the array's own reference is the one source that
-// matters. `Object.isFrozen` values are not wrappable, so a frozen array is stored and
-// returned as-is and its rows are read untracked.
-import { deep } from "solid-js";
+// matters. A `markRaw` array is stored and returned as-is, never behind a proxy, so its
+// rows are read untracked. (Freezing was enough up to Solid 2.0.0-rc; the stable store
+// engine wraps frozen arrays too.) The copy is still frozen: nothing may edit it in place.
+import { deep, markRaw } from "solid-js";
+
+const opaqueArrays = new WeakSet<ReadonlyArray<unknown>>();
 
 /**
- * The array to store for a wholesale-replaced data array. Already-frozen arrays are
- * kept (and keep their identity); anything else is shallow-copied and frozen, so the
- * caller's own array is never frozen or mutated.
+ * The array to store for a wholesale-replaced data array. An array that is already
+ * opaque is kept (and keeps its identity); anything else is shallow-copied, marked raw
+ * and frozen, so the caller's own array is never marked, frozen or mutated.
  */
 export function toOpaqueArray<T>(items: ReadonlyArray<T>): ReadonlyArray<T> {
-  return Object.isFrozen(items) ? items : Object.freeze([...items]);
+  if (opaqueArrays.has(items)) {
+    return items;
+  }
+  const opaque = Object.freeze(markRaw([...items]));
+  opaqueArrays.add(opaque);
+  return opaque;
 }
 
 /**

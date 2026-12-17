@@ -11,7 +11,7 @@
 // branch is deferred — mirroring `svgPropertiesAndEventsFromUnknown`, this accepts
 // `unknown` and guards internally. Non-object inputs (function/boolean/null/array)
 // return `null`, exactly as recharts.
-import { isEventKey } from "./excludeEventProps";
+import { isEventKey, toDomEventKey } from "./excludeEventProps";
 
 type EventHandler = (e: Event) => void;
 type RechartsEventHandler = (props: Record<string, unknown>, e: Event) => void;
@@ -35,16 +35,18 @@ export function adaptEventHandlers(
     return null;
   }
 
-  const inputProps: Record<string, unknown> = { ...input };
+  // Reads only the event keys, and copies the props when a handler is called: this runs for every
+  // item whenever its props change.
   const out: Record<string, EventHandler> = {};
-
-  Object.keys(inputProps).forEach((key) => {
-    const value = inputProps[key];
-    if (isEventKey(key) && isRechartsEventHandler(value)) {
-      out[key] = newHandler ?? ((e: Event) => value(inputProps, e));
+  for (const key of Object.keys(input)) {
+    if (!isEventKey(key)) {
+      continue;
     }
-  });
-
+    const value: unknown = Reflect.get(input, key);
+    if (isRechartsEventHandler(value)) {
+      out[toDomEventKey(key)] = newHandler ?? ((e: Event) => value({ ...input }, e));
+    }
+  }
   return out;
 }
 
@@ -57,13 +59,11 @@ export function pickEventHandlers(input: unknown): Record<string, unknown> {
   if (input == null || typeof input !== "object" || Array.isArray(input)) {
     return {};
   }
-  const inputProps: Record<string, unknown> = { ...input };
-  const out: Record<string, unknown> = {};
-  Object.keys(inputProps).forEach((key) => {
-    const value = inputProps[key];
-    if (isEventKey(key) && typeof value === "function") {
-      out[key] = value;
-    }
-  });
-  return out;
+  // Read event props only: on component props, reading `children` creates the children again.
+  return Object.fromEntries(
+    Object.keys(input)
+      .filter(isEventKey)
+      .map((key): [string, unknown] => [key, Reflect.get(input, key)])
+      .filter(([, value]) => typeof value === "function"),
+  );
 }

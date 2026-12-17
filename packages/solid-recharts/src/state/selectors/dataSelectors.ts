@@ -3,8 +3,8 @@
 // The chartData-projecting selectors below are wrapped in the Solid-native
 // `createSelector` (ADR-0002) so they present a stable reference when the data
 // is unchanged — the leaf-input fix the memoized selector graph depends on. The
-// remaining `slice`-returning helpers stay plain (they intentionally produce a
-// fresh window each call and their wrapped consumers absorb the churn).
+// slice-returning ones are wrapped too, so that moving the Brush does not hand the
+// panorama a new window of the same data.
 import { RechartsRootState } from "../store";
 import { ChartData, ChartDataState } from "../chartDataSlice";
 import { createSelector } from "../createSelector";
@@ -79,31 +79,33 @@ export const selectChartDataWithIndexesIfNotInPanoramaPosition3 = (
  * Returns the chart-level data slice (respecting Brush indexes). Used when a
  * selector needs chart-level data.
  */
-export const selectChartDataSliceIfNotInPanorama = (
+export const selectChartDataSliceIfNotInPanorama: (
   state: RechartsRootState,
   _unused1: unknown,
   _unused2: unknown,
   isPanorama: boolean,
-): ChartData => {
-  const { chartData, dataStartIndex, dataEndIndex } =
-    selectChartDataWithIndexesIfNotInPanoramaPosition4(state, _unused1, _unused2, isPanorama);
-  return chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [];
-};
+) => ChartData = createSelector(
+  [selectChartDataWithIndexesIfNotInPanoramaPosition4],
+  ({ chartData, dataStartIndex, dataEndIndex }) =>
+    chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [],
+);
 
 /**
  * Returns the chart-level data slice (ignoring Brush indexes). Used in tooltip
  * and polar selectors that always need the full data range.
  */
-export const selectChartDataSliceIgnoringIndexes = (state: RechartsRootState): ChartData => {
-  const { chartData, dataStartIndex, dataEndIndex } = selectChartDataAndAlwaysIgnoreIndexes(state);
-  return chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [];
-};
+export const selectChartDataSliceIgnoringIndexes: (state: RechartsRootState) => ChartData =
+  createSelector(
+    [selectChartDataAndAlwaysIgnoreIndexes],
+    ({ chartData, dataStartIndex, dataEndIndex }) =>
+      chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [],
+  );
 
 /**
  * Returns the chart-level data slice (with Brush indexes applied). Used in
  * tooltip selectors.
  */
-export const selectChartDataSliceWithIndexes = (state: RechartsRootState): ChartData => {
-  const { chartData, dataStartIndex, dataEndIndex } = selectChartDataWithIndexes(state);
-  return chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [];
-};
+export const selectChartDataSliceWithIndexes: (state: RechartsRootState) => ChartData =
+  createSelector([selectChartDataWithIndexes], ({ chartData, dataStartIndex, dataEndIndex }) =>
+    chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [],
+  );

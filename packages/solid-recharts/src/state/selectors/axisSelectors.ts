@@ -6,16 +6,6 @@
 // SOLID-NATIVE: recharts composes these with reselect `createSelector`; here they
 // are plain functions composing other plain functions — memoization comes from
 // `useAppSelector`'s `createMemo` at the consumer. Behavior is identical.
-//
-// SCOPE: this port covers the path needed to draw a <Line> from a <LineChart data>
-// (category/number cartesian axes, point/band/linear scales). Branches that need
-// not-yet-ported slices are stubbed with a clear marker and a behavior note:
-//   - stacks (stackGroups)        → selectDomainOfStackGroups returns undefined
-//   - error bars (errorBarSlice)  → selectAllErrorBarSettings returns {}
-//   - Brush panorama range        → selectX/YAxisRange returns undefined when isPanorama
-//   - polar axes (angle/radius)   → selectBaseAxis throws for them
-// Each stub is the correct value for a chart that doesn't use that feature, so the
-// non-stacked, no-error-bar, no-Brush <Line> path is exact.
 // PORTED: reference elements (selectReferenceElementsDomain + the dots/lines/areas
 // ByAxis selectors + combine*Domain) extend the numerical domain for
 // ifOverflow='extendDomain' elements (referenceElementsSlice is wired in).
@@ -28,7 +18,7 @@ import {
   isCategoricalAxis,
   type StackId,
 } from "../../util/ChartUtils";
-import { type DefinitelyStackedGraphicalItem, isStacked } from "../types/StackedGraphicalItem";
+import { isStackedGraphicalItem, type StackedGraphicalItem } from "../types/StackedGraphicalItem";
 import type { ErrorBarsSettings, ErrorBarsState } from "../errorBarSlice";
 import { type AllStackGroups, type StackGroup } from "../../util/stacks/stackTypes";
 import { getStackSeriesIdentifier } from "../../util/stacks/getStackSeriesIdentifier";
@@ -65,7 +55,7 @@ import {
 import { AngleAxisSettings, RadiusAxisSettings } from "../polarAxisSlice";
 import { RechartsRootState } from "../store";
 import { CartesianGraphicalItemSettings } from "../graphicalItemsSlice";
-import type { GraphicalItemSettings } from "../graphicalItemsSlice";
+import type { GraphicalItemId, GraphicalItemSettings } from "../graphicalItemsSlice";
 import {
   selectChartDataWithIndexes,
   selectChartDataWithIndexesIfNotInPanoramaPosition4,
@@ -76,15 +66,13 @@ import {
   numericalDomainSpecifiedWithoutRequiringData,
   parseNumericalUserDomain,
 } from "../../util/isDomainSpecifiedByUser";
-import { AppliedChartData, ChartData, ChartDataState } from "../chartDataSlice";
 import {
-  getPercentValue,
-  hasDuplicate,
-  isNan,
-  isNotNil,
-  isNumOrStr,
-  mathSign,
-} from "../../util/DataUtils";
+  AppliedChartData,
+  ChartData,
+  ChartDataState,
+  getBrushSliceIndexes,
+} from "../chartDataSlice";
+import { getPercentValue, hasDuplicate, isNotNil, isNumOrStr } from "../../util/DataUtils";
 import { selectChartHeight, selectChartWidth } from "./containerSelectors";
 import { selectAllXAxes, selectAllYAxes } from "./selectAllAxes";
 import { pickAxisType } from "./pickAxisType";
@@ -93,6 +81,14 @@ import { createSelector } from "../createSelector";
 import { arrayContentsAreEqualCheck, emptyArraysAreEqualCheck } from "./arrayEqualityCheck";
 import { numberDomainEqualityCheck } from "./numberDomainEqualityCheck";
 import { isWellBehavedNumber } from "../../util/isWellBehavedNumber";
+import { shallowEqual } from "../../util/ShallowEqual";
+import {
+  applyViewportToRange,
+  AxisViewport,
+  FULL_VIEWPORT,
+  isFullViewport,
+} from "../../util/zoom/viewport";
+import { getDataKeyOnAxis, isValueAxis } from "./effectiveDataKeySelectors";
 
 // `pickAxisType` is generic (`<T>(state, axisType: T) => T`), so as a bare input
 // selector its return infers to `unknown`. These typed picks pin it to the axis
@@ -508,7 +504,16 @@ export const combineAppliedValues = (
   data: ChartData,
   axisSettings: BaseCartesianAxis,
   items: ReadonlyArray<GraphicalItemSettings>,
+  layout: LayoutType | undefined,
+  axisType: AllAxisTypes,
 ): AppliedChartData => {
+  if (isValueAxis(layout, axisType) && items.some((item) => item.dataKey != null)) {
+    // On the value axis, dataKey of the graphical item wins, and the axis dataKey is the fallback.
+    const dataKeys = new Set(items.map((item) => item.dataKey ?? axisSettings?.dataKey));
+    return Array.from(dataKeys).flatMap((dataKey) =>
+      data.map((entry) => ({ value: getValueByDataKey(entry, dataKey) })),
+    );
+  }
   if (axisSettings?.dataKey != null) {
     return data.map((item) => ({ value: getValueByDataKey(item, axisSettings.dataKey) }));
   }
@@ -527,8 +532,10 @@ export const combineAllAppliedValues = (
   { chartData = [], dataStartIndex, dataEndIndex }: ChartDataState,
   anyItemUsesChartData: boolean,
   graphicalItemsData: ChartData,
+  layout: LayoutType | undefined,
+  axisType: AllAxisTypes,
 ): AppliedChartData => {
-  const appliedValues = combineAppliedValues(displayedData, axisSettings, items);
+  const appliedValues = combineAppliedValues(displayedData, axisSettings, items, layout, axisType);
   if (anyItemUsesChartData && axisSettings?.dataKey != null && graphicalItemsData.length > 0) {
     const chartDataSlice = chartData.slice(dataStartIndex, dataEndIndex + 1);
     const chartAppliedValues: AppliedChartData = chartDataSlice
@@ -555,11 +562,13 @@ export const selectAllAppliedValues: (
     selectChartDataWithIndexesIfNotInPanoramaPosition4,
     selectAnyCartesianItemsUsesChartData,
     selectCartesianGraphicalItemsData,
+    selectChartLayout,
+    pickAxisTypeArg,
   ],
   combineAllAppliedValues,
 );
 
-function makeNumber(val: unknown): number | undefined {
+export function makeNumber(val: unknown): number | undefined {
   if (isNumOrStr(val) || val instanceof Date) {
     const n = Number(val);
     if (isWellBehavedNumber(n)) {
@@ -616,10 +625,8 @@ export function getErrorDomainByDataKey(
     return [];
   }
 
-  let appliedNumericValue: number | undefined;
-  if (typeof appliedValue === "number" && !isNan(appliedValue)) {
-    appliedNumericValue = appliedValue;
-  } else if (Array.isArray(appliedValue)) {
+  let appliedNumericValue = makeNumber(appliedValue);
+  if (appliedNumericValue == null && Array.isArray(appliedValue)) {
     const numericRangeValues = onlyAllowNumbers(appliedValue);
     if (numericRangeValues.length > 0) {
       appliedNumericValue = Math.max(...numericRangeValues);
@@ -645,16 +652,37 @@ export function getErrorDomainByDataKey(
         lowBound = errorValue;
         highBound = errorValue;
       }
-      if (!isWellBehavedNumber(lowBound) || !isWellBehavedNumber(highBound)) {
+      const low = makeNumber(lowBound);
+      const high = makeNumber(highBound);
+      if (low == null || high == null) {
         return [undefined];
       }
-      return [baseValue - lowBound, baseValue + highBound];
+      return [baseValue - low, baseValue + high];
     }),
   );
 }
 
 export const selectAllErrorBarSettings = (state: RechartsRootState): ErrorBarsState =>
   state.errorBars;
+
+/**
+ * The ErrorBars of a graphical item. In recharts, adding or removing an ErrorBar of an item gives it new shapes
+ * (the item animates again), also when the axis domain stays the same. The shape selectors of the port call this so
+ * that they are computed again then; `selectLinePoints` takes it as an input.
+ */
+export const selectErrorBarsOfItem = (
+  state: RechartsRootState,
+  id: GraphicalItemId,
+): ReadonlyArray<ErrorBarsSettings> | undefined => selectAllErrorBarSettings(state)[id];
+
+// The slice root keeps its reference when an ErrorBar registers, so it cannot be an input of a
+// wrapped selector (ADR-0002). Reading every entry here tracks them; each entry is an array that
+// is replaced as a whole, so a shallow comparison is enough to keep the snapshot stable.
+const selectErrorBarsSnapshot: (state: RechartsRootState) => ErrorBarsState = createSelector(
+  [(state: RechartsRootState): ErrorBarsState => ({ ...state.errorBars })],
+  (errorBars) => errorBars,
+  { resultEqualityCheck: shallowEqual },
+);
 
 // Ported from recharts combineRelevantErrorBarSettings + selectErrorBarsSettings
 // (axisSelectors.ts): the ErrorBars registered against the cartesian items on the
@@ -686,24 +714,32 @@ export const mergeDomains = (
   return [min, max];
 };
 
+/**
+ * Combines numerical values and relevant error bars into an axis domain.
+ * Reads each series' own data when present, otherwise the chart-level slice, without mutating
+ * either. Falls back to displayed data when the axis has a dataKey but no graphical items.
+ * @returns The finite domain bounds, or undefined when no valid domain can be calculated.
+ */
 export const combineDomainOfAllAppliedNumericalValuesIncludingErrorValues = (
   displayedData: ChartData,
   axisSettings: BaseCartesianAxis,
   items: ReadonlyArray<GraphicalItemSettings>,
   errorBars: ErrorBarsState,
   axisType: AllAxisTypes,
-  chartDataSlice: ChartData = [],
+  chartDataSlice: ChartData | undefined,
+  layout: LayoutType | undefined,
 ): NumberDomain | undefined => {
   let lowerEnd: number | undefined;
   let upperEnd: number | undefined;
   if (items.length > 0) {
     items.forEach((item) => {
-      const itemData: ChartData = item.data != null ? [...item.data] : chartDataSlice;
+      const itemData: ChartData = item.data ?? chartDataSlice ?? [];
+      const dataKey = getDataKeyOnAxis(item.dataKey, axisSettings.dataKey, layout, axisType);
       const relevantErrorBars = errorBars[item.id]?.filter((errorBar) =>
         isErrorBarRelevantForAxisType(axisType, errorBar),
       );
       itemData.forEach((entry) => {
-        const valueByDataKey = getValueByDataKey(entry, axisSettings.dataKey ?? item.dataKey);
+        const valueByDataKey = getValueByDataKey(entry, dataKey);
         const errorDomain = getErrorDomainByDataKey(entry, valueByDataKey, relevantErrorBars);
         if (errorDomain.length >= 2) {
           const localLower = Math.min(...errorDomain);
@@ -739,28 +775,24 @@ export const combineDomainOfAllAppliedNumericalValuesIncludingErrorValues = (
   return undefined;
 };
 
-// NOT wrapped (ADR-0002 leaf-input constraint): `selectAllErrorBarSettings`
-// returns the `errorBars` slice root and the combiner iterates its nested,
-// dynamically-keyed entries. Under a wrapped selector the combiner runs
-// untracked and the input reads only the root, so an ErrorBar registering after
-// first compute is never tracked → the domain stays stale (missed the error-bar
-// extension). Kept as a plain function so its combiner runs tracked inside its
-// wrapped consumer `selectNumericalDomain`, whose numberDomainEqualityCheck
-// still stabilizes the domain reference downstream.
-export const selectDomainOfAllAppliedNumericalValuesIncludingErrorValues = (
+export const selectDomainOfAllAppliedNumericalValuesIncludingErrorValues: (
   state: RechartsRootState,
   axisType: AllAxisTypes,
   axisId: AxisId,
   isPanorama: boolean,
-): NumberDomain | undefined =>
-  combineDomainOfAllAppliedNumericalValuesIncludingErrorValues(
-    selectDisplayedData(state, axisType, axisId, isPanorama),
-    selectBaseAxis(state, axisType, axisId),
-    selectCartesianItemsSettingsExceptStacked(state, axisType, axisId),
-    selectAllErrorBarSettings(state),
-    axisType,
-    selectChartDataSliceIfNotInPanorama(state, axisType, axisId, isPanorama),
-  );
+) => NumberDomain | undefined = createSelector(
+  [
+    selectDisplayedData,
+    selectBaseAxis,
+    selectCartesianItemsSettingsExceptStacked,
+    selectErrorBarsSnapshot,
+    pickAxisTypeArg,
+    selectChartDataSliceIfNotInPanorama,
+    selectChartLayout,
+  ],
+  combineDomainOfAllAppliedNumericalValuesIncludingErrorValues,
+  { resultEqualityCheck: numberDomainEqualityCheck },
+);
 
 function onlyAllowNumbersAndStringsAndDates(item: {
   value: unknown;
@@ -983,10 +1015,12 @@ export const selectStackedCartesianItemsSettings: (
   state: RechartsRootState,
   axisType: AllAxisTypes,
   axisId: AxisId,
-) => ReadonlyArray<DefinitelyStackedGraphicalItem> = createSelector(
+) => ReadonlyArray<StackedGraphicalItem> = createSelector(
   [selectCartesianItemsSettings],
-  (cartesianItems): ReadonlyArray<DefinitelyStackedGraphicalItem> =>
-    cartesianItems.filter((item) => item.type === "area" || item.type === "bar").filter(isStacked),
+  (cartesianItems): ReadonlyArray<StackedGraphicalItem> =>
+    cartesianItems.filter(isStackedGraphicalItem),
+  // Not in recharts: see `selectStackGroups`.
+  { resultEqualityCheck: emptyArraysAreEqualCheck },
 );
 
 const selectTooltipAxisForStacks = (state: RechartsRootState): BaseCartesianAxis =>
@@ -1004,15 +1038,17 @@ export const selectDisplayedStackedData: (
     selectTooltipAxisForStacks,
   ],
   combineDisplayedStackedData,
+  // Not in recharts: see `selectStackGroups`.
+  { resultEqualityCheck: emptyArraysAreEqualCheck },
 );
 
 export const combineStackGroups = (
   displayedData: DisplayedStackedData,
-  items: ReadonlyArray<DefinitelyStackedGraphicalItem>,
+  items: ReadonlyArray<StackedGraphicalItem>,
   stackOffsetType: StackOffsetType,
   reverseStackOrder: boolean,
 ): AllStackGroups => {
-  const itemsGroup: Record<StackId, Array<DefinitelyStackedGraphicalItem>> = {};
+  const itemsGroup: Record<StackId, Array<StackedGraphicalItem>> = {};
   items.forEach((item) => {
     if (item.stackId == null) {
       return;
@@ -1056,13 +1092,59 @@ export const selectStackGroups: (
     selectReverseStackOrder,
   ],
   combineStackGroups,
+  /*
+   * Not in recharts, where a chart without stacks gets a new `[]` and `{}` from these three selectors whenever
+   * its items or its data change. Each selector is a memo here (createSelector.ts), and a memo that hands a new
+   * but equal value to its subscribers re-runs them for nothing (UNSTABLE_MEMO_OUTPUT): the empty results are
+   * kept. A stack group is a new object on each computation, so a chart with stacks is updated as in recharts.
+   */
+  { resultEqualityCheck: shallowEqual },
 );
+
+/**
+ * An ErrorBar on a stacked item is drawn around the end of its stack segment (see
+ * `computeBarRectangles`), so its error range starts from the stacked value, not from the value
+ * in the data.
+ */
+function extendDomainToStackedErrorBars(
+  domainOfStackGroups: NumberDomain | undefined,
+  stackGroups: AllStackGroups | undefined,
+  { chartData, dataStartIndex, dataEndIndex }: ChartDataState,
+  errorBars: ErrorBarsState,
+  axisType: AllAxisTypes,
+): NumberDomain | undefined {
+  let [lowerEnd, upperEnd] = domainOfStackGroups ?? [Infinity, -Infinity];
+  Object.values(stackGroups ?? {}).forEach(({ stackedData, graphicalItems }) => {
+    graphicalItems.forEach((item, seriesIndex) => {
+      const relevantErrorBars = errorBars[item.id]?.filter((errorBar) =>
+        isErrorBarRelevantForAxisType(axisType, errorBar),
+      );
+      if (!relevantErrorBars?.length) {
+        return;
+      }
+      const entries = item.data?.length
+        ? item.data
+        : chartData?.slice(dataStartIndex, dataEndIndex + 1);
+      entries?.forEach((entry, index) => {
+        const stackedValue = stackedData[seriesIndex]?.[index + dataStartIndex];
+        getErrorDomainByDataKey(entry, stackedValue?.[1], relevantErrorBars).forEach((value) => {
+          lowerEnd = Math.min(lowerEnd, value);
+          upperEnd = Math.max(upperEnd, value);
+        });
+      });
+    });
+  });
+  return isWellBehavedNumber(lowerEnd) && isWellBehavedNumber(upperEnd)
+    ? [lowerEnd, upperEnd]
+    : undefined;
+}
 
 export const combineDomainOfStackGroups = (
   stackGroups: AllStackGroups | undefined,
-  { dataStartIndex, dataEndIndex }: ChartDataState,
+  chartDataState: ChartDataState,
   axisType: AllAxisTypes,
   domainFromUserPreference: NumberDomain | undefined,
+  errorBars: ErrorBarsState,
 ): NumberDomain | undefined => {
   if (domainFromUserPreference != null) {
     return undefined;
@@ -1070,7 +1152,14 @@ export const combineDomainOfStackGroups = (
   if (axisType === "zAxis") {
     return undefined;
   }
-  return getDomainOfStackGroups(stackGroups, dataStartIndex, dataEndIndex);
+  const [startIndex, endIndex] = getBrushSliceIndexes(chartDataState);
+  return extendDomainToStackedErrorBars(
+    getDomainOfStackGroups(stackGroups, startIndex, endIndex),
+    stackGroups,
+    chartDataState,
+    errorBars,
+    axisType,
+  );
 };
 
 export const selectDomainOfStackGroups: (
@@ -1079,7 +1168,13 @@ export const selectDomainOfStackGroups: (
   axisId: AxisId,
   isPanorama: boolean,
 ) => NumberDomain | undefined = createSelector(
-  [selectStackGroups, selectChartDataWithIndexes, pickAxisTypeArg, selectDomainFromUserPreference],
+  [
+    selectStackGroups,
+    selectChartDataWithIndexes,
+    pickAxisTypeArg,
+    selectDomainFromUserPreference,
+    selectErrorBarsSnapshot,
+  ],
   combineDomainOfStackGroups,
   { resultEqualityCheck: numberDomainEqualityCheck },
 );
@@ -1099,9 +1194,8 @@ export const combineNumericalDomain = (
     return domainFromUserPreference;
   }
 
-  // Polar branches verified against released recharts: stacked RadialBars extend
-  // the numeric axis (angle axis in radial layout, radius axis in centric layout)
-  // to the stack total — e.g. shadcn's radial-stacked fills [0, total] exactly.
+  // The stack groups domain only applies to the numeric axis, the one that the stacks grow along.
+  // https://github.com/recharts/recharts/issues/8159
   const shouldIncludeDomainOfStackGroups =
     (layout === "vertical" && axisType === "xAxis") ||
     (layout === "horizontal" && axisType === "yAxis") ||
@@ -1231,6 +1325,25 @@ export const combineAxisDomain = (
   return numericalDomain;
 };
 
+// Hidden stacked items count too, so hiding the stacked series does not move the axis.
+export const combineStackOffsetTypeOfAxis = <T extends GraphicalItemSettings>(
+  stackOffsetType: StackOffsetType,
+  graphicalItems: ReadonlyArray<T>,
+  axisPredicate: (item: T) => boolean,
+): StackOffsetType =>
+  graphicalItems.some((item) => axisPredicate(item) && isStackedGraphicalItem(item))
+    ? stackOffsetType
+    : "none";
+
+const selectStackOffsetTypeOfAxis: (
+  state: RechartsRootState,
+  axisType: AllAxisTypes,
+  axisId: AxisId,
+) => StackOffsetType = createSelector(
+  [selectStackOffsetType, selectUnfilteredCartesianItems, selectAxisPredicate],
+  combineStackOffsetTypeOfAxis,
+);
+
 export const selectAxisDomain: (
   state: RechartsRootState,
   axisType: AllAxisTypes,
@@ -1242,7 +1355,7 @@ export const selectAxisDomain: (
     selectChartLayout,
     selectDisplayedData,
     selectAllAppliedValues,
-    selectStackOffsetType,
+    selectStackOffsetTypeOfAxis,
     pickAxisTypeArg,
     selectNumericalDomain,
   ],
@@ -1611,13 +1724,59 @@ export const selectCheckedAxisDomain: (
   combineCheckedDomain,
 );
 
+const selectViewportForAxisType = (
+  state: RechartsRootState,
+  axisType: RenderableAxisType,
+): AxisViewport => {
+  if (axisType === "xAxis") {
+    return state.zoom.x;
+  }
+  if (axisType === "yAxis") {
+    return state.zoom.y;
+  }
+  // Only the cartesian x and y axes can be zoomed; everything else stays at the full viewport.
+  return FULL_VIEWPORT;
+};
+
+/**
+ * The axis range after the current zoom viewport has been applied - this is the single place where
+ * zoom enters the rendering pipeline. Feeding the stretched range into the scale makes data, ticks,
+ * grid, reference lines and the inverse scale (tooltip/cursor) all zoom together.
+ *
+ * Returns the range unchanged for the full (default) viewport and for the brush panorama, so an
+ * un-zoomed chart - and the brush overview - render exactly as before.
+ */
+export const selectZoomedAxisRangeWithReverse: (
+  state: RechartsRootState,
+  axisType: RenderableAxisType,
+  axisId: AxisId,
+  isPanorama: boolean,
+) => AxisRange | undefined = createSelector(
+  [
+    selectAxisRangeWithReverse,
+    selectViewportForAxisType,
+    (
+      _state: RechartsRootState,
+      _axisType: RenderableAxisType,
+      _axisId: AxisId,
+      isPanorama: boolean,
+    ) => isPanorama,
+  ],
+  (axisRange, viewport, isPanorama) => {
+    if (axisRange == null || isPanorama || isFullViewport(viewport)) {
+      return axisRange;
+    }
+    return applyViewportToRange(axisRange, viewport);
+  },
+);
+
 const selectConfiguredScale: (
   state: RechartsRootState,
   axisType: RenderableAxisType,
   axisId: AxisId,
   isPanorama: boolean,
 ) => CustomScaleDefinition | undefined = createSelector(
-  [selectBaseAxis, selectRealScaleType, selectCheckedAxisDomain, selectAxisRangeWithReverse],
+  [selectBaseAxis, selectRealScaleType, selectCheckedAxisDomain, selectZoomedAxisRangeWithReverse],
   combineConfiguredScale,
 );
 
@@ -1829,22 +1988,15 @@ export const selectTicksOfGraphicalItem: (
   combineGraphicalItemTicks,
 );
 
-export const selectAxisWithScale = (
+export const selectAxisWithScale: (
   state: RechartsRootState,
   axisType: RenderableAxisType,
   axisId: AxisId,
   isPanorama: boolean,
-): BaseAxisWithScale | undefined => {
-  const axis = selectBaseAxis(state, axisType, axisId);
-  const scale = selectAxisScale(state, axisType, axisId, isPanorama);
-  if (axis == null || scale == null) {
-    return undefined;
-  }
-  return {
-    ...axis,
-    scale,
-  };
-};
+) => BaseAxisWithScale | undefined = createSelector(
+  [selectBaseAxis, selectAxisScale],
+  (axis, scale) => (axis == null || scale == null ? undefined : { ...axis, scale }),
+);
 
 /**
  * The size of an axis along its primary dimension (X axis → width, Y axis →
@@ -2065,10 +2217,9 @@ export const combineAxisTicks = (
       ? scale.bandwidth() / 2
       : 2;
   let offset = type === "category" && scale.bandwidth ? scale.bandwidth() / offsetForBand : 0;
-  offset =
-    axisType === "angleAxis" && axisRange != null && axisRange.length >= 2
-      ? mathSign(axisRange[0] - axisRange[1]) * 2 * offset
-      : offset;
+  if (axisType === "angleAxis" && axisRange != null && axisRange.length >= 2) {
+    offset = axisRange[0] > axisRange[1] ? 2 * offset : 0;
+  }
 
   // User-provided ticks (or niceTicks) take precedence.
   const ticksOrNiceTicks = ticks || niceTicks;
@@ -2126,7 +2277,7 @@ export const combineAxisTicks = (
     .filter(isNotNil);
 };
 
-export const selectTicksOfAxis = (
+const selectUnfilteredTicksOfAxis = (
   state: RechartsRootState,
   axisType: RenderableAxisType,
   axisId: AxisId,
@@ -2143,6 +2294,31 @@ export const selectTicksOfAxis = (
     selectCategoricalDomain(state, axisType, axisId, isPanorama),
     pickAxisType(state, axisType),
   );
+
+/**
+ * When an axis is zoomed, its scale maps the full domain across a stretched range, so some ticks
+ * (and therefore grid lines and axis labels) fall outside the plotting area. This drops those ticks
+ * so the axis and grid stay within bounds. When not zoomed it returns the ticks unchanged.
+ */
+export const selectTicksOfAxis = (
+  state: RechartsRootState,
+  axisType: RenderableAxisType,
+  axisId: AxisId,
+  isPanorama: boolean,
+): ReadonlyArray<TickItem> | undefined => {
+  const ticks = selectUnfilteredTicksOfAxis(state, axisType, axisId, isPanorama);
+  const viewport = selectViewportForAxisType(state, axisType);
+  if (ticks == null || isFullViewport(viewport)) {
+    return ticks;
+  }
+  const axisRange = selectAxisRange(state, axisType, axisId, isPanorama);
+  if (axisRange == null) {
+    return ticks;
+  }
+  const min = Math.min(axisRange[0], axisRange[1]) - 0.5;
+  const max = Math.max(axisRange[0], axisRange[1]) + 0.5;
+  return ticks.filter((tick) => tick.coordinate >= min && tick.coordinate <= max);
+};
 
 /**
  * The bundle of axis props that CartesianGrid passes to its coordinate

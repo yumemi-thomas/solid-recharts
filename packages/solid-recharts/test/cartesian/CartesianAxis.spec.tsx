@@ -1,13 +1,9 @@
-// Port of recharts 3.8.1 test/cartesian/CartesianAxis.spec.tsx (commit 7a23854): renders
-// <CartesianAxis> directly inside a <Surface> with explicit ticks. Solid idioms: React
-// `className` → `class` (the function-form tick still receives recharts' `className` key
-// in its props, applied as `class`). Deferred: the getComputedStyle measurement-span
-// assertion (internal text-measure plumbing) and ELEMENT-form `tick`/`label` (Solid can't
-// React.cloneElement an already-evaluated element to inject computed x/y — function form
-// covers it).
-import { describe, expect, it } from "vitest";
+// Port of recharts 3.11.3 test/cartesian/CartesianAxis.spec.tsx. Custom ticks and labels use the
+// function form, because a Solid element cannot be cloned to get the computed position.
+import { createSignal, flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { scaleLinear } from "d3-scale";
-import { render } from "@solidjs/testing-library";
+import { fireEvent, render } from "@solidjs/testing-library";
 import { CartesianAxis, Surface } from "../../src";
 import type { CartesianTickContentProps, TickItem } from "../../src/util/types";
 import type { LabelContentType } from "../../src/component/Label";
@@ -27,6 +23,10 @@ const CustomizedTick = (props: CartesianTickContentProps) => (
 const exampleScale = scaleLinear();
 
 describe("<CartesianAxis />", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const ticks: ReadonlyArray<TickItem> = [
     { value: 10, coordinate: 50, index: 0, offset: 0 },
     { value: 1000, coordinate: 100, index: 1, offset: 0 },
@@ -72,6 +72,35 @@ describe("<CartesianAxis />", () => {
     ));
 
     expect(container.querySelectorAll(".recharts-cartesian-axis-tick")).toHaveLength(0);
+  });
+
+  it("gets font states from its ComputedStyle", () => {
+    const computed = document.createElement("div").style;
+    computed.fontSize = "14px";
+    computed.letterSpacing = "0.5em";
+    vi.spyOn(window, "getComputedStyle").mockReturnValue(computed);
+
+    render(() => (
+      <Surface width={500} height={500}>
+        <CartesianAxis
+          data-testid="hellooo"
+          orientation="bottom"
+          y={100}
+          width={400}
+          height={50}
+          viewBox={{ x: 0, y: 0, width: 500, height: 500 }}
+          ticks={ticks}
+          label="test"
+          interval="preserveStartEnd"
+          scale={exampleScale}
+        />
+      </Surface>
+    ));
+    flush();
+
+    const container: HTMLSpanElement | null = document.querySelector("#recharts_measurement_span");
+
+    expect(container?.style).toMatchObject({ fontSize: "14px", letterSpacing: "0.5em" });
   });
 
   it('Renders ticks when interval="preserveStartEnd"', () => {
@@ -393,4 +422,70 @@ describe("<CartesianAxis />", () => {
       expect(text).toHaveAttribute("letter-spacing", "0.5em");
     });
   });
+});
+
+it.each([false, true])(
+  "uses replacement tick objects for custom ticks and events (neighbor changed: %s)",
+  (changed) => {
+    const first = { value: 10, coordinate: 50, index: 0, offset: 0 };
+    const replacement = { ...first };
+    const neighbor = { value: 20, coordinate: 150, index: 1, offset: 0 };
+    const [ticks, setTicks] = createSignal([first, neighbor]);
+    const clicked = vi.fn();
+    const { container } = render(() => (
+      <Surface width={300} height={100}>
+        <CartesianAxis
+          width={300}
+          height={40}
+          interval={0}
+          ticks={ticks()}
+          onClick={clicked}
+          tick={(p) => <text>{p.payload === replacement ? "new" : "old"}</text>}
+        />
+      </Surface>
+    ));
+    expect(container.querySelector("text")).toHaveTextContent("old");
+    setTicks([replacement, changed ? { ...neighbor, value: 25 } : neighbor]);
+    flush();
+    const label = container.querySelector("text");
+    if (label == null) throw new Error("missing tick");
+    fireEvent.click(label);
+    expect.soft(label).toHaveTextContent("new");
+    expect(clicked.mock.lastCall?.[0]).toBe(replacement);
+  },
+);
+
+it("switches between default and custom ticks", () => {
+  const initial = { value: 10, coordinate: 50, index: 0, offset: 0 };
+  const replacement = { ...initial };
+  const [ticks, setTicks] = createSignal([initial]);
+  const [custom, setCustom] = createSignal(false);
+  const { container } = render(() => (
+    <Surface width={300} height={100}>
+      <CartesianAxis
+        width={300}
+        height={40}
+        interval={0}
+        ticks={ticks()}
+        tick={
+          custom()
+            ? (p) => <text>{p.payload === replacement ? "new" : "old"}</text>
+            : { fill: "red" }
+        }
+      />
+    </Surface>
+  ));
+  setTicks([replacement]);
+  flush();
+  setCustom(true);
+  flush();
+  expect(container.querySelector("text")).toHaveTextContent("new");
+  setCustom(false);
+  flush();
+  expect(container.querySelector("text")).toHaveAttribute("fill", "red");
+  setTicks([initial]);
+  flush();
+  setCustom(true);
+  flush();
+  expect(container.querySelector("text")).toHaveTextContent("old");
 });

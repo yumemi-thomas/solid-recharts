@@ -1,5 +1,6 @@
 // Ported from recharts 3.8.1 src/state/optionsSlice.ts (commit 7a23854).
 // Solid-native slice.
+import type { CursorShapes } from "../component/Cursor";
 import { createStore } from "solid-js";
 import { TooltipEventType } from "../util/types";
 import { TooltipIndex, TooltipPayloadSearcher } from "./tooltipSlice";
@@ -11,6 +12,7 @@ import { isNan } from "../util/DataUtils";
  */
 export type ChartOptions = {
   chartName: string;
+  cursorShapes?: CursorShapes;
   defaultTooltipEventType: TooltipEventType;
   validateTooltipEventTypes?: ReadonlyArray<TooltipEventType>;
   tooltipPayloadSearcher: TooltipPayloadSearcher;
@@ -48,7 +50,7 @@ export interface OptionsSlice {
 }
 
 export function createOptionsSlice(initialState: ChartOptions = initialOptionsState): OptionsSlice {
-  const [state, setState] = createStore<ChartOptions>({ ...initialState });
+  const [state, setState] = createStore<ChartOptions>({ ...initialState }, { shallow: true });
 
   const actions: OptionsActions = {
     createEventEmitter() {

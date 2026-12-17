@@ -6,13 +6,19 @@
  * → per-prop `?? default` accessors; `className` → `class` (Omit the wide SVG
  * `class`); `clsx` → `class={[...]}`; `return null` → `<Show>`.
  */
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { Show, omit } from "solid-js";
+import { createMemo, Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { useShapeFill } from "../fill/fillDefinitions";
 import { GeometrySector, GeometrySectorWithCornerRadius } from "../util/types";
 import { polarToCartesian, RADIAN } from "../util/PolarUtils";
 import { getPercentValue, mathSign } from "../util/DataUtils";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsOfProps,
+} from "../util/svgPropertiesAndEvents";
 import { roundTemplateLiteral } from "../util/round";
 
 const getDeltaAngle = (startAngle: number, endAngle: number): number => {
@@ -95,6 +101,10 @@ const getSectorPath = ({
   return path;
 };
 
+/**
+ * Returns the SVG path of a sector with rounded corners.
+ * If the sector is too narrow for the full cornerRadius, the corners shrink to fit, unless forceCornerRadius is set.
+ */
 const getSectorWithCorner = ({
   cx,
   cy,
@@ -107,6 +117,22 @@ const getSectorWithCorner = ({
   endAngle,
 }: GeometrySectorWithCornerRadius): string => {
   const sign = mathSign(endAngle - startAngle);
+  const deltaAngle = Math.abs(startAngle - endAngle);
+  /*
+   * In a narrow sector, the two corners of the same arc would overlap.
+   * Instead of dropping the rounded corners, shrink them to the largest radius that still fits, like d3-shape does.
+   * With α being half of the sector angle, a circle that touches both radial edges and the outer arc
+   * has radius outerRadius * sin(α) / (1 + sin(α)),
+   * and a circle that touches both radial edges and the inner arc has radius innerRadius * sin(α) / (1 - sin(α)).
+   */
+  const shouldFitCorners = !forceCornerRadius && !cornerIsExternal && deltaAngle < 180;
+  const sinHalfAngle = Math.sin((deltaAngle / 2) * RADIAN);
+  const outerCornerRadius = shouldFitCorners
+    ? Math.min(cornerRadius, (outerRadius * sinHalfAngle) / (1 + sinHalfAngle))
+    : cornerRadius;
+  const innerCornerRadius = shouldFitCorners
+    ? Math.min(cornerRadius, (innerRadius * sinHalfAngle) / (1 - sinHalfAngle))
+    : cornerRadius;
   const {
     circleTangency: soct,
     lineTangency: solt,
@@ -117,7 +143,7 @@ const getSectorWithCorner = ({
     radius: outerRadius,
     angle: startAngle,
     sign,
-    cornerRadius,
+    cornerRadius: outerCornerRadius,
     cornerIsExternal,
   });
   const {
@@ -130,34 +156,29 @@ const getSectorWithCorner = ({
     radius: outerRadius,
     angle: endAngle,
     sign: -sign,
-    cornerRadius,
+    cornerRadius: outerCornerRadius,
     cornerIsExternal,
   });
   const outerArcAngle = cornerIsExternal
     ? Math.abs(startAngle - endAngle)
     : Math.abs(startAngle - endAngle) - sot - eot;
 
-  if (outerArcAngle < 0) {
-    if (forceCornerRadius) {
-      return roundTemplateLiteral`M ${solt.x},${solt.y}
-        a${cornerRadius},${cornerRadius},0,0,1,${cornerRadius * 2},0
-        a${cornerRadius},${cornerRadius},0,0,1,${-cornerRadius * 2},0
-      `;
-    }
-    return getSectorPath({
-      cx,
-      cy,
-      innerRadius,
-      outerRadius,
-      startAngle,
-      endAngle,
-    });
+  /*
+   * The corners only overlap here when forceCornerRadius is set, otherwise they have been shrunk to fit.
+   * Floating point rounding can make outerArcAngle slightly negative when the corners fit exactly,
+   * so a negative outerArcAngle alone must not drop the rounded corners.
+   */
+  if (outerArcAngle < 0 && forceCornerRadius) {
+    return roundTemplateLiteral`M ${solt.x},${solt.y}
+      a${cornerRadius},${cornerRadius},0,0,1,${cornerRadius * 2},0
+      a${cornerRadius},${cornerRadius},0,0,1,${-cornerRadius * 2},0
+    `;
   }
 
   let path = roundTemplateLiteral`M ${solt.x},${solt.y}
-    A${cornerRadius},${cornerRadius},0,0,${+(sign < 0)},${soct.x},${soct.y}
+    A${outerCornerRadius},${outerCornerRadius},0,0,${+(sign < 0)},${soct.x},${soct.y}
     A${outerRadius},${outerRadius},0,${+(outerArcAngle > 180)},${+(sign < 0)},${eoct.x},${eoct.y}
-    A${cornerRadius},${cornerRadius},0,0,${+(sign < 0)},${eolt.x},${eolt.y}
+    A${outerCornerRadius},${outerCornerRadius},0,0,${+(sign < 0)},${eolt.x},${eolt.y}
   `;
 
   if (innerRadius > 0) {
@@ -172,7 +193,7 @@ const getSectorWithCorner = ({
       angle: startAngle,
       sign,
       isExternal: true,
-      cornerRadius,
+      cornerRadius: innerCornerRadius,
       cornerIsExternal,
     });
     const {
@@ -186,7 +207,7 @@ const getSectorWithCorner = ({
       angle: endAngle,
       sign: -sign,
       isExternal: true,
-      cornerRadius,
+      cornerRadius: innerCornerRadius,
       cornerIsExternal,
     });
     const innerArcAngle = cornerIsExternal
@@ -198,9 +219,9 @@ const getSectorWithCorner = ({
     }
 
     path += roundTemplateLiteral`L${eilt.x},${eilt.y}
-      A${cornerRadius},${cornerRadius},0,0,${+(sign < 0)},${eict.x},${eict.y}
+      A${innerCornerRadius},${innerCornerRadius},0,0,${+(sign < 0)},${eict.x},${eict.y}
       A${innerRadius},${innerRadius},0,${+(innerArcAngle > 180)},${+(sign > 0)},${sict.x},${sict.y}
-      A${cornerRadius},${cornerRadius},0,0,${+(sign < 0)},${silt.x},${silt.y}Z`;
+      A${innerCornerRadius},${innerCornerRadius},0,0,${+(sign < 0)},${silt.x},${silt.y}Z`;
   } else {
     path += roundTemplateLiteral`L${cx},${cy}Z`;
   }
@@ -209,6 +230,15 @@ const getSectorWithCorner = ({
 };
 
 interface SectorOwnProps {
+  /**
+   * The fill of the sector. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * Set the `color` of the fill object: there is no theme color to fall back to.
+   *
+   * @since 3.11
+   * @example <Sector fill={{ color: "blue", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
   /** A string, or Solid's structured class value (array / object). */
   class?: JSX.ClassValue;
   /** The x-coordinate of center. @default 0 */
@@ -223,10 +253,25 @@ interface SectorOwnProps {
   startAngle?: number;
   /** The end angle of the sector. @default 0 */
   endAngle?: number;
-  /** The radius of corners. @default 0 */
+  /**
+   * The radius of corners.
+   * If the sector is too narrow to fit the corners, they shrink to the largest radius that fits,
+   * unless `forceCornerRadius` is set.
+   * @default 0
+   */
   cornerRadius?: number;
-  /** Whether force to render round corner when the angle of sector is very small. @default false */
+  /**
+   * When true, a sector that is too narrow to fit its corners renders as a circle with the full cornerRadius,
+   * instead of shrinking the corners to fit.
+   * @default false
+   */
   forceCornerRadius?: boolean;
+  /**
+   * When false (default), the rounded corners are inset within the
+   * angle defined by `startAngle`/`endAngle`, keeping the sector within
+   * its nominal bounds. When true, the corners extend beyond that
+   * angle, making the sector appear visually wider at its rounded ends.
+   */
   cornerIsExternal?: boolean;
 }
 
@@ -236,10 +281,16 @@ interface SectorOwnProps {
  */
 export type SectorProps = Omit<
   CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
-  "cx" | "cy" | "class"
+  "cx" | "cy" | "class" | "fill"
 > &
   SectorOwnProps;
 
+/**
+ * Renders a sector (pie-slice or donut-segment shape) from center
+ * coordinates, inner/outer radius, and start/end angles. Used by polar
+ * components such as Pie, RadialBar, and PolarGrid, and as the radial
+ * cursor shape shown by Tooltip on polar charts.
+ */
 export const Sector = (props: SectorProps): JSX.Element => {
   const cx = (): number => props.cx ?? 0;
   const cy = (): number => props.cy ?? 0;
@@ -280,9 +331,14 @@ export const Sector = (props: SectorProps): JSX.Element => {
     });
   };
 
+  const fill = useShapeFill(() => props.fill);
   const rest = omit(props, "class");
-  const passthrough = (): Record<string, unknown> => ({
-    ...rest,
+  // Only the SVG, data and event keys of the props are read, once per change (F3).
+  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest), {
+    equals: shallowEqual,
+  });
+  const computedAttributes = (): Record<string, unknown> => ({
+    fill: fill.paint(),
     cx: cx(),
     cy: cy(),
     innerRadius: innerRadius(),
@@ -295,12 +351,15 @@ export const Sector = (props: SectorProps): JSX.Element => {
   });
 
   return (
-    <Show when={valid()}>
-      <path
-        {...svgPropertiesAndEvents(passthrough())}
-        class={["recharts-sector", props.class]}
-        d={path()}
-      />
-    </Show>
+    <>
+      {fill.renderDefinition()}
+      <Show when={valid()}>
+        <path
+          {...{ ...restAttributes(), ...svgPropertiesAndEvents(computedAttributes()) }}
+          class={["recharts-sector", props.class]}
+          d={path()}
+        />
+      </Show>
+    </>
   );
 };

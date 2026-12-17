@@ -67,7 +67,7 @@ export default function ShadcnPieLabel() {
       <CardContent class="flex-1 pb-0">
         <ChartContainer
           config={chartConfig}
-          class="mx-auto aspect-square max-h-[250px] pb-0 [&_.recharts-pie-label-text]:fill-foreground"
+          class="mx-auto aspect-square max-h-[250px] pb-0 [&_.recharts-pie-label-text]:fill-foreground!"
         >
           <PieChart>
             <ChartTooltip

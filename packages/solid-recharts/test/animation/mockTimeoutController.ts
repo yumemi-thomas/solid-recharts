@@ -77,6 +77,17 @@ export class MockTimeoutController implements TimeoutController {
     callback(now);
   }
 
+  /** Like {@link triggerNextTimeout}, but runs the callback before it returns. */
+  triggerNextTimeoutSync(now: number): void {
+    const next = this.timeouts.shift();
+    if (next == null) {
+      return;
+    }
+    const { callback } = next;
+    this.removeTimeout(callback);
+    callback(now);
+  }
+
   /**
    * Flushes all registered timeouts by triggering them in the order they were registered.
    * This simulates the passage of time until all timeouts are executed.

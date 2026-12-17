@@ -4,6 +4,9 @@
   // `process.env.NODE_ENV` (Vite define-replaces it) and so needs the same ambient
   // types the library's own tsconfig declares. "vite/client": `import.meta.env` for
   // the dev-only diagnostics bridge in main.tsx. No test globals.
-  "compilerOptions": { "types": ["node", "vite/client"] },
+  "compilerOptions": {
+    "types": ["node", "vite/client"],
+    "paths": { "solid-recharts": ["../../packages/solid-recharts/src/index.ts"] }
+  },
   "include": ["src"]
 }

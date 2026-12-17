@@ -66,13 +66,7 @@ describe("Radar with strong typing", () => {
 });
 
 describe("Radar event handlers", () => {
-  it("should allow calling getRelativeCoordinate with the type provided by the Solid event handler", () => {
-    /*
-     * SOLID DEVIATION: handlers are single-arg DOM handlers `(e) => ...`, not the
-     * reference's props-first `(data: InternalRadarProps, e) => ...` 2-arg form (there
-     * is no `InternalRadarProps` type and no props-first handler arity in the port).
-     * The (SVG) event arg is accepted by getRelativeCoordinate.
-     */
+  it("should allow calling getRelativeCoordinate with the type provided by Recharts event handler", () => {
     render(() => (
       <RadarChart width={100} height={100}>
         <Radar
@@ -90,7 +84,7 @@ describe("Radar event handlers", () => {
           onMouseMove={(e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseLeave={(e) => {
+          onMouseLeave={(_props, e) => {
             getRelativeCoordinate(e);
           }}
           onMouseOver={(e) => {
@@ -99,7 +93,7 @@ describe("Radar event handlers", () => {
           onMouseOut={(e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseEnter={(e) => {
+          onMouseEnter={(_props, e) => {
             getRelativeCoordinate(e);
           }}
           onTouchStart={(e) => {

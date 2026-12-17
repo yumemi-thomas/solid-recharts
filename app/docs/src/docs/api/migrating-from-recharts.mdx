@@ -45,9 +45,12 @@ the `width` / `height` props:
 
 A string length — `style={{ width: "600px" }}`, `style={{ width: "50%" }}`, or a percentage
 `width` / `height` prop — is **measured from the DOM** when the chart mounts. Until the browser has
-laid the wrapper out, and when the chart is rendered on the server, it has no size and draws no SVG
-(recharts reads a numeric `style` dimension directly). Use numeric `width` / `height` where a
-server-rendered or first-paint chart matters, or `ResponsiveContainer` to follow the parent.
+laid the wrapper out, it has no size and draws no SVG (recharts reads a numeric `style` dimension
+directly). Use numeric `width` / `height` where the first paint matters, or `ResponsiveContainer` to
+follow the parent.
+
+On the server, no chart draws SVG, whatever its size: the server output is the empty wrapper, as in
+recharts, which reports the chart size from an effect.
 
 Where a dimension is set both ways, `style.width` / `style.height` win in the wrapper's CSS, as in
 recharts, and the chart is drawn at the size of the `width` / `height` props.
@@ -63,11 +66,42 @@ return, not in early returns.
 <Bar dataKey="uv" shape={(props) => <Rectangle {...props} radius={[6, 6, 0, 0]} />} />
 ```
 
+## Styling chart text with CSS
+
+Since recharts 3.11, two things changed for stylesheets that color chart text:
+
+- Axis tick labels live in their own group: select `.recharts-cartesian-axis-tick-label text` instead of
+  `.recharts-cartesian-axis-tick text`.
+- Text carries its color as an inline style, so a stylesheet rule needs `!important` (with Tailwind:
+  `fill-foreground!`). The `fill` prop and a [theme](/docs/theming) work without it.
+
+```css
+.recharts-cartesian-axis-tick-label text {
+  fill: var(--muted) !important;
+}
+```
+
+## Behaviour differences
+
+A few recharts behaviours are bugs or React casts that this port does not copy:
+
+- **Synced Brush.** When a chart's range changes through `syncId`, its `<Brush>` travellers move to the new
+  range. recharts leaves them where they were, so the Brush shows a range the chart no longer has and the
+  next keyboard step starts from the old one.
+- **`class` on a polar axis.** recharts spreads the axis props after its own class names, so a `className`
+  on `<PolarAngleAxis>` or `<PolarRadiusAxis>` also replaces the class of its axis line and tick lines
+  (`recharts-polar-angle-axis-line`, `recharts-polar-angle-axis-tick-line` and their radius
+  counterparts). Here a `class` goes on the axis group, as in recharts, and the lines keep their own
+  class names.
+- **`useActiveTooltipDataPoints`.** recharts types the points with a type parameter it does not check
+  (`useActiveTooltipDataPoints<Row>()`). Pass a type guard instead: `useActiveTooltipDataPoints(isRow)`
+  returns the points that are rows. Without one, the points are `unknown`.
+
 ## Not ported
 
-- `Customized` component (use a plain child component instead)
-- React-specific escape hatches (`React.cloneElement` patterns)
-- Treemap animation (deferred)
+- React-specific escape hatches: a React element passed as `content`, `label`, `shape`, `dot`, `tick` and
+  similar props is cloned with extra props in recharts (`React.cloneElement`). Pass a function instead; it
+  receives the same props.
 
 ## See also
 

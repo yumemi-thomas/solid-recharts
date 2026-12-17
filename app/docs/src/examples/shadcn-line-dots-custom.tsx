@@ -91,7 +91,7 @@ export default function ShadcnLineDotsCustom() {
                       width={r}
                       height={r}
                       viewBox="0 0 24 24"
-                      fill="hsl(var(--background))"
+                      fill="hsl(var(--color-background))"
                       stroke="var(--color-desktop)"
                       stroke-width="2"
                       stroke-linecap="round"

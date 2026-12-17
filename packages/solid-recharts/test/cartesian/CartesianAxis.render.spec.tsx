@@ -29,13 +29,17 @@ describe("<XAxis>/<YAxis> rendering", () => {
 
     // X axis: one tick label per category, in order.
     const xLabels = [
-      ...container.querySelectorAll(".recharts-xAxis .recharts-cartesian-axis-tick-value"),
+      ...container.querySelectorAll(
+        ".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+      ),
     ].map((n) => n.textContent);
     expect(xLabels).toEqual(["Page A", "Page B", "Page C", "Page D", "Page E", "Page F"]);
 
     // Y axis: numeric tick labels spanning the uv domain (0 … 400 nice ticks).
     const yLabels = [
-      ...container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value"),
+      ...container.querySelectorAll(
+        ".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+      ),
     ].map((n) => n.textContent);
     expect(yLabels.length).toBeGreaterThan(0);
     expect(yLabels).toContain("0");
@@ -44,7 +48,8 @@ describe("<XAxis>/<YAxis> rendering", () => {
     // Axis line + tick lines render.
     expect(container.querySelectorAll(".recharts-cartesian-axis-line").length).toBe(2);
     expect(
-      container.querySelectorAll(".recharts-xAxis .recharts-cartesian-axis-tick-line").length,
+      container.querySelectorAll(".recharts-xAxis-tick-lines .recharts-cartesian-axis-tick-line")
+        .length,
     ).toBe(6);
   });
 });

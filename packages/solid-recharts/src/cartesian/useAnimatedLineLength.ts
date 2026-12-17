@@ -1,4 +1,4 @@
-// Ported from recharts 3.9.0 src/cartesian/useAnimatedLineLength.ts.
+// Ported from recharts 3.11.3 src/cartesian/useAnimatedLineLength.ts.
 //
 // Solid 2.0 deviation: React `useRef` + `useCallback` exist to survive re-renders
 // and keep a stable callback identity. A Solid component body runs ONCE, so the
@@ -71,7 +71,8 @@ export function useAnimatedLineLength(): AnimatedLineLength {
 
     if (animationElapsedTime > 0 && totalLength > 0) {
       maxAnimatedLength = Math.max(maxAnimatedLength, visibleLength);
-      if (visibleLength >= totalLength) {
+      // visibleLength is rounded to 4 decimals and getTotalLength() is not: the final frame is always full.
+      if (animationElapsedTime >= 1 || visibleLength >= totalLength) {
         reachedFull = true;
         return null;
       }

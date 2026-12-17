@@ -1,6 +1,7 @@
 // Ported from recharts 3.8.1 (allowlist is framework-agnostic data).
 // recharts uses Record<PropertyKey, any> + an `as` cast; here: unknown + allowlist Set + Partial<T> return (no assertions).
-export const SVGElementPropKeys = [
+// Renamed props are also accepted. Keep their names in the rename map only.
+const unchangedSvgKeys = [
   "aria-activedescendant",
   "aria-atomic",
   "aria-autocomplete",
@@ -47,7 +48,6 @@ export const SVGElementPropKeys = [
   "aria-valuemin",
   "aria-valuenow",
   "aria-valuetext",
-  "className",
   "color",
   "height",
   "id",
@@ -63,37 +63,25 @@ export const SVGElementPropKeys = [
   "target",
   "width",
   "role",
-  "tabIndex",
-  "accentHeight",
   "accumulate",
   "additive",
-  "alignmentBaseline",
   "allowReorder",
   "alphabetic",
   "amplitude",
-  "arabicForm",
   "ascent",
   "attributeName",
   "attributeType",
   "autoReverse",
   "azimuth",
   "baseFrequency",
-  "baselineShift",
   "baseProfile",
   "bbox",
   "begin",
   "bias",
   "by",
   "calcMode",
-  "capHeight",
   "clip",
-  "clipPath",
   "clipPathUnits",
-  "clipRule",
-  "colorInterpolation",
-  "colorInterpolationFilters",
-  "colorProfile",
-  "colorRendering",
   "contentScriptType",
   "contentStyleType",
   "cursor",
@@ -106,50 +94,31 @@ export const SVGElementPropKeys = [
   "direction",
   "display",
   "divisor",
-  "dominantBaseline",
   "dur",
   "dx",
   "dy",
   "edgeMode",
   "elevation",
-  "enableBackground",
   "end",
   "exponent",
   "externalResourcesRequired",
   "fill",
-  "fillOpacity",
-  "fillRule",
   "filter",
   "filterRes",
   "filterUnits",
-  "floodColor",
-  "floodOpacity",
   "focusable",
-  "fontFamily",
-  "fontSize",
-  "fontSizeAdjust",
-  "fontStretch",
-  "fontStyle",
-  "fontVariant",
-  "fontWeight",
   "format",
   "from",
   "fx",
   "fy",
   "g1",
   "g2",
-  "glyphName",
-  "glyphOrientationHorizontal",
-  "glyphOrientationVertical",
   "glyphRef",
   "gradientTransform",
   "gradientUnits",
   "hanging",
-  "horizAdvX",
-  "horizOriginX",
   "href",
   "ideographic",
-  "imageRendering",
   "in2",
   "in",
   "intercept",
@@ -165,14 +134,9 @@ export const SVGElementPropKeys = [
   "keySplines",
   "keyTimes",
   "lengthAdjust",
-  "letterSpacing",
-  "lightingColor",
   "limitingConeAngle",
   "local",
-  "markerEnd",
   "markerHeight",
-  "markerMid",
-  "markerStart",
   "markerUnits",
   "markerWidth",
   "mask",
@@ -189,15 +153,10 @@ export const SVGElementPropKeys = [
   "orientation",
   "origin",
   "overflow",
-  "overlinePosition",
-  "overlineThickness",
-  "paintOrder",
-  "panose1",
   "pathLength",
   "patternContentUnits",
   "patternTransform",
   "patternUnits",
-  "pointerEvents",
   "pointsAtX",
   "pointsAtY",
   "pointsAtZ",
@@ -208,7 +167,6 @@ export const SVGElementPropKeys = [
   "radius",
   "refX",
   "refY",
-  "renderingIntent",
   "repeatCount",
   "repeatDur",
   "requiredExtensions",
@@ -219,7 +177,6 @@ export const SVGElementPropKeys = [
   "rx",
   "ry",
   "seed",
-  "shapeRendering",
   "slope",
   "spacing",
   "specularConstant",
@@ -231,67 +188,28 @@ export const SVGElementPropKeys = [
   "stemh",
   "stemv",
   "stitchTiles",
-  "stopColor",
-  "stopOpacity",
-  "strikethroughPosition",
-  "strikethroughThickness",
   "string",
   "stroke",
-  "strokeDasharray",
-  "strokeDashoffset",
-  "strokeLinecap",
-  "strokeLinejoin",
-  "strokeMiterlimit",
-  "strokeOpacity",
-  "strokeWidth",
   "surfaceScale",
   "systemLanguage",
   "tableValues",
   "targetX",
   "targetY",
-  "textAnchor",
-  "textDecoration",
   "textLength",
-  "textRendering",
   "to",
   "transform",
   "u1",
   "u2",
-  "underlinePosition",
-  "underlineThickness",
   "unicode",
-  "unicodeBidi",
-  "unicodeRange",
-  "unitsPerEm",
-  "vAlphabetic",
   "values",
-  "vectorEffect",
   "version",
-  "vertAdvY",
-  "vertOriginX",
-  "vertOriginY",
-  "vHanging",
-  "vIdeographic",
   "viewTarget",
   "visibility",
-  "vMathematical",
   "widths",
-  "wordSpacing",
-  "writingMode",
   "x1",
   "x2",
   "x",
   "xChannelSelector",
-  "xHeight",
-  "xlinkActuate",
-  "xlinkArcrole",
-  "xlinkHref",
-  "xlinkRole",
-  "xlinkShow",
-  "xlinkTitle",
-  "xlinkType",
-  "xmlBase",
-  "xmlLang",
   "xmlns",
   "xmlnsXlink",
   "xmlSpace",
@@ -306,7 +224,7 @@ export const SVGElementPropKeys = [
   "angle",
 ] as const;
 
-export type SVGElementPropKeysType = (typeof SVGElementPropKeys)[number];
+export type SVGElementPropKeysType = (typeof unchangedSvgKeys)[number] | SvgCamelRenameKey;
 export type DataAttributeKeyType = `data-${string}`;
 
 export function isDataAttribute(key: string): key is DataAttributeKeyType {
@@ -320,81 +238,88 @@ export function isDataAttribute(key: string): key is DataAttributeKeyType {
 // This map renames just those keys on the way out. Genuinely-camelCase SVG
 // attributes (viewBox, gradientTransform, attributeName, clipPathUnits, …) are
 // intentionally ABSENT here and pass through unchanged.
-export const SVG_ATTRIBUTE_RENAMES = {
+//
+// Most of these props have their kebab-case spelling as attribute (`strokeWidth` → `stroke-width`): the map is
+// built from their names, which is smaller than writing every attribute out.
+const KEBAB_CASE_SVG_PROPS = [
+  "accentHeight",
+  "alignmentBaseline",
+  "arabicForm",
+  "baselineShift",
+  "capHeight",
+  "clipPath",
+  "clipRule",
+  "colorInterpolation",
+  "colorInterpolationFilters",
+  "colorProfile",
+  "colorRendering",
+  "dominantBaseline",
+  "enableBackground",
+  "fillOpacity",
+  "fillRule",
+  "floodColor",
+  "floodOpacity",
+  "fontFamily",
+  "fontSize",
+  "fontSizeAdjust",
+  "fontStretch",
+  "fontStyle",
+  "fontVariant",
+  "fontWeight",
+  "glyphName",
+  "glyphOrientationHorizontal",
+  "glyphOrientationVertical",
+  "horizAdvX",
+  "horizOriginX",
+  "imageRendering",
+  "letterSpacing",
+  "lightingColor",
+  "markerEnd",
+  "markerMid",
+  "markerStart",
+  "overlinePosition",
+  "overlineThickness",
+  "paintOrder",
+  "pointerEvents",
+  "renderingIntent",
+  "shapeRendering",
+  "stopColor",
+  "stopOpacity",
+  "strikethroughPosition",
+  "strikethroughThickness",
+  "strokeDasharray",
+  "strokeDashoffset",
+  "strokeLinecap",
+  "strokeLinejoin",
+  "strokeMiterlimit",
+  "strokeOpacity",
+  "strokeWidth",
+  "textAnchor",
+  "textDecoration",
+  "textRendering",
+  "underlinePosition",
+  "underlineThickness",
+  "unicodeBidi",
+  "unicodeRange",
+  "unitsPerEm",
+  "vAlphabetic",
+  "vHanging",
+  "vIdeographic",
+  "vMathematical",
+  "vectorEffect",
+  "vertAdvY",
+  "vertOriginX",
+  "vertOriginY",
+  "wordSpacing",
+  "writingMode",
+  "xHeight",
+] as const;
+
+/** The other renames. */
+const OTHER_SVG_RENAMES = {
   className: "class",
   tabIndex: "tabindex",
-  accentHeight: "accent-height",
-  alignmentBaseline: "alignment-baseline",
-  arabicForm: "arabic-form",
-  baselineShift: "baseline-shift",
-  capHeight: "cap-height",
-  clipPath: "clip-path",
-  clipRule: "clip-rule",
-  colorInterpolation: "color-interpolation",
-  colorInterpolationFilters: "color-interpolation-filters",
-  colorProfile: "color-profile",
-  colorRendering: "color-rendering",
-  dominantBaseline: "dominant-baseline",
-  enableBackground: "enable-background",
-  fillOpacity: "fill-opacity",
-  fillRule: "fill-rule",
-  floodColor: "flood-color",
-  floodOpacity: "flood-opacity",
-  fontFamily: "font-family",
-  fontSize: "font-size",
-  fontSizeAdjust: "font-size-adjust",
-  fontStretch: "font-stretch",
-  fontStyle: "font-style",
-  fontVariant: "font-variant",
-  fontWeight: "font-weight",
-  glyphName: "glyph-name",
-  glyphOrientationHorizontal: "glyph-orientation-horizontal",
-  glyphOrientationVertical: "glyph-orientation-vertical",
-  horizAdvX: "horiz-adv-x",
-  horizOriginX: "horiz-origin-x",
-  imageRendering: "image-rendering",
-  letterSpacing: "letter-spacing",
-  lightingColor: "lighting-color",
-  markerEnd: "marker-end",
-  markerMid: "marker-mid",
-  markerStart: "marker-start",
-  overlinePosition: "overline-position",
-  overlineThickness: "overline-thickness",
-  paintOrder: "paint-order",
   panose1: "panose-1",
-  pointerEvents: "pointer-events",
-  renderingIntent: "rendering-intent",
-  shapeRendering: "shape-rendering",
-  stopColor: "stop-color",
-  stopOpacity: "stop-opacity",
-  strikethroughPosition: "strikethrough-position",
-  strikethroughThickness: "strikethrough-thickness",
-  strokeDasharray: "stroke-dasharray",
-  strokeDashoffset: "stroke-dashoffset",
-  strokeLinecap: "stroke-linecap",
-  strokeLinejoin: "stroke-linejoin",
-  strokeMiterlimit: "stroke-miterlimit",
-  strokeOpacity: "stroke-opacity",
-  strokeWidth: "stroke-width",
-  textAnchor: "text-anchor",
-  textDecoration: "text-decoration",
-  textRendering: "text-rendering",
-  underlinePosition: "underline-position",
-  underlineThickness: "underline-thickness",
-  unicodeBidi: "unicode-bidi",
-  unicodeRange: "unicode-range",
-  unitsPerEm: "units-per-em",
-  vAlphabetic: "v-alphabetic",
-  vHanging: "v-hanging",
-  vIdeographic: "v-ideographic",
-  vMathematical: "v-mathematical",
-  vectorEffect: "vector-effect",
-  vertAdvY: "vert-adv-y",
-  vertOriginX: "vert-origin-x",
-  vertOriginY: "vert-origin-y",
-  wordSpacing: "word-spacing",
-  writingMode: "writing-mode",
-  xHeight: "x-height",
   xlinkActuate: "xlink:actuate",
   xlinkArcrole: "xlink:arcrole",
   xlinkHref: "xlink:href",
@@ -406,13 +331,26 @@ export const SVG_ATTRIBUTE_RENAMES = {
   xmlLang: "xml:lang",
 } as const satisfies Readonly<Record<string, string>>;
 
-// Widened view for string-keyed lookup (the literal type above has no index signature).
-const SVG_ATTRIBUTE_RENAMES_LOOKUP: Readonly<Record<string, string>> = SVG_ATTRIBUTE_RENAMES;
+/** `strokeWidth` → `stroke-width`. */
+type KebabCase<S extends string> = S extends `${infer Head}${infer Tail}`
+  ? `${Head extends Lowercase<Head> ? Head : `-${Lowercase<Head>}`}${KebabCase<Tail>}`
+  : S;
 
+const kebabCase = (key: string): string =>
+  key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
+const SVG_ATTRIBUTE_RENAMES: ReadonlyMap<string, string> = new Map<string, string>([
+  ...KEBAB_CASE_SVG_PROPS.map((key): [string, string] => [key, kebabCase(key)]),
+  ...Object.entries(OTHER_SVG_RENAMES),
+]);
+
+type KebabCaseSvgProp = (typeof KEBAB_CASE_SVG_PROPS)[number];
 /** The camelCase prop names that rename to a different DOM attribute name. */
-type SvgCamelRenameKey = keyof typeof SVG_ATTRIBUTE_RENAMES;
+type SvgCamelRenameKey = KebabCaseSvgProp | keyof typeof OTHER_SVG_RENAMES;
 /** The kebab/namespaced DOM attribute names produced by the rename map. */
-export type SvgKebabRenameTarget = (typeof SVG_ATTRIBUTE_RENAMES)[SvgCamelRenameKey];
+export type SvgKebabRenameTarget =
+  | KebabCase<KebabCaseSvgProp>
+  | (typeof OTHER_SVG_RENAMES)[keyof typeof OTHER_SVG_RENAMES];
 
 /**
  * SINGLE-CONVENTION PUBLIC SURFACE: every SVG passthrough prop has exactly ONE
@@ -445,14 +383,17 @@ export type CamelSvgProps<Base> = WithoutDataAttributeIndex<
 
 /** The DOM attribute name for a (possibly camelCase) SVG prop key. */
 export function toSvgAttributeName(key: string): string {
-  return SVG_ATTRIBUTE_RENAMES_LOOKUP[key] ?? key;
+  return SVG_ATTRIBUTE_RENAMES.get(key) ?? key;
 }
 
 // Recognize ONLY the camelCase allowlist keys (single convention — recharts
 // `filterProps` parity). Kebab DOM names are an OUTPUT format (see
 // toSvgAttributeName), never an input convention; `aria-*` entries in the
 // allowlist are canonically kebab in recharts and Solid alike and stay as-is.
-const SVG_KEY_SET: ReadonlySet<string> = new Set(SVGElementPropKeys);
+const SVG_KEY_SET: ReadonlySet<string> = new Set([
+  ...unchangedSvgKeys,
+  ...SVG_ATTRIBUTE_RENAMES.keys(),
+]);
 
 export function isSvgElementPropKey(key: string): boolean {
   return SVG_KEY_SET.has(key);
@@ -495,6 +436,18 @@ export function svgPropertiesNoEventsKeepCase(
     }
   }
   return result;
+}
+
+/**
+ * Picks the SVG properties off component props, with camelCase keys.
+ * Reads only those: copying the props first would read `children`, and create them again.
+ */
+export function pickSvgPropertiesKeepCase(props: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.keys(props)
+      .filter((key) => isSvgElementPropKey(key) || isDataAttribute(key))
+      .map((key): [string, unknown] => [key, Reflect.get(props, key)]),
+  );
 }
 
 /** Keep-case twin of {@link svgPropertiesNoEventsFromUnknown}. */

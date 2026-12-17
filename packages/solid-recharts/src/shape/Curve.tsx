@@ -2,8 +2,7 @@
  * @fileOverview Curve
  *
  * Ported from recharts 3.8.1 src/shape/Curve.tsx (commit 7a23854).
- * Pure `getPath`/`getCurveFactory` helpers copied verbatim (modulo type
- * adjustments). Solid deviations:
+ * Solid deviations:
  *   - `className` → `class` (Omit the wide SVG `class`); `clsx` → `class={[...]}`.
  *   - `resolveDefaultProps` → `merge()` defaults via per-prop `?? default`.
  *   - `React.forwardRef` → `ref?: SVGPathElement | ((el: SVGPathElement) => void)`.
@@ -11,23 +10,23 @@
  *   - `useChartLayout()` returns `Accessor<LayoutType | undefined>` in Solid.
  *   - `svgPropertiesNoEvents(props)` (attributes) + `adaptEventHandlers(props)`
  *     (events, rewrapped props-first) — same split as recharts Curve.
- *   - `noUncheckedIndexedAccess`: `baseLine[index]` is `NullableCoordinate | undefined`
- *     but the `base?:` field in `NullableAreaPoint` already accepts `undefined`.
- *   - Two `@ts-expect-error` from recharts kept: d3's `defined()` changes the
+ *   - Pair area coordinates by index to avoid copying every point.
+ *   - One `@ts-expect-error` from recharts kept: d3's `defined()` changes the
  *     generic type internally but its typings don't reflect that.
  */
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { useShapeFill } from "../fill/fillDefinitions";
+import type { Area as D3AreaCurve, CurveFactory, Line as D3LineCurve } from "d3-shape";
 import {
   area as shapeArea,
-  type Area as D3AreaCurve,
   curveBasis,
   curveBasisClosed,
   curveBasisOpen,
   curveBumpX,
   curveBumpY,
-  type CurveFactory,
   curveLinear,
   curveLinearClosed,
   curveMonotoneX,
@@ -37,14 +36,18 @@ import {
   curveStepAfter,
   curveStepBefore,
   line as shapeLine,
-  type Line as D3LineCurve,
-} from "d3-shape";
+} from "../vendor/d3-shape";
 import { isNumber, upperFirst } from "../util/DataUtils";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
 import { adaptEventHandlers } from "../util/adaptEventHandlers";
 import { useChartLayout } from "../context/chartLayoutContext";
-import type { Coordinate, LayoutType, NullableCoordinate } from "../util/types";
+import type {
+  AttributesWithProps,
+  Coordinate,
+  LayoutType,
+  NullableCoordinate,
+} from "../util/types";
 
 // ---------------------------------------------------------------------------
 // Curve factory lookup
@@ -96,14 +99,8 @@ export type CurveType =
  */
 export type BaseLineType = number | ReadonlyArray<NullableCoordinate>;
 
-type AreaPoint = Coordinate & { base: Coordinate };
-type NullableAreaPoint = NullableCoordinate & { base?: NullableCoordinate };
-
 const defined = (p: NullableCoordinate): p is Coordinate =>
   isWellBehavedNumber(p.x) && isWellBehavedNumber(p.y);
-
-const areaDefined = (d: NullableAreaPoint): d is AreaPoint =>
-  d.base != null && defined(d.base) && defined(d);
 
 const getX = (p: Coordinate): number => p.x;
 const getY = (p: Coordinate): number => p.y;
@@ -147,60 +144,41 @@ export const getPath = ({
   connectNulls = defaultCurveProps.connectNulls,
 }: GetPathProps): string | null => {
   const curveFactory = getCurveFactory(type, layout);
+
+  // Preserve the original point/baseline pairing even when connecting gaps.
+  // D3 invokes coordinate accessors only for defined pairs. Passing indices
+  // avoids copying the payload and other fields of every point on each frame.
+  if (typeof baseLine === "object" && baseLine != null) {
+    const valid = (i: number): boolean => {
+      const point = points[i];
+      const base = baseLine[i];
+      return point != null && base != null && defined(base) && defined(point);
+    };
+    const indices: number[] = [];
+    for (let i = 0; i < points.length; i++) {
+      if (connectNulls === false || valid(i)) indices.push(i);
+    }
+    const area = shapeArea<number>().curve(curveFactory);
+    if (connectNulls === false) area.defined(valid);
+    const x = (i: number): number => points[i]?.x ?? 0;
+    const y = (i: number): number => points[i]?.y ?? 0;
+    if (layout === "vertical") {
+      area
+        .y(y)
+        .x1(x)
+        .x0((i) => baseLine[i]?.x ?? 0);
+    } else {
+      area
+        .x(x)
+        .y1(y)
+        .y0((i) => baseLine[i]?.y ?? 0);
+    }
+    return area(indices);
+  }
+
   const formatPoints: ReadonlyArray<NullableCoordinate> = connectNulls
     ? points.filter(defined)
     : points;
-
-  // When dealing with an area chart (where `baseLine` is an array),
-  // we need to pair points with their corresponding `baseLine` points first.
-  // This is to ensure that we filter points and their baseline counterparts together,
-  // preventing errors from mismatched array lengths and ensuring `defined` checks both.
-  // Narrow to the array form by EXCLUDING number/nullish rather than
-  // `Array.isArray` — the latter widens a ReadonlyArray to `any[]` (a TS
-  // limitation), which would make `baseLine[index]` an unsafe `any`. After this
-  // guard, baseLine is `ReadonlyArray<NullableCoordinate>`.
-  if (typeof baseLine !== "number" && baseLine != null) {
-    let lineFunction: D3AreaCurve<AreaPoint>;
-
-    // noUncheckedIndexedAccess: baseLine[index] is NullableCoordinate | undefined,
-    // which is compatible with `base?: NullableCoordinate` in NullableAreaPoint.
-    const areaPoints: ReadonlyArray<NullableAreaPoint> = points.map((entry, index) => ({
-      ...entry,
-      base: baseLine[index],
-    }));
-
-    if (layout === "vertical") {
-      lineFunction = shapeArea<AreaPoint>()
-        .y(getY)
-        .x1(getX)
-        .x0((d) => d.base.x);
-    } else {
-      lineFunction = shapeArea<AreaPoint>()
-        .x(getX)
-        .y1(getY)
-        .y0((d) => d.base.y);
-    }
-    /*
-     * What happens here is that the `.defined()` call will make it so that this function can accept
-     * nullable points, and internally it will filter them out and skip when generating the path.
-     * So on the input it accepts NullableCoordinate, but it never calls getX/getY on null points because of the defined() filter.
-     *
-     * The d3 type definition has only one generic so it doesn't allow to describe this properly.
-     * However. d3 types are mutable, but we can pretend that they are not, and we can pretend
-     * that calling defined() returns a new function with a different generic type.
-     */
-    // @ts-expect-error the defined call changes the generic type internally but d3 types don't reflect that
-    const nullableLineFunction: D3AreaCurve<NullableAreaPoint> = lineFunction
-      .defined(areaDefined)
-      .curve(curveFactory);
-
-    const finalPoints: ReadonlyArray<NullableAreaPoint> = connectNulls
-      ? areaPoints.filter(areaDefined)
-      : areaPoints;
-
-    return nullableLineFunction(finalPoints);
-  }
-
   let lineFunction: D3LineCurve<Coordinate> | D3AreaCurve<Coordinate>;
   if (layout === "vertical" && isNumber(baseLine)) {
     lineFunction = shapeArea<Coordinate>().y(getY).x1(getX).x0(baseLine);
@@ -223,6 +201,15 @@ export const getPath = ({
 // ---------------------------------------------------------------------------
 
 interface CurveOwnProps {
+  /**
+   * The fill of the curve. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * Set the `color` of the fill object: there is no theme color to fall back to.
+   *
+   * @since 3.11
+   * @example <Curve fill={{ color: "blue", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
   class?: string;
   /**
    * The interpolation type of curve. Allows custom interpolation function.
@@ -253,6 +240,9 @@ interface CurveOwnProps {
    */
   connectNulls?: boolean;
   path?: string;
+  /** The size of the plot area, when the curve is drawn by a Line or an Area. */
+  width?: number;
+  height?: number;
   /**
    * Ref callback or element ref for the underlying <path> element.
    * (Replaces React's `pathRef: Ref<SVGPathElement>`.)
@@ -267,7 +257,13 @@ interface CurveOwnProps {
   strokeDasharray?: string | number;
 }
 
-export type CurveProps = Omit<CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>, "class"> &
+type CurveSvgProps = Omit<CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>, "class" | "fill">;
+
+/** Event handlers are called with the props of the curve, then the event. */
+export type CurveProps = AttributesWithProps<
+  CurveSvgProps,
+  Omit<CurveSvgProps, `on${string}`> & CurveOwnProps
+> &
   CurveOwnProps;
 
 // ---------------------------------------------------------------------------
@@ -313,7 +309,11 @@ export const Curve = (props: CurveProps): JSX.Element => {
     "path",
     "pathRef",
   );
-  const others = (): Record<string, unknown> => ({ ...rest });
+  const fill = useShapeFill(() => props.fill);
+  const others = (): Record<string, unknown> => ({ ...rest, fill: fill.paint() });
+  // Handlers get the `fill` that the curve paints with, never a fill object.
+  const handlerProps = (): object =>
+    typeof props.fill === "object" ? { ...props, fill: fill.paint() } : props;
 
   // recharts Curve spreads `svgPropertiesNoEvents(props)` for attributes and
   // `adaptEventHandlers(props)` for events — the latter rewraps each handler to be
@@ -321,14 +321,17 @@ export const Curve = (props: CurveProps): JSX.Element => {
   // from `others()` (the manual omit), events from the FULL props so handlers
   // receive the complete curve props as recharts does (Line.spec relies on this).
   return (
-    <Show when={hasPoints() || hasPath()}>
-      <path
-        {...svgPropertiesNoEvents(others())}
-        {...(adaptEventHandlers(props) ?? {})}
-        class={["recharts-curve", props.class]}
-        d={dAttr()}
-        ref={props.pathRef}
-      />
-    </Show>
+    <>
+      {fill.renderDefinition()}
+      <Show when={hasPoints() || hasPath()}>
+        <path
+          {...svgPropertiesNoEvents(others())}
+          {...(adaptEventHandlers(handlerProps()) ?? {})}
+          class={["recharts-curve", props.class]}
+          d={dAttr()}
+          ref={props.pathRef}
+        />
+      </Show>
+    </>
   );
 };

@@ -9,7 +9,7 @@ import { chromium } from "@playwright/test";
 const here = dirname(fileURLToPath(import.meta.url));
 // Only the -app builds are self-contained (the -lib builds externalize the
 // framework, so they can't run standalone).
-const targets = ["solid-charts-app", "react-charts-app", "solid-line-app", "react-line-app"];
+const targets = ["solid-charts-app", "react-charts-app", "solid-line-app", "react-line-app", "solid-bar-app", "react-bar-app"];
 
 const browser = await chromium.launch();
 let failed = false;

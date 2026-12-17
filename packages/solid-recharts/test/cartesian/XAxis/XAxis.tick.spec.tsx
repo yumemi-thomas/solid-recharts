@@ -94,10 +94,9 @@ describe("XAxis tick", () => {
       </BarChart>
     ));
 
-    // For a single data point, unless barSize is given, the bar will have no width and thus not be rendered.
-    // This test merely confirms this known limitation.
+    // For a single data point without barSize, the bar fills the axis span.
     const bar = container.querySelector(".recharts-rectangle");
-    expect(bar).not.toBeInTheDocument();
+    expect(bar).toBeInTheDocument();
 
     expectXAxisTicks(container, [
       {
@@ -128,10 +127,8 @@ describe("XAxis tick", () => {
   });
 
   describe("custom tick components", () => {
-    // SKIP — PERMANENT N/A: element-form tick (`tick={<CustomTick />}`). Solid JSX
-    // evaluates eagerly to DOM; there is no cloneElement to re-invoke the element
-    // with per-tick props. The function-form equivalents below are live.
-    it.skip("should pass object padding to custom tick component", () => {
+    // recharts passes these ticks as elements; Solid has the function form only.
+    it("should pass object padding to custom tick component", () => {
       const expectedPadding = { left: 20, right: 30 };
       expect.assertions(6);
 
@@ -142,14 +139,13 @@ describe("XAxis tick", () => {
 
       render(() => (
         <LineChart width={400} height={400} data={lineData}>
-          <XAxis padding={expectedPadding} tick={<CustomXAxisTick />} />
+          <XAxis padding={expectedPadding} tick={CustomXAxisTick} />
           <Line type="monotone" dataKey="uv" stroke="#ff7300" />
         </LineChart>
       ));
     });
 
-    // SKIP — PERMANENT N/A: element-form tick (see above).
-    it.skip("should pass string padding to custom tick component", () => {
+    it("should pass string padding to custom tick component", () => {
       const expectedPadding = "gap";
       expect.assertions(6);
 
@@ -160,23 +156,18 @@ describe("XAxis tick", () => {
 
       render(() => (
         <LineChart width={400} height={400} data={lineData}>
-          <XAxis padding={expectedPadding} tick={<CustomXAxisTick />} />
+          <XAxis padding={expectedPadding} tick={CustomXAxisTick} />
           <Line type="monotone" dataKey="uv" stroke="#ff7300" />
         </LineChart>
       ));
     });
 
-    // Deviation from the verbatim spec: recharts invokes the tick renderer once
-    // per tick (6×); Solid renders an extra provisional pass before the axis
-    // offset settles (12×, see the TextProps case below), so the per-call
-    // `expect.assertions(6)` count is replaced by collect-and-assert-every —
-    // the padding VALUE is asserted on every invocation, both passes.
     it("should pass padding to function-based custom tick", () => {
       const expectedPadding = { left: 15, right: 25 };
-      const seenPaddings: unknown[] = [];
+      expect.assertions(6);
 
       const customTickFunction = (props: XAxisTickContentProps): JSX.Element => {
-        seenPaddings.push(untrack(() => props.padding));
+        expect(untrack(() => props.padding)).toEqual(expectedPadding);
         return <text>Function Tick</text>;
       };
 
@@ -186,13 +177,9 @@ describe("XAxis tick", () => {
           <Line type="monotone" dataKey="uv" stroke="#ff7300" />
         </LineChart>
       ));
-
-      expect(seenPaddings.length).toBeGreaterThanOrEqual(6);
-      seenPaddings.forEach((p) => expect(p).toEqual(expectedPadding));
     });
 
-    // SKIP — PERMANENT N/A: element-form tick (see above).
-    it.skip("should pass default padding when no padding is specified", () => {
+    it("should pass default padding when no padding is specified", () => {
       expect.assertions(6);
 
       const CustomXAxisTick = (props: { padding?: unknown }): JSX.Element => {
@@ -202,18 +189,12 @@ describe("XAxis tick", () => {
 
       render(() => (
         <LineChart width={400} height={400} data={lineData}>
-          <XAxis tick={<CustomXAxisTick />} />
+          <XAxis tick={CustomXAxisTick} />
           <Line type="monotone" dataKey="uv" stroke="#ff7300" />
         </LineChart>
       ));
     });
 
-    // Deviation from the verbatim spec (6 calls → 12): Solid registers axis
-    // settings in a deferred effect, so the first pass renders ticks with a
-    // provisional offset (y=8) and the settled pass re-invokes the renderer with
-    // the final geometry (y=373). recharts dispatches synchronously mid-render
-    // and only ever does the settled pass. The vendor's call 1..6 assertions are
-    // therefore checked against our settled calls 7..12 — same values.
     it("should pass all TextProps and index and payload to custom tick component", () => {
       const myCustomTick: Mock = vi.fn<(props: XAxisTickContentProps) => JSX.Element>();
 
@@ -224,8 +205,8 @@ describe("XAxis tick", () => {
         </LineChart>
       ));
 
-      expect(myCustomTick).toHaveBeenCalledTimes(12);
-      expectNthCalledWith(myCustomTick, 7, {
+      expect(myCustomTick).toHaveBeenCalledTimes(6);
+      expectNthCalledWith(myCustomTick, 1, {
         angle: 0,
         // Deviation: `class` (Solid grammar), not recharts `className`.
         class: "recharts-xAxis xAxis recharts-cartesian-axis-tick-value",
@@ -256,7 +237,7 @@ describe("XAxis tick", () => {
         y: 373,
       });
 
-      expectNthCalledWith(myCustomTick, 8, {
+      expectNthCalledWith(myCustomTick, 2, {
         angle: 0,
         // Deviation: `class` (Solid grammar), not recharts `className`.
         class: "recharts-xAxis xAxis recharts-cartesian-axis-tick-value",

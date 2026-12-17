@@ -1,13 +1,13 @@
 // Ported from recharts 3.8.1 src/chart/CategoricalChart.tsx (commit 7a23854).
 //
 // Solid deviations: `forwardRef` → `ref` prop; no destructuring (omit + props);
-// `className` → `class`. The `compact` (Brush panorama) branch is deferred. Event
-// handlers are not forwarded yet (RechartsWrapper is render-only).
-import { omit } from "solid-js";
+// `className` → `class`.
+import { omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { RootSurface } from "../container/RootSurface";
 import { RechartsWrapper } from "./RechartsWrapper";
 import { ClipPathProvider } from "../container/ClipPathProvider";
+import { ReportChartSize } from "../context/chartLayoutContext";
 import { CartesianChartProps } from "../util/types";
 import { svgPropertiesNoEventsKeepCase } from "../util/svgPropertiesNoEvents";
 
@@ -31,28 +31,44 @@ export const CategoricalChart = (props: CategoricalChartProps): JSX.Element => {
   );
   const attrs = (): Record<string, unknown> => svgPropertiesNoEventsKeepCase({ ...rest });
 
+  // The panorama within Brush, but `compact` is a public prop, so it can render outside of Brush too.
   return (
-    <RechartsWrapper
-      class={props.class}
-      style={props.style}
-      width={props.width}
-      height={props.height}
-      responsive={props.responsive ?? false}
-      onClick={props.onClick}
-      onMouseLeave={props.onMouseLeave}
-      onMouseEnter={props.onMouseEnter}
-      onMouseMove={props.onMouseMove}
-      onMouseDown={props.onMouseDown}
-      onMouseUp={props.onMouseUp}
-      onContextMenu={props.onContextMenu}
-      onDoubleClick={props.onDoubleClick}
-      onTouchStart={props.onTouchStart}
-      onTouchMove={props.onTouchMove}
-      onTouchEnd={props.onTouchEnd}
+    <Show
+      when={props.compact}
+      fallback={
+        <RechartsWrapper
+          class={props.class}
+          style={props.style}
+          width={props.width}
+          height={props.height}
+          responsive={props.responsive ?? false}
+          onClick={props.onClick}
+          onMouseLeave={props.onMouseLeave}
+          onMouseEnter={props.onMouseEnter}
+          onMouseMove={props.onMouseMove}
+          onMouseDown={props.onMouseDown}
+          onMouseUp={props.onMouseUp}
+          onContextMenu={props.onContextMenu}
+          onDoubleClick={props.onDoubleClick}
+          onTouchStart={props.onTouchStart}
+          onTouchMove={props.onTouchMove}
+          onTouchEnd={props.onTouchEnd}
+        >
+          <RootSurface
+            otherAttributes={attrs()}
+            title={props.title}
+            desc={props.desc}
+            ref={props.ref}
+          >
+            <ClipPathProvider>{props.children}</ClipPathProvider>
+          </RootSurface>
+        </RechartsWrapper>
+      }
     >
-      <RootSurface otherAttributes={attrs()} title={props.title} desc={props.desc} ref={props.ref}>
-        <ClipPathProvider>{props.children}</ClipPathProvider>
+      <ReportChartSize width={props.width} height={props.height} />
+      <RootSurface otherAttributes={attrs()} title={props.title} desc={props.desc}>
+        {props.children}
       </RootSurface>
-    </RechartsWrapper>
+    </Show>
   );
 };

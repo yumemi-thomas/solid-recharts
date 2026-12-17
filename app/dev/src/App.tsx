@@ -90,6 +90,71 @@ const combined = () => (
   </BarChart>
 );
 
+// The `events` page logs what the charts report to `window.__chartEvents`, for e2e/mouseBoundary.e2e.ts.
+const chartEvents: string[] = [];
+if (typeof window !== "undefined") {
+  Object.assign(window, { __chartEvents: chartEvents });
+}
+const logEvent = (name: string) => (): void => {
+  chartEvents.push(name);
+};
+
+const events = () => (
+  <div style={{ display: "flex", "flex-direction": "column", gap: "24px" }}>
+    <div data-testid="events-pie">
+      <PieChart
+        width={400}
+        height={300}
+        onMouseEnter={logEvent("pie:chart.enter")}
+        onMouseLeave={logEvent("pie:chart.leave")}
+        onTouchEnd={logEvent("pie:chart.touchend")}
+      >
+        <Tooltip />
+        <Pie
+          data={data}
+          dataKey="value"
+          nameKey="name"
+          outerRadius={120}
+          fill="#8884d8"
+          isAnimationActive={false}
+          activeShape={{ fill: "#ff7300" }}
+          onMouseEnter={logEvent("pie:item.enter")}
+          onMouseLeave={logEvent("pie:item.leave")}
+        />
+      </PieChart>
+    </div>
+    <div data-testid="events-bar">
+      <BarChart
+        width={400}
+        height={300}
+        data={data}
+        onMouseEnter={logEvent("bar:chart.enter")}
+        onMouseLeave={logEvent("bar:chart.leave")}
+      >
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Tooltip />
+        <Bar
+          dataKey="uv"
+          fill="#8884d8"
+          isAnimationActive={false}
+          activeBar={{ fill: "#ff7300" }}
+          onMouseEnter={logEvent("bar:item.enter")}
+          onMouseLeave={logEvent("bar:item.leave")}
+        />
+      </BarChart>
+    </div>
+    <div data-testid="events-line">
+      <LineChart width={400} height={300} data={data} onMouseLeave={logEvent("line:chart.leave")}>
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Tooltip />
+        <Line dataKey="uv" stroke="#8884d8" isAnimationActive={false} />
+      </LineChart>
+    </div>
+  </div>
+);
+
 const charts: Record<string, () => JSX.Element> = {
   bar: () => (
     <BarChart width={400} height={300} data={data}>
@@ -197,6 +262,7 @@ const charts: Record<string, () => JSX.Element> = {
     </LineChart>
   ),
   combined,
+  events,
 };
 
 const CHART_KEYS = Object.keys(charts);

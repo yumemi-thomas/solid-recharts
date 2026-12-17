@@ -4,14 +4,10 @@
 // asserts on that bag at hover time. Harness adaptations: React render → Solid
 // render via createSelectorTestCase; `content` is called with a single argument
 // (no React ref), so the trailing `expect.any(Object)` ref is dropped.
-//
-// PERMANENT-N/A: "should be called and receive payload before any user
-// interactions" (asserts content is invoked with active:false / payload:[] BEFORE
-// any hover) — in the Solid port `content` is only rendered while the tooltip box
-// is mounted (active), so it is never called for the inactive state. The
-// `toHaveBeenCalledTimes(N)` assertions are render-count coupled and likewise
-// dropped (the prop-bag value is what carries the behavior).
+// The number of calls is not compared: it counts React renders.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createSignal, flush } from "solid-js";
+import { render } from "@solidjs/testing-library";
 import type { Mock } from "vitest";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
 import { PageData } from "../../_data";
@@ -43,6 +39,83 @@ describe("Tooltip.content", () => {
       {props.children}
     </AreaChart>
   ));
+
+  it("should be called and receive payload before any user interactions", () => {
+    expect(spy).toHaveBeenCalledTimes(0);
+    renderTestCase();
+    expect(spy.mock.lastCall?.[0]).toEqual({
+      accessibilityLayer: true,
+      active: false,
+      activeIndex: null,
+      allowEscapeViewBox: {
+        x: false,
+        y: false,
+      },
+      animationDuration: 400,
+      animationEasing: "ease",
+      axisId: 0,
+      content: spy,
+      contentStyle: {},
+      coordinate: undefined,
+      cursor: true,
+      filterNull: true,
+      includeHidden: false,
+      isAnimationActive: "auto",
+      itemSorter: "name",
+      itemStyle: {},
+      label: undefined,
+      labelStyle: {},
+      offset: 10,
+      payload: [],
+      reverseDirection: {
+        x: false,
+        y: false,
+      },
+      separator: " : ",
+      trigger: "hover",
+      useTranslate3d: false,
+      wrapperStyle: {},
+    });
+  });
+
+  it("tracks keys added to and removed from a dynamic spread", () => {
+    const [extra, setExtra] = createSignal<{ labelClass?: string }>({});
+    render(() => (
+      <AreaChart {...commonChartProps} data={PageData}>
+        <Area dataKey="uv" isAnimationActive={false} />
+        <Tooltip content={spy} {...extra()} />
+      </AreaChart>
+    ));
+    flush();
+    const latest = () => spy.mock.lastCall?.[0];
+    expect(latest()).not.toHaveProperty("labelClass");
+    setExtra({ labelClass: "first" });
+    flush();
+    expect(latest()).toHaveProperty("labelClass", "first");
+    setExtra({ labelClass: "second" });
+    flush();
+    expect(latest()).toHaveProperty("labelClass", "second");
+    setExtra({});
+    flush();
+    expect(latest()).not.toHaveProperty("labelClass");
+    expect(latest()).not.toHaveProperty("children");
+    expect(Object.getOwnPropertySymbols(latest() ?? {})).toEqual([]);
+  });
+
+  it("should render a content element as it is, and keep it on hover", () => {
+    const { container } = createSelectorTestCase((props) => (
+      <AreaChart {...commonChartProps} data={PageData}>
+        <Area dataKey="uv" />
+        <Tooltip content={<div data-testid="custom-tooltip">custom</div>} />
+        {props.children}
+      </AreaChart>
+    ))();
+    const element = container.querySelector(".recharts-tooltip-wrapper > div");
+    expect(element).toHaveTextContent("custom");
+    showTooltip(container, areaChartMouseHoverTooltipSelector);
+    expect(container.querySelector(".recharts-tooltip-wrapper > div")).toBe(element);
+    expect(container.querySelectorAll("[data-testid=custom-tooltip]")).toHaveLength(1);
+  });
 
   it("should be called and receive payload on hover", () => {
     const { container } = renderTestCase();
@@ -125,4 +198,54 @@ describe("Tooltip.content", () => {
       wrapperStyle: {},
     });
   });
+});
+
+it("forwards the supplied class names to the default tooltip and its label", () => {
+  const { container } = render(() => (
+    <AreaChart {...commonChartProps} data={PageData}>
+      <Area dataKey="uv" isAnimationActive={false} />
+      <Tooltip defaultIndex={0} wrapperClass="outer" labelClass="heading" />
+    </AreaChart>
+  ));
+  expect(container.querySelector(".recharts-default-tooltip")).toHaveClass("outer");
+  expect(container.querySelector(".recharts-tooltip-label")).toHaveClass("heading");
+});
+
+it("passes explicitly configured tooltip options to custom content", () => {
+  const portal = document.createElement("div");
+  const spy: Mock<(props: TooltipContentProps) => null> = vi.fn(() => null);
+  render(() => (
+    <AreaChart {...commonChartProps} data={PageData}>
+      <Area dataKey="uv" isAnimationActive={false} />
+      <Tooltip
+        defaultIndex={0}
+        shared
+        portal={portal}
+        wrapperClass="outer"
+        labelClass="heading"
+        content={spy}
+      />
+    </AreaChart>
+  ));
+  expect(spy.mock.lastCall?.[0]).toMatchObject({
+    defaultIndex: 0,
+    shared: true,
+    portal,
+    wrapperClass: "outer",
+    labelClass: "heading",
+  });
+});
+
+it("preserves supplied custom keys and omits absent optional keys in the content props", () => {
+  const spy: Mock<(props: TooltipContentProps) => null> = vi.fn(() => null);
+  render(() => (
+    <AreaChart {...commonChartProps} data={PageData}>
+      <Area dataKey="uv" isAnimationActive={false} />
+      <Tooltip data-series="blue" content={spy} />
+    </AreaChart>
+  ));
+  const props = spy.mock.lastCall?.[0];
+  expect.soft(props).toHaveProperty("data-series", "blue");
+  expect.soft(props).not.toHaveProperty("shared");
+  expect(Object.getOwnPropertySymbols(props ?? {})).toEqual([]);
 });

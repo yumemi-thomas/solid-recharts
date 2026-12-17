@@ -26,6 +26,7 @@ import {
 import {
   createGraphicalItemsSlice,
   type GraphicalItemsActions,
+  type GraphicalItemsPreloadedState,
   type GraphicalItemsState,
 } from "./graphicalItemsSlice";
 import {
@@ -54,6 +55,12 @@ import {
   type ReferenceElementState,
 } from "./referenceElementsSlice";
 import { createErrorBarSlice, type ErrorBarsActions, type ErrorBarsState } from "./errorBarSlice";
+import { createZoomSlice, type ZoomActions, type ZoomState } from "./zoomSlice";
+import {
+  createZoomSettingsSlice,
+  type ZoomSettingsActions,
+  type ZoomSettingsState,
+} from "./zoomSettingsSlice";
 
 export type RechartsRootState = {
   chartData: ChartDataState;
@@ -72,6 +79,8 @@ export type RechartsRootState = {
   legend: LegendState;
   referenceElements: ReferenceElementState;
   errorBars: ErrorBarsState;
+  zoom: ZoomState;
+  zoomSettings: ZoomSettingsState;
 };
 
 export type RechartsActions = {
@@ -91,7 +100,14 @@ export type RechartsActions = {
   legend: LegendActions;
   referenceElements: ReferenceElementsActions;
   errorBars: ErrorBarsActions;
+  zoom: ZoomActions;
+  zoomSettings: ZoomSettingsActions;
 };
+
+/** The state a store can start from: any part of the root state (the graphical items without their dataKey sources). */
+export type RechartsPreloadedState = Partial<
+  Omit<RechartsRootState, "graphicalItems"> & { graphicalItems: GraphicalItemsPreloadedState }
+>;
 
 export interface RechartsStore {
   readonly state: RechartsRootState;
@@ -104,7 +120,7 @@ export interface RechartsStore {
  * callers run `store.actions.<slice>.<fn>()` directly and read reactive state
  * via `useAppSelector`.
  */
-export function createRechartsStore(preloadedState?: Partial<RechartsRootState>): RechartsStore {
+export function createRechartsStore(preloadedState?: RechartsPreloadedState): RechartsStore {
   const chartData = createChartDataSlice(preloadedState?.chartData);
   const layout = createChartLayoutSlice(preloadedState?.layout);
   const options = createOptionsSlice(preloadedState?.options);
@@ -117,10 +133,12 @@ export function createRechartsStore(preloadedState?: Partial<RechartsRootState>)
   const zIndex = createZIndexSlice(preloadedState?.zIndex);
   const brush = createBrushSlice(preloadedState?.brush);
   const polarOptions = createPolarOptionsSlice(preloadedState?.polarOptions ?? null);
-  const tooltip = createTooltipSlice(preloadedState?.tooltip);
+  const tooltip = createTooltipSlice(preloadedState?.tooltip, () => rootProps.state.syncId != null);
   const legend = createLegendSlice(preloadedState?.legend);
   const referenceElements = createReferenceElementsSlice(preloadedState?.referenceElements);
   const errorBars = createErrorBarSlice(preloadedState?.errorBars);
+  const zoom = createZoomSlice(preloadedState?.zoom);
+  const zoomSettings = createZoomSettingsSlice(preloadedState?.zoomSettings);
 
   return {
     state: {
@@ -143,6 +161,8 @@ export function createRechartsStore(preloadedState?: Partial<RechartsRootState>)
       legend: legend.state,
       referenceElements: referenceElements.state,
       errorBars: errorBars.state,
+      zoom: zoom.state,
+      zoomSettings: zoomSettings.state,
     },
     actions: {
       chartData: chartData.actions,
@@ -161,6 +181,8 @@ export function createRechartsStore(preloadedState?: Partial<RechartsRootState>)
       legend: legend.actions,
       referenceElements: referenceElements.actions,
       errorBars: errorBars.actions,
+      zoom: zoom.actions,
+      zoomSettings: zoomSettings.actions,
     },
   };
 }

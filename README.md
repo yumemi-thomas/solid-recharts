@@ -3,7 +3,7 @@
 [Recharts](https://recharts.org) for [SolidJS 2.0](https://www.solidjs.com/) — the composable
 charting API you know, rebuilt on fine-grained reactivity.
 
-A behavior-parity port of recharts (reference pinned at **v3.10.1**): same components, same props,
+A behavior-parity port of recharts (reference pinned at **v3.11.3**): same components, same props,
 same rendered SVG — with recharts' internal Redux/reselect layer replaced by Solid-native stores
 and projections, and a stricter type surface (no `any`, no `as`).
 
@@ -45,16 +45,18 @@ One consequence of the `style` rename is a known deviation. `style` is Solid's `
 (kebab-case keys, string values with units), so a chart's `style.width` / `style.height` are string
 lengths, never numbers: give a fixed size in pixels with the `width` / `height` props. A string
 length (`"600px"`, `"50%"`), like a percentage `width` / `height` prop, is **measured from the DOM**
-when the chart mounts, so until the wrapper has been laid out — and when rendering on the server —
-the chart has no size and draws no SVG (recharts reads a numeric `style` dimension directly). Where
+when the chart mounts, so until the wrapper has been laid out the chart has no size and draws no SVG
+(recharts reads a numeric `style` dimension directly). On the server, no chart draws SVG, whatever its
+size, as in recharts, which reports the size from an effect. Where
 a dimension is set in both places, `style.width` / `style.height` win in the wrapper's CSS, as in
 recharts, and the chart is drawn at the size of the props.
 
 ## Requirements
 
-- `solid-js` and `@solidjs/web` **2.0** (currently `2.0.0-rc.x`, tested against `2.0.0-rc.19`) as peer
-  dependencies. Compile your app with `@solidjs/vite-plugin` (the renamed `vite-plugin-solid`).
-- Solid 2.0 is a release candidate; this library tracks it closely and pins the tested version in CI.
+- `solid-js` and `@solidjs/web` **2.x** as peer dependencies (tested against `2.0.5`). Compile your app
+  with `@solidjs/vite-plugin` (the renamed `vite-plugin-solid`); it compiles the library's JSX source for
+  your target (client, SSR, hydration). Other tools get a compiled build.
+- On Solid 1.9? Use `solid-recharts@1` (the `1.x` branch).
 
 ## Repository layout
 

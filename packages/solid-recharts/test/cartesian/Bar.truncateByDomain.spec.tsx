@@ -45,14 +45,10 @@ describe("Bar stacked with truncateByDomain", () => {
       <XAxis
         dataKey="day"
         strokeOpacity="0"
-        tick={{ fill: "#ffffff", fillOpacity: "0.6" } as never}
+        tick={{ fill: "#ffffff", fillOpacity: "0.6" }}
         tickLine={false}
       />
-      <YAxis
-        strokeOpacity="0"
-        tick={{ fill: "#ffffff", fillOpacity: "0.6" } as never}
-        tickLine={false}
-      />
+      <YAxis strokeOpacity="0" tick={{ fill: "#ffffff", fillOpacity: "0.6" }} tickLine={false} />
       <Area
         name="Av"
         dataKey="kd"

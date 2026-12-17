@@ -114,7 +114,7 @@ describe("getInnerDivStyle", () => {
     const style = getInnerDivStyle({ width: "20%", height: 100 });
     expect(style).toEqual({
       width: 0,
-      overflowX: "visible",
+      "overflow-x": "visible",
     });
   });
 
@@ -122,7 +122,7 @@ describe("getInnerDivStyle", () => {
     const style = getInnerDivStyle({ width: 200, height: "10%" });
     expect(style).toEqual({
       height: 0,
-      overflowY: "visible",
+      "overflow-y": "visible",
     });
   });
 

@@ -1,23 +1,17 @@
-// Ported from recharts 3.8.1 src/cartesian/CartesianAxis.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/CartesianAxis.tsx.
 //
-// Draws the axis line + tick lines + tick labels + the axis `label` (title) via
-// CartesianLabelFromLabelProp + a `<Label>` child. Tick parity with recharts:
-// `tick` accepts boolean / settings-object (`{ class }`) / function-renderer;
-// `x` defaults to 0; `axisType` defaults to "xAxis"; `scale` is accepted-and-ignored
-// (recharts dropped it on CartesianAxis in 3.0); `viewBox` is accepted; a user
-// `textAnchor` overrides the orientation-derived one. The pure tick geometry helpers
-// (getTickLineCoord/getTickTextAnchor/getTickVerticalAnchor) are ported verbatim.
-// Tick interval/minTickGap thinning is wired via getTicks() (string forms
-// preserveStart/preserveEnd/preserveStartEnd/equidistant* + numeric), with the
-// overlap viewBox taken from an explicit `viewBox` prop when given, else derived
-// from the axis box (its sizeKey dimension matches recharts' plot-area viewBox).
-// PERMANENT-N/A (by design, NOT deferred): ELEMENT-form `tick`/`label` (Solid can't
-// React.cloneElement an already-evaluated element to inject computed x/y/payload —
-// use the function form instead). Deferred: RenderedTicksReporter, Y-axis
-// auto-width. Solid deviations:
-// forwardRef dropped; React CSSProperties n/a; `className`→`class`.
+// Solid deviations:
+//  - `className` -> `class`, also in the props of a function-form `tick`.
+//  - The imperative ref (getCalculatedWidth/Height) becomes two callback refs, `layerRef` and `labelRef`:
+//    XAxis and YAxis measure the elements themselves.
+//  - The tick font is measured again when the styles of the axis change, not only when the labels mount.
+//  - The viewBox for thinning the ticks defaults to the axis box. It has the same size along the axis
+//    as the plot area, and getTicks reads nothing else.
+//  - Element-form `tick` and `label` are not supported: Solid can't clone an element with new props.
+//    Use the function form.
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { createMemo, For, merge, Show } from "solid-js";
+import { shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
+import { createEffect, createMemo, createSignal, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { getTicks } from "./getTicks";
 import { Layer } from "../container/Layer";
@@ -26,22 +20,43 @@ import {
   CartesianLabelFromLabelProp,
   type ImplicitLabelType,
 } from "../component/Label";
-import { Text, TextAnchor, TextVerticalAnchor, type Props as TextProps } from "../component/Text";
-import { isNullish, isNumber } from "../util/DataUtils";
 import {
-  type AxisInterval,
-  type CartesianTickContentProps,
+  isValidTextAnchor,
+  Text,
+  type Props as TextProps,
+  type TextAnchor,
+  type TextVerticalAnchor,
+} from "../component/Text";
+import { isNullish, isNumber } from "../util/DataUtils";
+import type {
+  AxisInterval,
+  CartesianTickContentProps,
   CartesianTickItem,
-  type CartesianViewBox,
-  type CartesianViewBoxRequired,
+  CartesianTickSettings,
+  CartesianViewBox,
+  CartesianViewBoxRequired,
   Coordinate,
   RectangleCoordinate,
-  type TickProp,
+  TickProp,
 } from "../util/types";
-import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
-import { XAxisOrientation, YAxisOrientation } from "../state/cartesianAxisSlice";
-import { ZIndexLayer } from "../zIndex/ZIndexLayer";
+import {
+  svgPropertiesNoEvents,
+  svgPropertiesNoEventsFromUnknown,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+  svgPropertiesNoEventsKeepCase,
+} from "../util/svgPropertiesNoEvents";
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { pickEventHandlers } from "../util/adaptEventHandlers";
+import type { AxisId, XAxisOrientation, YAxisOrientation } from "../state/cartesianAxisSlice";
+import { type ZIndexable, ZIndexLayer } from "../zIndex/ZIndexLayer";
+import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import type { Styles1D, TextStyles } from "../theme/RechartsTheme";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import { RenderedTicksReporter } from "./RenderedTicksReporter";
+import { getClassFromUnknown } from "../util/getClassFromUnknown";
 
+/** The orientation of the axis in correspondence to the chart */
 export type Orientation = XAxisOrientation | YAxisOrientation;
 
 type AxisLabelPadding = { top?: number; bottom?: number; left?: number; right?: number } | string;
@@ -119,39 +134,48 @@ function getTickVerticalAnchor(orientation: Orientation, mirror: boolean): TextV
   }
 }
 
+export type Unit = string | number;
+
+type WithoutEvents<T> = { [K in keyof T as K extends `on${string}` ? never : K]: T[K] };
+
 /**
- * The settings-object form of `tick` (e.g. `tick={{ class: "custom" }}`): extra
- * attributes merged onto the default tick `<Text>`. Solid-idiomatic `class` (recharts'
- * React equivalent is `tick?: boolean | SVGProps | ReactElement | function`).
+ * The SVG props that an axis passes on to its lines and tick labels.
+ * Event handlers are separate, because an axis calls them with the tick.
  */
-export type CartesianTickSettings = {
-  class?: string;
-  fill?: string;
-  stroke?: string;
+export type AxisSvgProps = Omit<
+  WithoutEvents<CamelSvgProps<JSX.GSVGAttributes<SVGGElement>>>,
+  "children" | "class" | "ref" | "style" | "textAnchor"
+> & {
+  style?: JSX.CSSProperties;
+  /** Overrides the `text-anchor` that the tick labels get from the orientation. */
+  textAnchor?: TextAnchor;
 };
 
-export interface CartesianAxisProps {
+export interface CartesianAxisProps
+  extends AxisSvgProps, ZIndexable, ItemEventHandlers<CartesianTickItem> {
+  /** If set, the rendered ticks are available to {@link useXAxisTicks} and {@link useYAxisTicks}. */
+  axisId?: AxisId;
   /** Which axis this is. @defaultValue "xAxis" */
   axisType?: "xAxis" | "yAxis";
   /** Left offset of the axis box. @defaultValue 0 */
   x?: number;
-  y: number;
-  width: number;
-  height: number;
+  /** @defaultValue 0 */
+  y?: number;
+  /** An axis without a width renders nothing. @defaultValue 0 */
+  width?: number;
+  /** An axis without a height renders nothing. @defaultValue 0 */
+  height?: number;
   orientation?: Orientation;
-  ticks: ReadonlyArray<CartesianTickItem>;
+  ticks?: ReadonlyArray<CartesianTickItem>;
   tickSize?: number;
   tickMargin?: number;
   mirror?: boolean;
-  /** When set, relocates the axis into that z-index portal (unset = inline). */
-  zIndex?: number;
+  /** Color of the axis line, the tick lines and the tick labels. */
   stroke?: string;
-  strokeOpacity?: number | string;
   /** Boolean toggles the axis line; an object both shows it and styles it (SVG props). @defaultValue true */
   axisLine?: boolean | CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>;
-  tickLine?: boolean;
-  // boolean is already covered by TickProp's JSX.Element (Solid's JSX.Element includes
-  // boolean); the settings-object form is the only addition over recharts' TickProp.
+  /** Boolean toggles the tick lines; an object both shows them and styles them (SVG props). @defaultValue true */
+  tickLine?: boolean | CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>;
   tick?: CartesianTickSettings | TickProp<CartesianTickContentProps>;
   tickFormatter?: (value: unknown, index: number) => string;
   /**
@@ -164,8 +188,6 @@ export interface CartesianAxisProps {
    * Accepted for API parity and ignored.
    */
   scale?: unknown;
-  /** Overrides the orientation-derived `text-anchor` on each tick label. */
-  textAnchor?: TextAnchor;
   interval?: AxisInterval;
   /** Min px gap kept between rendered ticks during interval thinning. @defaultValue 5 */
   minTickGap?: number;
@@ -175,7 +197,7 @@ export interface CartesianAxisProps {
   angle?: number;
   /** Axis padding, forwarded verbatim to a function-form tick's props. */
   padding?: AxisLabelPadding;
-  unit?: string | number;
+  unit?: Unit;
   hide?: boolean;
   /** Extra CSS class(es) joined onto the axis `<Layer>` (recharts: `className`). */
   class?: string;
@@ -184,20 +206,11 @@ export interface CartesianAxisProps {
    * Applied after the internally computed tick props, so they win.
    */
   tickTextProps?: TextProps;
-  /**
-   * Font size of the tick text. Also feeds the tick-width measurement used by the
-   * interval-thinning algorithm (recharts reads it from the DOM when unset; this
-   * port consumes the prop directly — there is no computed-style feedback loop).
-   */
-  fontSize?: number | string;
-  /** Letter spacing of the tick text; measured together with `fontSize`. */
-  letterSpacing?: number | string;
   /** Axis title — string/number/object/function/`true`, or a `<Label>` child. */
   label?: ImplicitLabelType;
   /**
-   * Callback receiving the rendered axis Layer `<g>` element. YAxis uses it to measure
-   * the tick-value nodes for the `width="auto"` dynamic-width computation (recharts
-   * threads this through a `CartesianAxisRef.getCalculatedWidth`).
+   * Callback receiving the `<g>` of the tick labels. XAxis and YAxis measure the labels for
+   * `height="auto"` / `width="auto"`.
    */
   layerRef?: (el: SVGGElement) => void;
   /**
@@ -206,344 +219,345 @@ export interface CartesianAxisProps {
    * `labelRef`.
    */
   labelRef?: (el: SVGTextElement) => void;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: CartesianTickEventHandler<MouseEvent>;
-  onMouseEnter?: CartesianTickEventHandler<MouseEvent>;
-  onMouseLeave?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOver?: CartesianTickEventHandler<MouseEvent>;
-  onMouseOut?: CartesianTickEventHandler<MouseEvent>;
-  onMouseMove?: CartesianTickEventHandler<MouseEvent>;
-  onMouseDown?: CartesianTickEventHandler<MouseEvent>;
-  onMouseUp?: CartesianTickEventHandler<MouseEvent>;
-  onTouchStart?: CartesianTickEventHandler<TouchEvent>;
-  onTouchMove?: CartesianTickEventHandler<TouchEvent>;
-  onTouchEnd?: CartesianTickEventHandler<TouchEvent>;
   children?: JSX.Element;
 }
 
-/** Props-first per-tick event handler: `(tickItem, index, event)` (recharts convention). */
-export type CartesianTickEventHandler<E extends Event> = (
-  data: CartesianTickItem,
-  index: number,
-  event: E,
-) => void;
-
-const cartesianAxisDefaults = {
+export const defaultCartesianAxisProps = {
   axisType: "xAxis",
   x: 0,
+  y: 0,
+  width: 0,
+  height: 0,
   orientation: "bottom",
-  stroke: "#666",
   tickLine: true,
   axisLine: true,
   tick: true,
   mirror: false,
+  minTickGap: 5,
   tickSize: 6,
   tickMargin: 2,
-  minTickGap: 5,
+  interval: "preserveEnd",
+  zIndex: DefaultZIndexes.axis,
 } as const satisfies Partial<CartesianAxisProps>;
 
-const AxisLine = (props: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  orientation: Orientation;
-  mirror: boolean;
-  stroke: string;
-  strokeOpacity?: number | string;
-  /** Extra SVG props from an object-form `axisLine={{ ... }}`. */
-  extra?: CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>;
-}): JSX.Element => {
-  const coords = (): RectangleCoordinate => {
-    const { x, y, width, height, orientation, mirror } = props;
-    if (orientation === "top" || orientation === "bottom") {
-      const needHeight = +(
-        (orientation === "top" && !mirror) ||
-        (orientation === "bottom" && mirror)
-      );
-      return { x1: x, y1: y + needHeight * height, x2: x + width, y2: y + needHeight * height };
-    }
-    const needWidth = +((orientation === "left" && !mirror) || (orientation === "right" && mirror));
-    return { x1: x + needWidth * width, y1: y, x2: x + needWidth * width, y2: y + height };
-  };
-  return (
-    <line
-      class="recharts-cartesian-axis-line"
-      x1={coords().x1}
-      y1={coords().y1}
-      x2={coords().x2}
-      y2={coords().y2}
-      stroke={props.stroke}
-      stroke-opacity={props.strokeOpacity}
-      fill="none"
-      // recharts forwards the axis's own svg props (incl. `width`) onto the line via
-      // `otherSvgProps`; mirror that with the canonical svg-prop spread (`width` is the
-      // attribute consumers read off the line element). An object-form `axisLine={{…}}`
-      // adds its own SVG props on top — run through the renamer so recharts-style
-      // camelCase (`strokeWidth`) becomes the kebab SVG attribute.
-      {...svgPropertiesNoEvents({
-        width: props.width,
-        height: props.height,
-        ...(props.extra ?? {}),
-      })}
-    />
-  );
+const defaultLegacyAxisThemeProps: Styles1D = {
+  stroke: "#666",
 };
 
+const emptyTextThemeProps: TextStyles = {};
+
+const noTicks: ReadonlyArray<CartesianTickItem> = [];
+
+const getAxisLineCoord = (
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  orientation: Orientation,
+  mirror: boolean,
+): RectangleCoordinate => {
+  if (orientation === "top" || orientation === "bottom") {
+    const needHeight = +(
+      (orientation === "top" && !mirror) ||
+      (orientation === "bottom" && mirror)
+    );
+    return { x1: x, y1: y + needHeight * height, x2: x + width, y2: y + needHeight * height };
+  }
+  const needWidth = +((orientation === "left" && !mirror) || (orientation === "right" && mirror));
+  return { x1: x + needWidth * width, y1: y, x2: x + needWidth * width, y2: y + height };
+};
+
+/** The `class` of an option that can also be a boolean or a function. */
 type Stringifiable = { toString(): string };
 
-const isStringifiable = (value: unknown): value is Stringifiable =>
+export const isStringifiable = (value: unknown): value is Stringifiable =>
   value != null && typeof value.toString === "function";
 
 // recharts prints a tick value as `String(value)`: whatever the value says about itself,
 // so a Date (or a moment object) shows its own `toString()`. A nullish value prints nothing.
 const tickValueToString = (value: unknown): string => (isStringifiable(value) ? String(value) : "");
 
-export const CartesianAxis = (props: CartesianAxisProps): JSX.Element => {
-  const merged = merge(cartesianAxisDefaults, props);
+type TickFont = { fontSize: string; letterSpacing: string };
 
-  // merge() keeps an explicit `stroke={undefined}` (e.g. forwarded from a
-  // strokeless <YAxis/>) as undefined; resolve the default at use sites.
-  const strokeColor = (): string => merged.stroke ?? cartesianAxisDefaults.stroke;
+const isSameFont = (a: TickFont, b: TickFont): boolean =>
+  a.fontSize === b.fontSize && a.letterSpacing === b.letterSpacing;
 
-  const textAnchor = (): TextAnchor => getTickTextAnchor(merged.orientation, merged.mirror);
-  // A user-provided `textAnchor` prop overrides the orientation-derived default.
-  const resolvedTextAnchor = (): TextAnchor => merged.textAnchor ?? textAnchor();
-  const verticalAnchor = (): TextVerticalAnchor =>
-    getTickVerticalAnchor(merged.orientation, merged.mirror);
+type PositionedTick = { entry: CartesianTickItem; line: RectangleCoordinate; tick: Coordinate };
 
-  // The settings-object form of `tick` (e.g. `{ class: "custom" }`): not a
-  // function, not a boolean, not an already-rendered element/array.
-  const isTickSettings = (t: CartesianAxisProps["tick"]): t is CartesianTickSettings =>
-    t != null &&
-    typeof t === "object" &&
-    !Array.isArray(t) &&
-    !(typeof Node !== "undefined" && t instanceof Node);
-  const tickSettings = (): CartesianTickSettings | null =>
-    isTickSettings(merged.tick) ? merged.tick : null;
+export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => {
+  const props = resolveDefaultProps(outsideProps, defaultCartesianAxisProps);
 
-  // The viewBox feeding getTickBoundaries: an explicit `viewBox` prop (the direct
-  // CartesianAxis API) wins; otherwise derive from the axis box. Only the sizeKey
-  // dimension is read by getTickBoundaries, and the axis box's sizeKey dimension
-  // equals recharts' plot-area viewBox (x-axis: x/width; y-axis: y/height).
-  const resolvedViewBox = (): CartesianViewBoxRequired => {
-    const vb = merged.viewBox;
+  const axisTheme = useBackwardsCompatibleTheme<Styles1D>(
+    (theme) => theme.axis,
+    () => props,
+    defaultLegacyAxisThemeProps,
+  );
+  const typography = useBackwardsCompatibleTheme<TextStyles>(
+    (theme) => theme.typography,
+    () => emptyTextThemeProps,
+    emptyTextThemeProps,
+  );
+
+  const ownSvgProps = omit(props, "children", "label", "ticks");
+  const lineProps = createMemo(
+    (): Record<string, unknown> => ({
+      ...svgPropertiesNoEvents({ ...ownSvgProps }),
+      stroke: axisTheme().stroke,
+      "stroke-width": axisTheme().strokeWidth,
+      "stroke-opacity": axisTheme().strokeOpacity,
+      "stroke-dasharray": axisTheme().strokeDasharray,
+      fill: "none",
+    }),
+    { equals: shallowEqual },
+  );
+  const tickTextSvgProps = createMemo(() => svgPropertiesNoEventsKeepCase({ ...ownSvgProps }), {
+    equals: shallowEqual,
+  });
+  const labelsStyle = createMemo((): JSX.CSSProperties => ({ ...typography(), ...props.style }));
+
+  const [labelsGroup, setLabelsGroup] = createSignal<SVGGElement | undefined>(undefined, {
+    ownedWrite: true,
+  });
+  const [font, setFont] = createSignal<TickFont>(
+    { fontSize: "", letterSpacing: "" },
+    { equals: isSameFont },
+  );
+  createEffect(
+    () => ({
+      group: labelsGroup(),
+      // the labels can get another font from any of these
+      dependencies: [labelsStyle(), props.fontSize, props.letterSpacing, props.class, props.tick],
+    }),
+    ({ group }) => {
+      const tick = group?.getElementsByClassName("recharts-cartesian-axis-tick-value")[0];
+      if (tick != null) {
+        const { fontSize, letterSpacing } = window.getComputedStyle(tick);
+        setFont({ fontSize, letterSpacing });
+      }
+    },
+  );
+
+  const viewBox = (): CartesianViewBoxRequired => {
+    const vb = props.viewBox;
     if (vb != null && isNumber(vb.width) && isNumber(vb.height)) {
       return { x: vb.x ?? 0, y: vb.y ?? 0, width: vb.width, height: vb.height };
     }
-    return { x: merged.x, y: merged.y, width: merged.width, height: merged.height };
+    return { x: props.x, y: props.y, width: props.width, height: props.height };
   };
 
-  // getStringSize expects computed-style strings (e.g. "14px"); coerce the numeric
-  // prop forms the way the browser would (recharts reads getComputedStyle values).
-  const fontSizeStyle = (): string | undefined =>
-    merged.fontSize == null
-      ? undefined
-      : typeof merged.fontSize === "number"
-        ? `${merged.fontSize}px`
-        : merged.fontSize;
-  const letterSpacingStyle = (): string | undefined =>
-    merged.letterSpacing == null
-      ? undefined
-      : typeof merged.letterSpacing === "number"
-        ? `${merged.letterSpacing}px`
-        : merged.letterSpacing;
-
-  const visibleTicks = createMemo<ReadonlyArray<CartesianTickItem>>(() =>
-    getTicks(
+  const eventHandlers = createMemo(() => pickEventHandlers(props));
+  // A custom tick or event handler can distinguish two equal entries by identity.
+  const exposesEntry = () =>
+    typeof props.tick === "function" || Object.keys(eventHandlers()).length > 0;
+  const finalTicks = createMemo<ReadonlyArray<CartesianTickItem>>((previous) => {
+    const ticks = getTicks(
       {
-        angle: merged.angle,
-        interval: merged.interval,
-        minTickGap: merged.minTickGap,
-        orientation: merged.orientation,
-        // getTicks early-returns [] when `tick` is falsy; tick-label and tick-line
-        // visibility are gated independently below (`tick` / `tickLine`), so force a
-        // truthy value here to keep thinning independent of whether labels render.
-        tick: true,
-        tickFormatter: merged.tickFormatter,
-        ticks: merged.ticks,
-        // getTicks measures `unit` as a string (width of the unit suffix); coerce the
-        // numeric form so it matches GetTicksInput's `string | undefined`.
-        unit: isNullish(merged.unit) ? undefined : String(merged.unit),
-        viewBox: resolvedViewBox(),
+        angle: props.angle,
+        interval: props.interval,
+        minTickGap: props.minTickGap,
+        orientation: props.orientation,
+        tick: props.tick,
+        tickFormatter: props.tickFormatter,
+        ticks: props.ticks ?? noTicks,
+        unit: isNullish(props.unit) ? undefined : String(props.unit),
+        viewBox: viewBox(),
       },
-      fontSizeStyle(),
-      letterSpacingStyle(),
-    ),
+      font().fontSize,
+      font().letterSpacing,
+    );
+    return exposesEntry() === false && previous != null && shallowEqualItems(previous, ticks)
+      ? previous
+      : ticks;
+  });
+
+  const tickDimensions = createMemo(
+    () => ({ width: props.width, height: props.height, visibleTicksCount: finalTicks().length }),
+    { equals: shallowEqual },
   );
 
-  const tickCoords = createMemo(() =>
-    visibleTicks().map((entry, index) => ({
-      entry,
-      index,
-      ...getTickLineCoord(
+  // A tick that did not move keeps its object, so that only the ticks that changed render again.
+  const positionedTicks = createMemo<ReadonlyArray<PositionedTick>>((previous) => {
+    const compareByIdentity = exposesEntry();
+    return finalTicks().map((entry, i) => {
+      const current = {
         entry,
-        merged.x,
-        merged.y,
-        merged.width,
-        merged.height,
-        merged.orientation,
-        merged.tickSize,
-        merged.mirror,
-        merged.tickMargin,
-      ),
-    })),
-  );
+        ...getTickLineCoord(
+          entry,
+          props.x,
+          props.y,
+          props.width,
+          props.height,
+          props.orientation,
+          props.tickSize,
+          props.mirror,
+          props.tickMargin,
+        ),
+      };
+      const prev = previous?.[i];
+      return prev != null &&
+        (compareByIdentity ? entry === prev.entry : shallowEqual(entry, prev.entry)) &&
+        shallowEqual(current.tick, prev.tick) &&
+        shallowEqual(current.line, prev.line)
+        ? prev
+        : current;
+    });
+  });
 
-  const labelOf = (entry: CartesianTickItem, index: number): string => {
-    const formatted =
-      typeof merged.tickFormatter === "function"
-        ? merged.tickFormatter(entry.value, index)
-        : tickValueToString(entry.value);
-    return `${formatted}${merged.unit ?? ""}`;
-  };
+  const textAnchor = (): TextAnchor =>
+    isValidTextAnchor(props.textAnchor)
+      ? props.textAnchor
+      : getTickTextAnchor(props.orientation, props.mirror);
+  const verticalAnchor = (): TextVerticalAnchor =>
+    getTickVerticalAnchor(props.orientation, props.mirror);
 
-  // Default tick `padding` forwarded to a function-form tick (recharts forwards the
-  // axis's own padding prop; the implicit default is zero on both edges).
+  const getTickText = (value: unknown, index: number): string =>
+    `${typeof props.tickFormatter === "function" ? props.tickFormatter(value, index) : tickValueToString(value)}${props.unit || ""}`;
+
   const defaultPadding = (): AxisLabelPadding =>
-    merged.axisType === "yAxis" ? { top: 0, bottom: 0 } : { left: 0, right: 0 };
+    props.axisType === "yAxis" ? { top: 0, bottom: 0 } : { left: 0, right: 0 };
 
-  // The props recharts passes to a function-form `tick` renderer, built to match its
-  // shape exactly (class = axis class + tick-value class; payload = the tick item).
-  const tickContentProps = (item: {
-    entry: CartesianTickItem;
-    index: number;
-    tick: Coordinate;
-  }): CartesianTickContentProps => {
-    const e = item.entry;
+  /** The props of a tick label, for a custom `tick` and for the default Text alike. */
+  const getTickProps = (item: PositionedTick, index: number): CartesianTickContentProps => {
+    const tickTextProps: Record<string, unknown> = { ...props.tickTextProps };
+    const customTickProps =
+      typeof props.tick === "function"
+        ? null
+        : svgPropertiesNoEventsFromUnknownKeepCase(props.tick);
+    const { entry } = item;
+    const axisClass = [`recharts-${props.axisType} ${props.axisType}`, props.class]
+      .filter(Boolean)
+      .join(" ");
     return {
+      verticalAnchor: verticalAnchor(),
+      ...tickTextSvgProps(),
+      textAnchor: textAnchor(),
+      stroke: "none",
+      fill: axisTheme().stroke,
       x: item.tick.x,
       y: item.tick.y,
-      payload: {
-        coordinate: e.coordinate,
-        value: e.value,
-        index: e.index,
-        offset: e.offset,
-        // recharts' getTicks sets tickCoord (= coordinate when un-thinned) and isShow
-        // on each rendered tick item; this port doesn't thin, so every tick is shown.
-        tickCoord: e.tickCoord ?? e.coordinate,
-        isShow: e.isShow ?? true,
-      },
-      index: item.index,
-      visibleTicksCount: visibleTicks().length,
-      class: `recharts-${merged.axisType} ${merged.axisType} recharts-cartesian-axis-tick-value`,
-      fill: strokeColor(),
-      stroke: "none",
-      textAnchor: resolvedTextAnchor(),
-      verticalAnchor: verticalAnchor(),
-      orientation: merged.orientation,
-      height: merged.height,
-      width: merged.width,
-      padding: merged.padding ?? defaultPadding(),
-      name: merged.name,
-      tickFormatter: merged.tickFormatter,
-      angle: merged.angle ?? 0,
+      width: tickDimensions().width,
+      height: tickDimensions().height,
+      name: props.name,
+      orientation: props.orientation,
+      index,
+      // The tick as getTicks returns it, as recharts passes it (CartesianAxis.tsx:496).
+      payload: entry,
+      visibleTicksCount: tickDimensions().visibleTicksCount,
+      tickFormatter: props.tickFormatter,
+      padding: props.padding ?? defaultPadding(),
+      ...tickTextProps,
+      angle: props.tickTextProps?.angle ?? props.angle ?? 0,
+      ...customTickProps,
+      class: `${axisClass} recharts-cartesian-axis-tick-value`,
     };
   };
 
+  const isVisible = createMemo(() => !props.hide && props.width > 0 && props.height > 0);
+
   return (
-    <Show when={!merged.hide}>
-      <ZIndexLayer zIndex={merged.zIndex}>
-        {/* recharts emits both the namespaced and the bare axis class (`recharts-yAxis yAxis`);
-          a user `class` (recharts: XAxis/YAxis className) is appended last. */}
+    <Show when={isVisible()}>
+      <ZIndexLayer zIndex={props.zIndex}>
         <Layer
-          ref={(el) => props.layerRef?.(el)}
           class={[
-            `recharts-cartesian-axis recharts-${merged.axisType} ${merged.axisType}`,
-            merged.class,
+            `recharts-cartesian-axis recharts-${props.axisType} ${props.axisType}`,
+            props.class,
           ]}
         >
-          <Show when={merged.axisLine}>
-            <AxisLine
-              x={merged.x}
-              y={merged.y}
-              width={merged.width}
-              height={merged.height}
-              orientation={merged.orientation}
-              mirror={merged.mirror}
-              stroke={strokeColor()}
-              strokeOpacity={merged.strokeOpacity}
-              extra={typeof merged.axisLine === "object" ? merged.axisLine : undefined}
+          <Show when={props.axisLine}>
+            <line
+              {...lineProps()}
+              {...svgPropertiesNoEventsFromUnknown(props.axisLine)}
+              fill="none"
+              {...getAxisLineCoord(
+                props.x,
+                props.y,
+                props.width,
+                props.height,
+                props.orientation,
+                props.mirror,
+              )}
+              class={["recharts-cartesian-axis-line", getClassFromUnknown(props.axisLine)]}
             />
           </Show>
-          <g class={`recharts-cartesian-axis-ticks recharts-${merged.axisType}-ticks`}>
-            <For each={tickCoords()}>
-              {(item) => (
-                <Layer class="recharts-cartesian-axis-tick">
-                  <Show when={merged.tickLine}>
-                    <line
-                      class="recharts-cartesian-axis-tick-line"
-                      x1={item.line.x1}
-                      y1={item.line.y1}
-                      x2={item.line.x2}
-                      y2={item.line.y2}
-                      stroke={strokeColor()}
-                      stroke-opacity={merged.strokeOpacity}
-                      fill="none"
-                    />
-                  </Show>
-                  <Show when={merged.tick}>
-                    {/* recharts wraps each tick label in its own `.recharts-cartesian-
-                      axis-tick-label` Layer carrying the per-tick events (adaptEventsOfChild,
-                      called props-first `(tickItem, index, event)`). */}
-                    <Layer
-                      class="recharts-cartesian-axis-tick-label"
-                      onClick={(e) => merged.onClick?.(item.entry, item.index, e)}
-                      onMouseEnter={(e) => merged.onMouseEnter?.(item.entry, item.index, e)}
-                      onMouseLeave={(e) => merged.onMouseLeave?.(item.entry, item.index, e)}
-                      onMouseOver={(e) => merged.onMouseOver?.(item.entry, item.index, e)}
-                      onMouseOut={(e) => merged.onMouseOut?.(item.entry, item.index, e)}
-                      onMouseMove={(e) => merged.onMouseMove?.(item.entry, item.index, e)}
-                      onMouseDown={(e) => merged.onMouseDown?.(item.entry, item.index, e)}
-                      onMouseUp={(e) => merged.onMouseUp?.(item.entry, item.index, e)}
-                      onTouchStart={(e) => merged.onTouchStart?.(item.entry, item.index, e)}
-                      onTouchMove={(e) => merged.onTouchMove?.(item.entry, item.index, e)}
-                      onTouchEnd={(e) => merged.onTouchEnd?.(item.entry, item.index, e)}
-                    >
-                      {/* Function-form tick: invoke with recharts' tick-content props.
-                      Object-form tick (`{ class: "custom" }`): default <Text> with
-                      the extra attrs merged in. Ternary (not <Show>) so the constant
-                      branch doesn't trip STRICT_READ. ELEMENT-form tick is unsupported
-                      (Solid can't clone-and-inject computed x/y into an evaluated node). */}
-                      {typeof merged.tick === "function" ? (
-                        merged.tick(tickContentProps(item))
-                      ) : (
-                        <Text
-                          x={item.tick.x}
-                          y={item.tick.y}
-                          textAnchor={resolvedTextAnchor()}
-                          verticalAnchor={verticalAnchor()}
-                          stroke="none"
-                          fill={tickSettings()?.fill ?? strokeColor()}
-                          fontSize={merged.fontSize}
-                          letterSpacing={merged.letterSpacing}
-                          // `tickTextProps` wins over the computed tick props
-                          // (recharts spreads it last); the tick-value class stays
-                          // fixed after it, matching recharts' explicit className.
-                          {...(merged.tickTextProps ?? {})}
-                          class={["recharts-cartesian-axis-tick-value", tickSettings()?.class]}
-                        >
-                          {labelOf(item.entry, item.index)}
-                        </Text>
-                      )}
+          <g class={`recharts-cartesian-axis-ticks recharts-${props.axisType}-ticks`}>
+            <Show when={props.axisId != null}>
+              <RenderedTicksReporter
+                ticks={finalTicks()}
+                axisId={props.axisId ?? 0}
+                axisType={props.axisType}
+              />
+            </Show>
+            <Show when={positionedTicks().length > 0}>
+              <ZIndexLayer zIndex={DefaultZIndexes.label}>
+                <g
+                  class={`recharts-cartesian-axis-tick-labels recharts-${props.axisType}-tick-labels`}
+                  style={labelsStyle()}
+                  ref={(element) => {
+                    setLabelsGroup(element);
+                    outsideProps.layerRef?.(element);
+                  }}
+                >
+                  <For each={positionedTicks()} keyed={false}>
+                    {(item, index) => (
+                      <g
+                        class="recharts-layer recharts-cartesian-axis-tick-label"
+                        {...adaptEventsOfChild(
+                          eventHandlers(),
+                          () => item().entry,
+                          () => index,
+                          [],
+                        )}
+                      >
+                        {typeof props.tick === "function" ? (
+                          props.tick(getTickProps(item(), index))
+                        ) : (
+                          <Text
+                            {...getTickProps(item(), index)}
+                            class={[
+                              "recharts-cartesian-axis-tick-value",
+                              getClassFromUnknown(props.tick),
+                            ]}
+                          >
+                            {getTickText(item().entry.value, index)}
+                          </Text>
+                        )}
+                      </g>
+                    )}
+                  </For>
+                </g>
+              </ZIndexLayer>
+              <g class={`recharts-cartesian-axis-tick-lines recharts-${props.axisType}-tick-lines`}>
+                <For each={positionedTicks()} keyed={false}>
+                  {(item) => (
+                    <Layer class="recharts-cartesian-axis-tick">
+                      <Show when={props.tickLine}>
+                        <line
+                          {...lineProps()}
+                          {...svgPropertiesNoEventsFromUnknown(props.tickLine)}
+                          {...item().line}
+                          class={[
+                            "recharts-cartesian-axis-tick-line",
+                            getClassFromUnknown(props.tickLine),
+                          ]}
+                        />
+                      </Show>
                     </Layer>
-                  </Show>
-                </Layer>
-              )}
-            </For>
+                  )}
+                </For>
+              </g>
+            </Show>
           </g>
-          {/* Axis title: the `label` prop (string/number/object/fn) and any `<Label>`
-            child both position against the axis viewBox via CartesianLabelContext. */}
+          {/* The `label` prop and any `<Label>` child are positioned against the axis box. */}
           <CartesianLabelContextProvider
-            x={merged.x}
-            y={merged.y}
-            width={merged.width}
-            height={merged.height}
-            lowerWidth={merged.width}
-            upperWidth={merged.width}
+            x={props.x}
+            y={props.y}
+            width={props.width}
+            height={props.height}
+            lowerWidth={props.width}
+            upperWidth={props.width}
           >
-            <CartesianLabelFromLabelProp label={merged.label} labelRef={props.labelRef} />
-            {merged.children}
+            <CartesianLabelFromLabelProp label={props.label} labelRef={outsideProps.labelRef} />
+            {props.children}
           </CartesianLabelContextProvider>
         </Layer>
       </ZIndexLayer>

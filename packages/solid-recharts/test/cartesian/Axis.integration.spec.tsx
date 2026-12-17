@@ -12,15 +12,17 @@ import { render } from "@solidjs/testing-library";
 import { LineChart, Line, XAxis, YAxis } from "../../src";
 
 function tickTexts(container: Element, axis: ".recharts-xAxis" | ".recharts-yAxis"): string[] {
-  return [...container.querySelectorAll(`${axis} .recharts-cartesian-axis-tick-value`)].map(
-    (n) => n.textContent ?? "",
-  );
+  return [
+    ...container.querySelectorAll(`${axis}-tick-labels .recharts-cartesian-axis-tick-value`),
+  ].map((n) => n.textContent ?? "");
 }
 
 function tickYs(container: Element): number[] {
-  return [...container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value")].map(
-    (n) => Number(n.getAttribute("y")),
-  );
+  return [
+    ...container.querySelectorAll(
+      ".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+    ),
+  ].map((n) => Number(n.getAttribute("y")));
 }
 
 const numericData = [
@@ -140,7 +142,7 @@ describe("axis integration", () => {
     // Two distinct axis layers, each with its own (non-empty) tick set.
     expect(container.querySelectorAll(".recharts-yAxis").length).toBe(2);
     const allYTicks = container.querySelectorAll(
-      ".recharts-yAxis .recharts-cartesian-axis-tick-value",
+      ".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
     );
     expect(allYTicks.length).toBeGreaterThan(5);
   });

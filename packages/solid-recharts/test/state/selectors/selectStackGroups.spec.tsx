@@ -216,15 +216,13 @@ describe("selectStackGroups", () => {
           }),
         });
 
-        // Re-query the legend item before each click: Solid's <For> recreates the
-        // legend-item DOM node when the payload re-renders (React would reuse it), so a
-        // node captured before a toggle is stale by the next click.
+        const legendItems = container.querySelectorAll(".recharts-legend-item");
+        expect(legendItems).toHaveLength(2);
+        const uvItem = legendItems[1];
+        assertNotNull(uvItem);
+        expect(uvItem.textContent).toBe("uv");
+        // The same element every time: the legend item stays mounted when the payload changes.
         const clickUvLegendItem = (): void => {
-          const items = container.querySelectorAll(".recharts-legend-item");
-          expect(items).toHaveLength(2);
-          const uvItem = items[1];
-          assertNotNull(uvItem);
-          expect(uvItem.textContent).toBe("uv");
           fireEvent.click(uvItem);
           flush();
         };

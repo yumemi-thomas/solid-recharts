@@ -40,16 +40,17 @@ export const expandRectangle = (
   rect1: BarStackItem | undefined,
   rect2: BarStackItem | undefined,
 ): BarStackItem | undefined => {
-  if (!rect1) {
-    return rect2;
+  const first = rect1 ?? rect2;
+  if (!first) {
+    return undefined;
   }
-  if (!rect2) {
-    return rect1;
-  }
-  const x = Math.min(rect1.x, rect1.x + rect1.width, rect2.x, rect2.x + rect2.width);
-  const y = Math.min(rect1.y, rect1.y + rect1.height, rect2.y, rect2.y + rect2.height);
-  const maxX = Math.max(rect1.x, rect1.x + rect1.width, rect2.x, rect2.x + rect2.width);
-  const maxY = Math.max(rect1.y, rect1.y + rect1.height, rect2.y, rect2.y + rect2.height);
+  // A lone rectangle goes through the same normalization, so that negative values do not keep a
+  // negative height
+  const second = rect2 ?? first;
+  const x = Math.min(first.x, first.x + first.width, second.x, second.x + second.width);
+  const y = Math.min(first.y, first.y + first.height, second.y, second.y + second.height);
+  const maxX = Math.max(first.x, first.x + first.width, second.x, second.x + second.width);
+  const maxY = Math.max(first.y, first.y + first.height, second.y, second.y + second.height);
   const width = maxX - x;
   const height = maxY - y;
   return { x, y, width, height };
@@ -77,3 +78,58 @@ export const selectStackRects = (
   stackId: NormalizedStackId,
   isPanorama: boolean,
 ): ReadonlyArray<BarStackItem | undefined> => combineStackRects(state, stackId, isPanorama);
+
+/** Complete non-negative number with an optional px suffix. Other units are rejected. */
+const PIXEL_STROKE_WIDTH = /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:px)?$/i;
+
+const parseStrokeWidth = (strokeWidth: number | string | undefined): number => {
+  if (typeof strokeWidth === "string") {
+    const trimmed = strokeWidth.trim();
+    if (!PIXEL_STROKE_WIDTH.test(trimmed)) {
+      return 0;
+    }
+    // '1e400' matches but overflows to Infinity
+    const parsed = parseFloat(trimmed);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (strokeWidth == null || !Number.isFinite(strokeWidth) || strokeWidth < 0) {
+    return 0;
+  }
+  return strokeWidth;
+};
+
+export const combineMaxStrokeWidthOfStack = (
+  allBars: ReadonlyArray<Pick<BarSettings, "strokeWidth">>,
+): number =>
+  allBars.reduce(
+    (max: number, bar: Pick<BarSettings, "strokeWidth">) =>
+      Math.max(max, parseStrokeWidth(bar.strokeWidth)),
+    0,
+  );
+
+/**
+ * Selects the largest strokeWidth of all bars in the stack.
+ * The stack clip path grows by half of this value in every direction.
+ */
+export const selectMaxStrokeWidthOfStack = (
+  state: RechartsRootState,
+  stackId: NormalizedStackId,
+  isPanorama: boolean,
+): number => combineMaxStrokeWidthOfStack(selectAllBarsInStack(state, stackId, isPanorama));
+
+/**
+ * Grows the rectangle by the given amount in every direction.
+ * Rectangles with negative width or height (stackOffset="sign") are normalized
+ * so that the returned rectangle always has non-negative dimensions.
+ */
+export const inflateRectangle = (rect: BarStackItem, inflation: number): BarStackItem => {
+  if (inflation === 0) {
+    return rect;
+  }
+  return {
+    x: Math.min(rect.x, rect.x + rect.width) - inflation,
+    y: Math.min(rect.y, rect.y + rect.height) - inflation,
+    width: Math.abs(rect.width) + 2 * inflation,
+    height: Math.abs(rect.height) + 2 * inflation,
+  };
+};

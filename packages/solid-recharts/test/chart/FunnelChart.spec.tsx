@@ -2,29 +2,24 @@
 // a <Funnel> in a FunnelChart renders one trapezoid per data row, stacked widest →
 // narrowest. `isAnimationActive={false}` so trapezoids are at final geometry;
 // `flush()` because the funnel resolves trapezoids from the store via a selector.
-//
-// Also ported: the FunnelChart layout-context block (viewBox/clipPathId/width/height,
-// via createSelectorTestCase + a value-spy) and the chart-level `onClick` event-fire
-// case. The mouseEnter/mouseMove/mouseLeave chart-level cases are PERMANENT-N/A
-// (non-bubbling wrapper-div handlers; see the note at that test).
-//
-// Per-trapezoid `name` attribute is deferred in the minimal port (see Funnel.tsx),
-// so that reference assertion is intentionally omitted.
 import { describe, expect, it, vi } from "vitest";
 import { flush, For } from "solid-js";
 import { render, fireEvent } from "@solidjs/testing-library";
-import { FunnelChart, Funnel, Tooltip, Cell } from "../../src";
+import { AnimationControllerProvider, FunnelChart, Funnel, Tooltip, Cell } from "../../src";
+import { CompositeAnimationManager } from "../animation/compositeAnimationManager";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
+import { assertNotNull } from "../helper/assertNotNull";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { useChartHeight, useChartWidth, useViewBox } from "../../src/context/chartLayoutContext";
 import { useClipPathId } from "../../src/container/ClipPathProvider";
 
 const data = [
-  { value: 100, name: "Show" },
-  { value: 80, name: "Click" },
-  { value: 50, name: "Visit" },
-  { value: 40, name: "Inquiry" },
-  { value: 26, name: "Order" },
+  { value: 100, name: "展现" },
+  { value: 80, name: "点击" },
+  { value: 50, name: "访问" },
+  { value: 40, name: "咨询" },
+  { value: 26, name: "订单" },
 ];
 
 // Upper-side width of each rendered trapezoid path (first horizontal segment:
@@ -49,6 +44,26 @@ describe("<FunnelChart />", () => {
     expect(container.querySelectorAll(".recharts-trapezoids")).toHaveLength(1);
     expect(container.querySelectorAll(".recharts-funnel-trapezoid")).toHaveLength(data.length);
     expect(container.querySelectorAll(".recharts-trapezoid")).toHaveLength(data.length);
+    data.forEach(({ name }) => {
+      expect(container.querySelectorAll(`[name="${name}"]`)).toHaveLength(1);
+    });
+  });
+
+  it("Renders 1 funnel in FunnelChart with animation", async () => {
+    const animationManager = new CompositeAnimationManager();
+    const { container } = rechartsTestRender(() => (
+      <AnimationControllerProvider value={animationManager.factory}>
+        <FunnelChart width={500} height={300}>
+          <Funnel dataKey="value" data={data} isAnimationActive animationDuration={1} />
+        </FunnelChart>
+      </AnimationControllerProvider>
+    ));
+
+    await animationManager.completeAnimation();
+
+    expect(container.querySelectorAll(".recharts-funnel-trapezoid")).toHaveLength(5);
+    // all trapezoids are visible
+    expect(container.querySelectorAll(".recharts-trapezoid")).toHaveLength(5);
   });
 
   it("stacks trapezoids widest → narrowest (funnel shape)", () => {
@@ -69,9 +84,9 @@ describe("<FunnelChart />", () => {
 
   it("renders two stacked funnels when nested", () => {
     const data02 = [
-      { value: 60, name: "Show" },
-      { value: 50, name: "Click" },
-      { value: 30, name: "Visit" },
+      { value: 60, name: "展现" },
+      { value: 50, name: "点击" },
+      { value: 30, name: "访问" },
     ];
     const { container } = render(() => (
       <FunnelChart width={500} height={300} margin={{ top: 20, right: 50, left: 20, bottom: 0 }}>
@@ -139,45 +154,46 @@ describe("<FunnelChart />", () => {
     // No default trapezoids; one custom circle per row, still wrapped per trapezoid.
     expect(container.querySelectorAll(".recharts-trapezoid")).toHaveLength(0);
     expect(container.querySelectorAll("circle.custom-trap")).toHaveLength(data.length);
-    expect(container.querySelector("circle.custom-trap[data-name='Show']")).not.toBeNull();
+    expect(container.querySelector("circle.custom-trap[data-name='展现']")).not.toBeNull();
   });
 
-  // Ported from recharts' `forEach([onClick, onMouseEnter, onMouseMove, onMouseLeave])`
-  // chart-level event test. Only the `click` case is portable: a trapezoid click
-  // bubbles to the chart surface and fires the FunnelChart-level onClick (wired in
-  // RechartsWrapper). The mouseEnter / mouseMove / mouseLeave cases are PERMANENT-N/A:
-  // RechartsWrapper attaches those directly on the wrapper div (native, non-bubbling
-  // for enter/leave; the wrapper isn't on the bubble path for a descendant move that
-  // the React reference catches via synthetic-event delegation) — probe-verified 0
-  // calls, same conclusion as chartEvents.spec. Funnel ALSO exposes per-trapezoid
-  // onMouseEnter/Leave/Move handlers (fired on the trapezoid itself); those are
-  // exercised by the typed spec + the item-tooltip hover case above.
   const data02 = [
-    { value: 60, name: "Show" },
-    { value: 50, name: "Click" },
-    { value: 30, name: "Visit" },
-    { value: 20, name: "Inquiry" },
-    { value: 6, name: "Order" },
+    { value: 60, name: "展现" },
+    { value: 50, name: "点击" },
+    { value: 30, name: "访问" },
+    { value: 20, name: "咨询" },
+    { value: 6, name: "订单" },
   ];
 
-  it("should fire click event", () => {
+  it.each([
+    { prop: "onClick", event: "click" },
+    { prop: "onMouseEnter", event: "mouseEnter" },
+    { prop: "onMouseMove", event: "mouseMove" },
+    { prop: "onMouseLeave", event: "mouseLeave" },
+  ] as const)("should fire $event event", ({ prop, event }) => {
     const onEventMock = vi.fn();
-    const { container } = render(() => (
+    const { container } = rechartsTestRender(() => (
       <FunnelChart
         margin={{ top: 20, right: 50, left: 20, bottom: 0 }}
         width={500}
         height={300}
-        onClick={onEventMock}
+        {...{ [prop]: onEventMock }}
       >
         <Funnel dataKey="value" data={data} isAnimationActive={false} />
         <Funnel dataKey="value" data={data02} isAnimationActive={false} width="80%" />
       </FunnelChart>
     ));
-    flush();
 
     const trapezoid = container.querySelectorAll(".recharts-funnel-trapezoid")[2];
-    expect(trapezoid).toBeDefined();
-    fireEvent.click(trapezoid!);
+    assertNotNull(trapezoid);
+    const chart = container.querySelector(".recharts-wrapper");
+    assertNotNull(chart);
+    // The browser sends enter and leave to every ancestor that the pointer enters or leaves. They do not
+    // bubble, and Testing Library only sends them to the ancestors in React.
+    const isSentToAncestors = event === "mouseEnter" || event === "mouseLeave";
+    fireEvent[event](isSentToAncestors ? chart : trapezoid);
+    flush();
+    vi.runOnlyPendingTimers();
     flush();
 
     expect(onEventMock).toHaveBeenCalled();

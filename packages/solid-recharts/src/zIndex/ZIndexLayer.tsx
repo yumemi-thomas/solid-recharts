@@ -1,22 +1,25 @@
 // Ported from recharts 3.8.1 src/zIndex/ZIndexLayer.tsx (commit 7a23854).
 // Solid deviations: `useLayoutEffect` → two-arg `createEffect`; `createPortal` →
-// `<Portal mount>`; dispatch → `store.actions.zIndex`.
+// `<Portal mount>`; dispatch → `store.actions.zIndex`. Layers that share a portal are put in the order React
+// commits them (see portalOrder.ts), as Solid appends each Portal when its effect runs.
 import {
+  createContext,
   createEffect,
   createMemo,
-  createRoot,
-  getOwner,
   onCleanup,
   onSettled,
-  runWithOwner,
   Show,
+  useContext,
 } from "solid-js";
-import { Portal, type JSX } from "@solidjs/web";
+import { isServer, Portal, type JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
-import { unregisterCleanup } from "../state/unregisterOnCleanup";
 import { selectZIndexPortalElement } from "./zIndexSelectors";
 import { useIsInChartContext } from "../context/chartLayoutContext";
 import { useIsPanorama } from "../context/PanoramaContext";
+import { addPendingRange, placePendingRanges, type PortalRange } from "./portalOrder";
+
+/** The range of the enclosing ZIndexLayer, for the layers nested in it. */
+export const PortalRangeContext = createContext<PortalRange | null>(null);
 
 export interface ZIndexable {
   /**
@@ -81,46 +84,58 @@ export function ZIndexLayer(props: {
     },
   );
 
-  onSettled(() => {
-    return unregisterCleanup(() => {
-      const actions = zIndexActions;
+  createEffect(
+    () => undefined,
+    () => () => {
       registeredZIndexes.forEach((z) => {
-        actions?.unregisterZIndexPortal({ zIndex: z });
+        zIndexActions?.unregisterZIndexPortal({ zIndex: z });
       });
       registeredZIndexes.clear();
-    });
-  });
+    },
+  );
 
   const targetElement = createMemo(() => portalElement() ?? lastPortalElement);
 
-  // The portal target settles asynchronously (the <g> ref → register → selector),
-  // so this Portal is created during a flush, NOT during the initial owned render.
-  // Solid's runEffect invokes an effect's APPLY phase without re-establishing the
-  // effect as owner, so <Portal>'s apply-phase `insert()` would create its child
-  // render-effects with no owner (NO_OWNER_EFFECT — they never dispose). Capture the
-  // component owner and create the Portal inside a `createRoot` parented to it, so
-  // those effects are owned. The root's manual `dispose` is hooked to the keyed
-  // <Show> branch's cleanup: when the target identity changes, the old Portal
-  // subtree is torn down (parenting it to the component owner alone would leave
-  // every previous Portal alive until the whole layer unmounts — stale chart
-  // content stays portal'd into the old <g>).
-  const owner = getOwner();
+  const parentRange = useContext(PortalRangeContext);
+  // The server renders no portals.
+  const tree = isServer ? undefined : document.createTextNode("");
+
+  const renderPortal = (mount: Element, tree: Text): JSX.Element => {
+    // Solid's Portal puts a marker before and after the content. They are next to these once the portal is in the
+    // DOM, and the range moves with them.
+    const first = document.createTextNode("");
+    const last = document.createTextNode("");
+    const range: PortalRange = {
+      tree,
+      first,
+      last,
+      parent: parentRange ?? undefined,
+    };
+    onCleanup(addPendingRange(range));
+    // Created once: when the children of a Portal change, Solid moves its content to the end of the mount, and
+    // React leaves it in place.
+    const content = <PortalRangeContext value={range}>{props.children}</PortalRangeContext>;
+    const portal = (
+      <Portal mount={mount}>
+        {first}
+        {content}
+        {last}
+      </Portal>
+    );
+    // Runs once the update has put the content of its Portals in the DOM, which is later than an effect for
+    // some layers. The first layer to settle puts all layers of the update in order.
+    onSettled(placePendingRanges);
+    return portal;
+  };
 
   return (
-    <Show when={shouldRenderInPortal()} fallback={props.children}>
-      <Show when={targetElement()} keyed>
-        {(mount) => {
-          let disposePortal: (() => void) | undefined;
-          const rendered = runWithOwner(owner, () =>
-            createRoot((dispose) => {
-              disposePortal = dispose;
-              return <Portal mount={mount}>{props.children}</Portal>;
-            }),
-          );
-          onCleanup(() => disposePortal?.());
-          return rendered;
-        }}
+    <>
+      {tree}
+      <Show when={shouldRenderInPortal()} fallback={props.children}>
+        <Show when={tree != null && targetElement()} keyed>
+          {(mount) => (tree == null ? undefined : renderPortal(mount, tree))}
+        </Show>
       </Show>
-    </Show>
+    </>
   );
 }

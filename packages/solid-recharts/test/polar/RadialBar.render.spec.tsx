@@ -36,6 +36,44 @@ describe("<RadialBar /> in RadialBarChart", () => {
     expect((first.getAttribute("d") ?? "").length).toBeGreaterThan(0);
   });
 
+  // recharts renders each sector's shape layer as a direct child of the sectors layer
+  // (RadialBar.tsx:216-266, 784-786), with no wrapping layer.
+  it("renders the sector shapes as direct children of the sectors layer", () => {
+    const { container } = render(() => (
+      <RadialBarChart width={500} height={500} data={PageData}>
+        <RadialBar dataKey="uv" isAnimationActive={false} />
+      </RadialBarChart>
+    ));
+    flush();
+
+    expect(
+      container.querySelectorAll(".recharts-radial-bar-sectors > g.recharts-shape"),
+    ).toHaveLength(PageData.length);
+  });
+
+  // recharts' RadialBarBackgroundSectors returns the ZIndexLayer with the background sectors as its direct
+  // children (src/polar/RadialBar.tsx:707-745): no layer between them. Captured from recharts 3.11.3 in Chromium.
+  it("renders the background sectors as direct children of their zIndex layer", () => {
+    const data = [
+      { name: "a", value: 400 },
+      { name: "b", value: 300 },
+    ];
+    const { container } = render(() => (
+      <RadialBarChart width={300} height={300} data={data} innerRadius={20} outerRadius={120}>
+        <RadialBar dataKey="value" background isAnimationActive={false} />
+      </RadialBarChart>
+    ));
+    flush();
+
+    const layer = container.querySelector(".recharts-zIndex-layer_-50");
+    expect(layer).not.toBeNull();
+    const children = [...(layer?.children ?? [])];
+    expect(children).toHaveLength(2);
+    for (const child of children) {
+      expect(child.getAttribute("class")).toBe("recharts-layer recharts-shape");
+    }
+  });
+
   it("renders nothing when hide is set", () => {
     const { container } = render(() => (
       <RadialBarChart width={500} height={500} data={PageData}>

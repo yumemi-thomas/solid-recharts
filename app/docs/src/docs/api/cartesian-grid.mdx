@@ -34,7 +34,7 @@ import { LineChart, CartesianGrid, XAxis, YAxis } from "solid-recharts";
 | `horizontal`       | `boolean`                      | `true`           | Show or hide horizontal grid lines                         |
 | `vertical`         | `boolean`                      | `true`           | Show or hide vertical grid lines                           |
 | `syncWithTicks`    | `boolean`                      | `false`          | Align grid lines to axis tick positions (not just min/max) |
-| `fill`             | `string`                       | theme (`"none"`) | Background fill color of the chart area                    |
+| `fill`             | `string \| RechartsFill`       | theme (`"none"`) | Background fill color of the chart area                    |
 | `fillOpacity`      | `number`                       | theme            | Opacity of the background fill                             |
 | `horizontalFill`   | `string[]`                     | `[]`             | Colors for alternating horizontal stripes                  |
 | `verticalFill`     | `string[]`                     | `[]`             | Colors for alternating vertical stripes                    |
@@ -57,10 +57,8 @@ docs](https://recharts.org/en-US/api/CartesianGrid) for the complete reference.
   A two-color array creates alternating stripes.
 - The grid layer is rendered behind the chart data; use the `zIndex` prop to adjust
   if needed.
-- Props that are not set fall back to the active theme. Wrap charts in
-  `<RechartsThemeProvider value={lightTheme}>` (or `darkTheme`) to restyle every grid at
-  once; without a provider the grid keeps the `legacyTheme` look (`#ccc` lines, no fill).
-  Explicit props always win over the theme. The theme API is experimental.
+- Props that are not set fall back to the active [theme](/docs/theming), then to the classic look
+  (`#ccc` lines, no fill). Explicit props always win over the theme.
 
 ## See also
 

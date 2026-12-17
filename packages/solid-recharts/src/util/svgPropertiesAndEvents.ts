@@ -6,7 +6,7 @@
 // pattern lands (ActiveShapeUtils). Element inputs currently fall through to
 // `null`. React's `SVGProps`/`CSSProperties` types are replaced with JSX.*
 // from '@solidjs/web'.
-import { isEventKey } from "./excludeEventProps";
+import { isEventKey, toDomEventKey } from "./excludeEventProps";
 import { isDataAttribute, isSvgElementPropKey, toSvgAttributeName } from "./svgPropertiesNoEvents";
 import { svgPropertiesNoEventsKeepCase } from "./svgPropertiesNoEvents";
 
@@ -30,8 +30,28 @@ export function svgPropertiesAndEvents(obj: Record<string, unknown>): Record<str
         result[toSvgAttributeName(key)] = obj[key];
       } else if (isEventKey(key)) {
         // Solid event props (`onMouseEnter`, …) must keep their camelCase key.
-        result[key] = obj[key];
+        result[toDomEventKey(key)] = obj[key];
       }
+    }
+  }
+  return result;
+}
+
+/**
+ * {@link svgPropertiesAndEvents} for component props: it reads only the keys it keeps, so the other
+ * props (a payload, a tooltip payload, …) are not read through the props proxies, and it lists the
+ * keys without asking the proxies for a descriptor of each.
+ */
+export function svgPropertiesAndEventsOfProps(props: object): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const key of Reflect.ownKeys(props)) {
+    if (typeof key !== "string") {
+      continue;
+    }
+    if (isSvgElementPropKey(key) || isDataAttribute(key)) {
+      result[toSvgAttributeName(key)] = Reflect.get(props, key);
+    } else if (isEventKey(key)) {
+      result[toDomEventKey(key)] = Reflect.get(props, key);
     }
   }
   return result;

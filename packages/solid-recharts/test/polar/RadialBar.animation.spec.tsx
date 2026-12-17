@@ -1,94 +1,52 @@
-// Ported from recharts 3.9.0 test/polar/RadialBar/RadialBar.animation.spec.tsx
-// (migrated to the v3.9 animation engine). <RadialBar> animates its ring sectors on
-// the new engine: each sector is driven by <AnimatedItems> + the default
-// `defaultRadialBarAnimateItems` interpolation (matched sectors tween start/end angle
-// prev→next; added sectors sweep endAngle from startAngle to final; removed sectors
-// drop). Animation is driven in tests via AnimationControllerProvider + the new-engine
-// MockControllerAnimationManager (deterministic progress → t mapping).
-//
-// Tier split: settled (t=1) frames are Tier-A — byte-identical to the reference (and
-// to the isAnimationActive=false static render). Mid-animation frames are Tier-B: the
-// exact intermediate easing-frame geometry is coupled to the mock manager's progress→t
-// mapping (a harness detail), so those cases assert the animation runs (frames differ
-// from the settled state) and lands on the byte-identical settled frame.
-//
-// PERMANENT-N/A: the reference `key`-prop re-animation describe uses React's `key`
-// to force a remount (Solid has none); its re-animation-from-zero semantics are the
-// same engine path exercised by the dataKey-change re-animation case ported below.
-//
-// GOTCHA (v3.9 engine): the JavascriptAnimation state machine calls onAnimationStart
-// SYNCHRONOUSLY in its constructor (on first render), not lazily when the first frame
-// ticks — matching recharts 3.9. So right after render onAnimationStart is already
-// called once (toHaveBeenCalledTimes(1)), not not.toHaveBeenCalled().
-import { describe, expect, it, vi } from "vitest";
+// Ported from recharts 3.11.3 test/polar/RadialBar/RadialBar.animation.spec.tsx.
+import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { createSignal, flush } from "solid-js";
-import { render, fireEvent } from "@solidjs/testing-library";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createAnimatedTestCase } from "../helper/createAnimatedTestCase";
+import { pageDataWithFillColor } from "../_data";
+import { RadialBar, RadialBarChart } from "../../src";
+import { getRadialBarPaths } from "../helper/expectRadialBars";
 import { assertNotNull } from "../helper/assertNotNull";
-import { trim } from "../helper/trim";
-import { RadialBarChart, RadialBar } from "../../src";
-import type { AnimationController } from "../../src";
-import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
-import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
-import { PageData, pageDataWithFillColor } from "../_data";
-
-const SECTOR = ".recharts-radial-bar-sectors path.recharts-sector.recharts-radial-bar-sector";
+import { MockAnimationManager } from "../animation/mockControllerAnimationManager";
 
 const smallerData = pageDataWithFillColor.slice(0, 2);
 
 function getRadialBarPathStrings(container: Element): ReadonlyArray<string> {
-  return Array.from(container.querySelectorAll(SECTOR)).map(
-    (bar) => trim(bar.getAttribute("d")) ?? "",
-  );
+  return getRadialBarPaths(container).map((bar) => bar.d);
 }
 
-// The new engine increments the animation id every cycle (useAnimationId), so each
-// re-animation subscribes a fresh AnimationController via the context factory. We hand
-// the context ONE MockControllerAnimationManager whose factory rebinds to the newest
-// AnimationHandle on every subscribe, so `current()` always drives the most recently
-// created animation — the same idiom Radar/Bar.animation.spec use.
-function createManagerRegistry(): {
-  factory: AnimationController;
-  current: () => MockProgressAnimationManager;
-} {
-  const manager = new MockProgressAnimationManager("radialbar-anim");
-  return { factory: manager.factory, current: (): MockProgressAnimationManager => manager };
-}
-
-// Steps the animation through `steps` progress points, asserting each sector path
-// changes from its initial (t=0.1) frame each step and after the final frame; returns
-// the frames. Tier-B: the exact intermediate geometry is harness-coupled, so callers
-// assert movement + the byte-identical settled frame.
 async function expectAnimatedRadialBarPaths(
   container: Element,
-  manager: MockProgressAnimationManager,
-  steps = 5,
+  animationManager: MockAnimationManager,
+  steps: number = 5,
 ): Promise<ReadonlyArray<ReadonlyArray<string>>> {
-  let progress = 0.1;
-  await manager.setAnimationProgress(progress);
-  flush();
-  const stepSize = (1 - progress) / steps;
+  assertNotNull(container);
+  let animationProgress = 0.1;
+  await animationManager.setAnimationProgress(animationProgress);
+  const stepSize = (1 - animationProgress) / steps;
   const initialPaths = getRadialBarPathStrings(container);
 
   const pathsDuringAnimation: Array<ReadonlyArray<string>> = [];
-  for (progress += stepSize; progress < 1; progress += stepSize) {
-    await manager.setAnimationProgress(progress);
-    flush();
+  for (animationProgress += stepSize; animationProgress < 1; animationProgress += stepSize) {
+    await animationManager.setAnimationProgress(animationProgress);
     const currentPaths = getRadialBarPathStrings(container);
     pathsDuringAnimation.push(currentPaths);
+
     initialPaths.forEach((initial, index) => {
       expect(currentPaths[index]).not.toBe(initial);
     });
   }
 
-  await manager.completeAnimation();
-  flush();
+  await animationManager.completeAnimation();
   const finalPaths = getRadialBarPathStrings(container);
   finalPaths.forEach((final, index) => {
     expect(final).not.toBe(initialPaths[index]);
   });
+
   pathsDuringAnimation.push(finalPaths);
+
   expect(pathsDuringAnimation).toHaveLength(steps);
+
   return pathsDuringAnimation;
 }
 
@@ -96,124 +54,96 @@ describe("RadialBar animation", () => {
   const onAnimationStart = vi.fn();
   const onAnimationEnd = vi.fn();
 
-  // Byte-identical settled ring geometry for smallerData (dataKey="uv", 400x400).
-  const settledPaths = [
-    "M 269.8,200 A 69.8,69.8,0, 1,0, 269.8,200.0012 L 207.8,200.0001 A 7.8,7.8,0, 1,1, 207.8,200 Z",
-    "M 347.8,200 A 147.8,147.8,0, 1,0, 285.4481,320.5963 L 249.6038,270.0079 A 85.8,85.8,0, 1,1, 285.8,200 Z",
-  ];
+  beforeEach(() => {
+    onAnimationStart.mockClear();
+    onAnimationEnd.mockClear();
+  });
 
   describe("with isAnimationActive=false", () => {
-    it("should render all bars without animation", () => {
-      const { container } = render(() => (
-        <RadialBarChart width={400} height={400} data={smallerData}>
-          <RadialBar dataKey="uv" isAnimationActive={false} />
-        </RadialBarChart>
-      ));
-      flush();
-      expect(getRadialBarPathStrings(container)).toEqual(settledPaths);
-    });
+    const renderTestCase = createAnimatedTestCase((props) => (
+      <RadialBarChart width={400} height={400} data={smallerData}>
+        <RadialBar dataKey="uv" isAnimationActive={false} />
+        {props.children}
+      </RadialBarChart>
+    ));
 
-    it("does not call the animation callbacks when isAnimationActive=false", () => {
-      const start = vi.fn();
-      const end = vi.fn();
-      const { container } = render(() => (
-        <RadialBarChart width={500} height={500} data={PageData}>
-          <RadialBar
-            dataKey="uv"
-            isAnimationActive={false}
-            onAnimationStart={start}
-            onAnimationEnd={end}
-          />
-        </RadialBarChart>
-      ));
-      flush();
-      expect(container.querySelectorAll(SECTOR)).toHaveLength(PageData.length);
-      expect(start).not.toHaveBeenCalled();
-      expect(end).not.toHaveBeenCalled();
+    it("should render all bars without animation", () => {
+      const { container } = renderTestCase();
+      const expected = [
+        "M 269.8,200 A 69.8,69.8,0, 1,0, 269.8,200.0012 L 207.8,200.0001 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+        "M 347.8,200 A 147.8,147.8,0, 1,0, 285.4481,320.5963 L 249.6038,270.0079 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+      ];
+      expect(getRadialBarPathStrings(container)).toEqual(expected);
     });
   });
 
   describe("initial animation with simple props", () => {
-    it("grows the rings from zero-sweep (t=0) to full (t=1)", async () => {
-      const manager = new MockProgressAnimationManager("radialbar-anim");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <RadialBarChart width={500} height={500} data={PageData}>
-            <RadialBar dataKey="uv" fill="#8884d8" />
-          </RadialBarChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
+    const renderTestCase = createAnimatedTestCase((props) => (
+      <RadialBarChart width={400} height={400} data={smallerData}>
+        <RadialBar
+          dataKey="uv"
+          isAnimationActive
+          onAnimationStart={onAnimationStart}
+          onAnimationEnd={onAnimationEnd}
+        />
+        {props.children}
+      </RadialBarChart>
+    ));
 
-      // t=0: every ring has zero sweep (endAngle === startAngle) → no sector path.
-      expect(container.querySelectorAll(SECTOR)).toHaveLength(0);
-
-      await manager.completeAnimation();
-      flush();
-      expect(container.querySelectorAll(SECTOR)).toHaveLength(PageData.length);
+    it("should render paths with animation", async () => {
+      const { container, animationManager } = renderTestCase();
+      const paths = await expectAnimatedRadialBarPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 269.8,200 A 69.8,69.8,0, 0,0, 131.2126,188.154 L 192.3132,198.6762 A 7.8,7.8,0, 0,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 0,0, 79.8649,113.9048 L 130.2598,150.0205 A 85.8,85.8,0, 0,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 204.1953,269.6738 L 200.4688,207.7859 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 108.8263,316.3279 L 147.0723,267.53 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 259.0019,237.2936 L 206.5933,204.1675 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 220.3881,346.387 L 211.8356,284.9798 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 269.2789,208.5131 L 207.7418,200.9513 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 272.5059,328.7934 L 242.0907,274.7664 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 269.8,200.0012 L 207.8,200.0001 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 285.4481,320.5963 L 249.6038,270.0079 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+      ]);
     });
 
-    it("should render paths with animation, landing on the settled frame", async () => {
-      onAnimationStart.mockClear();
-      onAnimationEnd.mockClear();
-      const manager = new MockProgressAnimationManager("radialbar-anim");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <RadialBarChart width={400} height={400} data={smallerData}>
-            <RadialBar
-              dataKey="uv"
-              isAnimationActive
-              onAnimationStart={onAnimationStart}
-              onAnimationEnd={onAnimationEnd}
-            />
-          </RadialBarChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
+    // https://github.com/recharts/recharts/issues/8229
+    it("should update the same sector elements instead of remounting them on every frame", async () => {
+      const { container, animationManager } = renderTestCase();
 
-      // Tier-B: the exact intermediate easing frames are harness-coupled, so we assert
-      // the animation runs (frames differ from the settled state) and lands on the
-      // byte-identical settled rings.
-      const paths = await expectAnimatedRadialBarPaths(container, manager);
-      expect(paths).toHaveLength(5);
-      expect(paths[paths.length - 1]).toEqual(settledPaths);
-      // A mid frame is not yet settled (rings still sweeping open).
-      expect(paths[0]).not.toEqual(settledPaths);
-      expect(onAnimationEnd).toHaveBeenCalledTimes(1);
-    });
+      await animationManager.setAnimationProgress(0.1);
+      const initialPaths = Array.from(
+        container.querySelectorAll("path.recharts-radial-bar-sector"),
+      );
+      expect(initialPaths).toHaveLength(2);
 
-    it("calls onAnimationStart when the animation begins and onAnimationEnd when it ends", async () => {
-      const start = vi.fn();
-      const end = vi.fn();
-      const manager = new MockProgressAnimationManager("radialbar-anim-cb");
-      render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <RadialBarChart width={500} height={500} data={PageData}>
-            <RadialBar
-              dataKey="uv"
-              isAnimationActive
-              onAnimationStart={start}
-              onAnimationEnd={end}
-            />
-          </RadialBarChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
+      for (const progress of [0.3, 0.6, 0.9]) {
+        await animationManager.setAnimationProgress(progress);
+        const currentPaths = Array.from(
+          container.querySelectorAll("path.recharts-radial-bar-sector"),
+        );
+        expect(currentPaths).toHaveLength(initialPaths.length);
+        currentPaths.forEach((path, index) => {
+          expect(path).toBe(initialPaths[index]);
+        });
+      }
 
-      // v3.9 engine: onAnimationStart fires synchronously in the JavascriptAnimation
-      // constructor on first render (matching recharts 3.9).
-      expect(start).toHaveBeenCalledTimes(1);
-      expect(end).not.toHaveBeenCalled();
-
-      await manager.setAnimationProgress(0.1);
-      flush();
-      expect(start).toHaveBeenCalledTimes(1);
-      expect(end).not.toHaveBeenCalled();
-
-      await manager.completeAnimation();
-      flush();
-      expect(start).toHaveBeenCalledTimes(1);
-      expect(end).toHaveBeenCalledTimes(1);
+      await animationManager.completeAnimation();
+      const finalPaths = Array.from(container.querySelectorAll("path.recharts-radial-bar-sector"));
+      expect(finalPaths).toHaveLength(initialPaths.length);
+      finalPaths.forEach((path, index) => {
+        expect(path).toBe(initialPaths[index]);
+      });
     });
   });
 
@@ -222,7 +152,7 @@ describe("RadialBar animation", () => {
       animationElapsedTime?: number;
       isAnimating?: boolean;
       isEntrance?: boolean;
-    }): JSX.Element {
+    }) {
       return (
         <path
           class="custom-radial-bar-shape"
@@ -233,32 +163,24 @@ describe("RadialBar animation", () => {
       );
     }
 
-    it("should pass animationElapsedTime, isAnimating, isEntrance props to the custom shape", async () => {
-      const manager = new MockProgressAnimationManager("radialbar-anim");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <RadialBarChart width={400} height={400} data={smallerData}>
-            <RadialBar
-              dataKey="uv"
-              isAnimationActive
-              animationEasing="linear"
-              shape={CustomShape}
-            />
-          </RadialBarChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
+    const renderShapeTestCase = createAnimatedTestCase((props) => (
+      <RadialBarChart width={400} height={400} data={smallerData}>
+        <RadialBar dataKey="uv" isAnimationActive animationEasing="linear" shape={CustomShape} />
+        {props.children}
+      </RadialBarChart>
+    ));
 
-      await manager.setAnimationProgress(0.5);
-      flush();
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
       const shapeDuringAnimation = container.querySelector(".custom-radial-bar-shape");
       assertNotNull(shapeDuringAnimation);
       expect(shapeDuringAnimation.getAttribute("data-t")).toBe("0.5");
       expect(shapeDuringAnimation.getAttribute("data-is-animating")).toBe("true");
       expect(shapeDuringAnimation.getAttribute("data-is-entrance")).toBe("true");
 
-      await manager.completeAnimation();
-      flush();
+      await animationManager.completeAnimation();
       const shapeAfterAnimation = container.querySelector(".custom-radial-bar-shape");
       assertNotNull(shapeAfterAnimation);
       expect(shapeAfterAnimation.getAttribute("data-t")).toBe("1");
@@ -267,44 +189,115 @@ describe("RadialBar animation", () => {
     });
   });
 
-  // Re-animation has no React `key`: the chart's `dataKey` is a signal swapped via an
-  // in-tree button click (so the re-render runs inside the render-root owner). A fresh
-  // sectors reference yields a new useAnimationId memo → a NEW animation subscribes a
-  // NEW manager via the context factory; the registry drives the most-recently-created
-  // one. Tier-B: assert the animation re-runs and lands on the settled frame.
   describe("when changing dataKey prop", () => {
-    it("should animate the bar paths", async () => {
-      const registry = createManagerRegistry();
+    const MyTestCase = (props: { children: JSX.Element }) => {
       const [dataKey, setDataKey] = createSignal("uv");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={registry.factory}>
-          <button
-            type="button"
-            data-testid="swap"
-            onClick={() => setDataKey((prev) => (prev === "uv" ? "pv" : "uv"))}
-          />
+      const changeDataKey = () => setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
           <RadialBarChart width={400} height={400} data={smallerData}>
             <RadialBar dataKey={dataKey()} isAnimationActive />
+            {props.children}
           </RadialBarChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      await registry.current().completeAnimation();
-      flush();
-      const initial = getRadialBarPathStrings(container);
+        </div>
+      );
+    };
 
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="swap"]');
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
       assertNotNull(button);
-      fireEvent.click(button);
-      flush();
+      act(() => button.click());
+    }
 
-      const paths = await expectAnimatedRadialBarPaths(container, registry.current());
-      const settled = paths[paths.length - 1];
-      expect(paths).toHaveLength(5);
-      // The new dataKey (pv) settles to different geometry than the initial (uv) frame.
-      expect(settled).not.toEqual(initial);
-      // A mid frame differs from the settled state (the animation re-ran).
-      expect(paths[0]).not.toEqual(settled);
+    it("should animate the bar paths", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      const paths = await expectAnimatedRadialBarPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 211.1934,268.8966 L 201.2508,207.6991 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 329.4877,271.2586 L 275.1694,241.3666 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 155.3695,253.6671 L 195.0126,205.9972 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 343.9262,233.6166 L 283.5512,219.5149 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 136.4884,228.9538 L 192.9027,203.2355 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 347.2586,212.6388 L 285.4857,207.337 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 131.8565,215.1162 L 192.3851,201.6892 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 347.7745,202.7448 L 285.7852,201.5934 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 131.0946,211.1396 L 192.3,201.2448 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 347.8,200.0026 L 285.8,200.0015 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+      ]);
+    });
+  });
+
+  describe("when the RadialBar has a key prop to force re-animation", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const changeDataKey = () => setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <RadialBarChart width={400} height={400} data={smallerData}>
+            <Show when={dataKey()} keyed>
+              {(key) => <RadialBar dataKey={key} isAnimationActive />}
+            </Show>
+            {props.children}
+          </RadialBarChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => button.click());
+    }
+
+    it("should re-run the initial animation from the beginning", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      const paths = await expectAnimatedRadialBarPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 269.8,200 A 69.8,69.8,0, 0,0, 200.6617,130.2031 L 200.0739,192.2004 A 7.8,7.8,0, 0,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 0,0, 54.3441,174.9162 L 115.4447,185.4385 A 85.8,85.8,0, 0,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 0,0, 143.7475,158.6757 L 193.7139,195.3821 A 7.8,7.8,0, 0,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 208.8834,347.5328 L 205.1569,285.6449 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 0,0, 130.8439,190.5409 L 192.272,198.943 A 7.8,7.8,0, 0,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 324.9354,278.9683 L 272.5267,245.8422 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 130.5216,206.6922 L 192.2359,200.7478 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 346.6966,218.0264 L 285.1595,210.4646 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 131.0946,211.1396 L 192.3,201.2448 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 347.8,200.0026 L 285.8,200.0015 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+      ]);
     });
   });
 
@@ -312,64 +305,121 @@ describe("RadialBar animation", () => {
     const data1 = smallerData;
     const data2 = pageDataWithFillColor.slice(3, 6);
 
-    it("should animate from 2 to 3 bars", async () => {
-      const registry = createManagerRegistry();
-      const [data, setData] =
-        createSignal<ReadonlyArray<(typeof pageDataWithFillColor)[number]>>(data1);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={registry.factory}>
-          <button
-            type="button"
-            data-testid="swap"
-            onClick={() => setData((prev) => (prev === data1 ? data2 : data1))}
-          />
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(data1);
+      const changeData = () => setData((prevData) => (prevData === data1 ? data2 : data1));
+      return (
+        <div>
+          <button type="button" onClick={changeData}>
+            Change data
+          </button>
           <RadialBarChart width={400} height={400} data={data()}>
             <RadialBar dataKey="uv" isAnimationActive />
+            {props.children}
           </RadialBarChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      await registry.current().completeAnimation();
-      flush();
-      expect(getRadialBarPathStrings(container)).toHaveLength(2);
+        </div>
+      );
+    };
 
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="swap"]');
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
       assertNotNull(button);
-      fireEvent.click(button);
-      flush();
+      act(() => button.click());
+    }
 
-      const paths = await expectAnimatedRadialBarPaths(container, registry.current());
-      expect(paths).toHaveLength(5);
-      // 3 bars after the swap; a mid frame differs from the settled frame.
-      expect(paths[paths.length - 1]).toHaveLength(3);
-      expect(paths[0]).not.toEqual(paths[paths.length - 1]);
+    it("should animate from 2 to 3 bars", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(await expectAnimatedRadialBarPaths(container, animationManager)).toEqual([
+        [
+          "M 247.2,200 A 47.2,47.2,0, 1,0, 246.7306,206.6402 L 205.1483,200.7315 A 5.2,5.2,0, 1,1, 205.2,200 Z",
+          "M 299.2,200 A 99.2,99.2,0, 1,0, 286.9092,247.8271 L 250.113,227.5777 A 57.2,57.2,0, 1,1, 257.2,200 Z",
+          "M 351.2,200 A 151.2,151.2,0, 0,0, 293.3427,81.0522 L 267.4142,114.0933 A 109.2,109.2,0, 0,1, 309.2,200 Z",
+        ],
+        [
+          "M 247.2,200 A 47.2,47.2,0, 1,0, 245.9919,210.6105 L 205.0669,201.169 A 5.2,5.2,0, 1,1, 205.2,200 Z",
+          "M 299.2,200 A 99.2,99.2,0, 1,0, 296.6,222.5627 L 255.7008,213.01 A 57.2,57.2,0, 1,1, 257.2,200 Z",
+          "M 351.2,200 A 151.2,151.2,0, 0,0, 217.5546,49.8225 L 212.6784,91.5385 A 109.2,109.2,0, 0,1, 309.2,200 Z",
+        ],
+        [
+          "M 247.2,200 A 47.2,47.2,0, 1,0, 245.4682,212.6683 L 205.0092,201.3957 A 5.2,5.2,0, 1,1, 205.2,200 Z",
+          "M 299.2,200 A 99.2,99.2,0, 1,0, 298.8366,208.4828 L 256.9905,204.8913 A 57.2,57.2,0, 1,1, 257.2,200 Z",
+          "M 351.2,200 A 151.2,151.2,0, 0,0, 174.0873,51.037 L 181.2852,92.4156 A 109.2,109.2,0, 0,1, 309.2,200 Z",
+        ],
+        [
+          "M 247.2,200 A 47.2,47.2,0, 1,0, 245.1925,213.6189 L 204.9788,201.5004 A 5.2,5.2,0, 1,1, 205.2,200 Z",
+          "M 299.2,200 A 99.2,99.2,0, 1,0, 299.1829,201.8422 L 257.1901,201.0623 A 57.2,57.2,0, 1,1, 257.2,200 Z",
+          "M 351.2,200 A 151.2,151.2,0, 0,0, 154.3436,55.858 L 167.0259,95.8974 A 109.2,109.2,0, 0,1, 309.2,200 Z",
+        ],
+        [
+          "M 247.2,200 A 47.2,47.2,0, 1,0, 245.1127,213.8812 L 204.97,201.5293 A 5.2,5.2,0, 1,1, 205.2,200 Z",
+          "M 299.2,200 A 99.2,99.2,0, 1,0, 299.2,200.0017 L 257.2,200.001 A 57.2,57.2,0, 1,1, 257.2,200 Z",
+          "M 351.2,200 A 151.2,151.2,0, 0,0, 149.0056,57.6588 L 163.1707,97.198 A 109.2,109.2,0, 0,1, 309.2,200 Z",
+        ],
+      ]);
     });
   });
 
   describe("when the radial bar element hides during the animation", () => {
-    it("should not crash when the bar hides during the animation", async () => {
-      const manager = new MockProgressAnimationManager("radialbar-anim");
+    const renderTestCase = createAnimatedTestCase((props) => {
       const [isVisible, setIsVisible] = createSignal(true);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <button type="button" data-testid="toggle" onClick={() => setIsVisible((p) => !p)} />
+      const toggleVisibility = () => setIsVisible((prev) => !prev);
+      return (
+        <div>
+          <button type="button" onClick={toggleVisibility}>
+            Toggle visibility
+          </button>
           <RadialBarChart width={400} height={400} data={smallerData}>
             <RadialBar dataKey="uv" isAnimationActive hide={!isVisible()} />
+            {props.children}
           </RadialBarChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
+        </div>
+      );
+    });
 
-      // Advance mid-animation, then hide the bar: the sectors unmount without crashing.
-      await manager.setAnimationProgress(0.3);
-      flush();
-      expect(getRadialBarPathStrings(container).length).toBeGreaterThan(0);
-
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="toggle"]');
+    it("should not crash when the bar hides during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+      await animationManager.setAnimationProgress(0.3);
+      const button = container.querySelector("button");
       assertNotNull(button);
-      fireEvent.click(button);
-      flush();
-      expect(getRadialBarPathStrings(container)).toHaveLength(0);
+      act(() => button.click());
+      expect(getRadialBarPaths(container)).toHaveLength(0);
+    });
+
+    it("should restart the animation from the beginning when the bar appears again", async () => {
+      const { container, animationManager } = renderTestCase();
+      await animationManager.setAnimationProgress(0.3);
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => button.click());
+      expect(getRadialBarPaths(container)).toHaveLength(0);
+      act(() => button.click());
+      const paths = await expectAnimatedRadialBarPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 269.8,200 A 69.8,69.8,0, 0,0, 131.2126,188.154 L 192.3132,198.6762 A 7.8,7.8,0, 0,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 0,0, 79.8649,113.9048 L 130.2598,150.0205 A 85.8,85.8,0, 0,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 204.1953,269.6738 L 200.4688,207.7859 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 108.8263,316.3279 L 147.0723,267.53 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 259.0019,237.2936 L 206.5933,204.1675 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 220.3881,346.387 L 211.8356,284.9798 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 269.2789,208.5131 L 207.7418,200.9513 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 272.5059,328.7934 L 242.0907,274.7664 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+        [
+          "M 269.8,200 A 69.8,69.8,0, 1,0, 269.8,200.0012 L 207.8,200.0001 A 7.8,7.8,0, 1,1, 207.8,200 Z",
+          "M 347.8,200 A 147.8,147.8,0, 1,0, 285.4481,320.5963 L 249.6038,270.0079 A 85.8,85.8,0, 1,1, 285.8,200 Z",
+        ],
+      ]);
     });
   });
 });

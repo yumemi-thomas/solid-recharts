@@ -1,34 +1,28 @@
-// Ported from recharts 3.8.1 src/polar/PolarAngleAxis.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/polar/PolarAngleAxis.tsx.
 //
-// MINIMAL PORT — registers an AngleAxisSettings into the polarAxis slice and
-// renders the axis line (Polygon/Dot) + one tick (line + <Text> label) per tick.
-// Pure geometry helpers (getTickLineCoord/getTickTextAnchor/getTickTextVerticalAnchor)
-// are copied verbatim.
-//
-// Solid deviations: `resolveDefaultProps`→`merge`; the SetAngleAxisSettings
-// effect-dispatch → `createEffect`/`onCleanup` (add overwrites by id, so no
-// separate replace); `clsx`→joined string; events handled via Solid delegation.
-// Per-tick pointer/touch events ARE wired (props-first `(tickItem, index, event)`,
-// forwarded onto each tick `<Layer>`). FUNCTION-form `tick` IS wired (called with
-// the reference's renderTickItem content props — x/y/cx/cy/radius/payload/anchors).
-// Object-form `axisLine`/`tickLine` presentation merge IS wired (extra props
-// restyle the shapes; geometry stays computed, matching the reference order).
-// DEFERRED (documented): ELEMENT-form `tick` (Solid can't React.cloneElement an
-// evaluated element to inject computed x/y/payload — use the function form
-// instead). NOTE: the reference PolarAngleAxis renders no axis `label` title
-// either (only PolarRadiusAxis does) — no gap there.
-import { For, merge, Show } from "solid-js";
+// Solid deviations: registration goes through `store.actions.*.register*` (state/registry.ts); a custom `tick` is a function, not an element.
+import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { createMemo, createProjection, For, Show } from "solid-js";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { JSX } from "@solidjs/web";
-import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
+import { pickSvgProps } from "../util/pickSvgProps";
+import {
+  type CamelSvgProps,
+  svgPropertiesNoEvents,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+} from "../util/svgPropertiesNoEvents";
+import type { Styles1D } from "../theme/RechartsTheme";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { Layer } from "../container/Layer";
 import { Dot, type DotProps } from "../shape/Dot";
 import { Polygon, type PolygonProps } from "../shape/Polygon";
-import { Text, TextAnchor, TextVerticalAnchor } from "../component/Text";
+import { Text, TextAnchor, type Props as TextProps, TextVerticalAnchor } from "../component/Text";
 import {
   AxisDomain,
   AxisDomainTypeInput,
   AxisTick,
+  CartesianTickSettings,
   Coordinate,
   DataKey,
   ScaleType,
@@ -39,6 +33,7 @@ import { NiceTicksAlgorithm } from "../state/cartesianAxisSlice";
 import { AngleAxisSettings } from "../state/polarAxisSlice";
 import { degreeToRadian, polarToCartesian } from "../util/PolarUtils";
 import { isNumOrStr } from "../util/DataUtils";
+import { reuseEqualItems, shallowEqual } from "../util/ShallowEqual";
 import {
   selectPolarAngleAxisTicks,
   selectPolarAxisScale,
@@ -48,12 +43,44 @@ import { useIsPanorama } from "../context/PanoramaContext";
 import { usePolarChartLayout } from "../context/chartLayoutContext";
 import { getAxisTypeBasedOnLayout } from "../util/getAxisTypeBasedOnLayout";
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
-import { registerInStore } from "../state/registerInStore";
+import { getClassFromUnknown } from "../util/getClassFromUnknown";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 
 const eps = 1e-5;
 const COS_45 = Math.cos(degreeToRadian(45));
+
+// SVG presentation props that the axis passes to its lines and tick texts, minus the ones it redeclares below.
+export type PolarAxisSvgAttributes = Omit<
+  CamelSvgProps<JSX.TextSVGAttributes<SVGTextElement>>,
+  | `on${string}`
+  | "angle"
+  | "children"
+  | "class"
+  | "id"
+  | "name"
+  | "orientation"
+  | "radius"
+  | "ref"
+  | "scale"
+  | "style"
+  | "type"
+  | keyof Styles1D
+>;
+
+/** The props of a polar axis that its lines and tick texts inherit, in camelCase. */
+export function pickPolarAxisSvgProps(props: object): Record<string, unknown> {
+  const {
+    type: _type,
+    scale: _scale,
+    orientation: _orientation,
+    name: _name,
+    angle: _angle,
+    radius: _radius,
+    ...svgProps
+  } = pickSvgProps(props);
+  return svgProps;
+}
 
 /** The object form of `axisLine`/`tickLine`: presentation props only (`class`
  * and geometry are omitted — the axis owns class and computes geometry;
@@ -63,7 +90,8 @@ const COS_45 = Math.cos(degreeToRadian(45));
 export type PolarAxisLineObjectProps = Omit<PolygonProps, "class" | "children" | "ref" | "points"> &
   Omit<DotProps, "class" | "children" | "ref" | "cx" | "cy" | "r">;
 
-export interface PolarAngleAxisProps<DataPointType = unknown, DataValueType = unknown> {
+export interface PolarAngleAxisProps<DataPointType = unknown, DataValueType = unknown>
+  extends PolarAxisSvgAttributes, Styles1D, PolarAngleAxisTickEvents {
   angleAxisId?: string | number;
   /** HTML id attribute for the axis layer. */
   id?: string;
@@ -87,8 +115,9 @@ export interface PolarAngleAxisProps<DataPointType = unknown, DataValueType = un
    * Tick labels: boolean toggles the default `<Text>`; a function is called per
    * tick with {@link PolarAngleTickContentProps} (recharts' renderTickItem props).
    * ELEMENT form is unsupported (Solid cannot clone-and-inject computed props).
+   * An object supplies props of the tick `<Text>`; its `class` goes on each tick group.
    */
-  tick?: TickProp<PolarAngleTickContentProps>;
+  tick?: CartesianTickSettings | TickProp<PolarAngleTickContentProps>;
   tickCount?: number;
   tickFormatter?: (value: unknown, index: number) => string;
   /** Tick lines: boolean toggles them; an object supplies extra presentation
@@ -103,24 +132,13 @@ export interface PolarAngleAxisProps<DataPointType = unknown, DataValueType = un
   reversed?: boolean;
   allowDecimals?: boolean;
   name?: string;
-  stroke?: string;
+  /** Styles of the axis line, the tick lines and the tick texts. */
+  style?: JSX.CSSProperties;
   hide?: boolean;
   niceTicks?: NiceTicksAlgorithm;
   /** Z-index layering (reference default: DefaultZIndexes.axis). */
   zIndex?: number;
   class?: string;
-  /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
 }
 
 export const polarAngleAxisDefaultProps = {
@@ -179,13 +197,6 @@ const getTickTextVerticalAnchor = (data: TickItem): TextVerticalAnchor => {
   return "middle";
 };
 
-/** Props-first per-tick event handler: `(tickItem, index, event)` (recharts convention). */
-export type PolarTickEventHandler<E extends Event> = (
-  data: TickItem,
-  index: number,
-  event: E,
-) => void;
-
 /**
  * The props a PolarAngleAxis passes to a function-form `tick` renderer, matching
  * the object recharts' renderTickItem builds (axis svg props + anchors + geometry).
@@ -201,129 +212,85 @@ export interface PolarAngleTickContentProps {
   textAnchor: TextAnchor;
   verticalAnchor: TextVerticalAnchor;
   orientation: "inner" | "outer";
-  /** Tick rotation angle; the port does not expose the axis `angle` prop, so 0. */
+  /** Tick rotation angle: recharts' default `angle` of the axis, 0. */
   angle: number;
   stroke: string;
+  strokeWidth?: number | string;
+  strokeOpacity?: number | string;
+  strokeDasharray?: string | number;
+  style?: JSX.CSSProperties;
   fill: string | undefined;
 }
 
-/** The per-tick pointer handlers PolarAngleAxis forwards onto each tick `<Layer>`. */
-export interface PolarAngleAxisTickEvents {
-  onClick?: PolarTickEventHandler<MouseEvent>;
-  onMouseEnter?: PolarTickEventHandler<MouseEvent>;
-  onMouseLeave?: PolarTickEventHandler<MouseEvent>;
-  onMouseOver?: PolarTickEventHandler<MouseEvent>;
-  onMouseOut?: PolarTickEventHandler<MouseEvent>;
-  onMouseMove?: PolarTickEventHandler<MouseEvent>;
-  onMouseDown?: PolarTickEventHandler<MouseEvent>;
-  onMouseUp?: PolarTickEventHandler<MouseEvent>;
-  onTouchStart?: PolarTickEventHandler<TouchEvent>;
-  onTouchMove?: PolarTickEventHandler<TouchEvent>;
-  onTouchEnd?: PolarTickEventHandler<TouchEvent>;
-}
+/** The handlers of the ticks, called with `(tickItem, index, event)`. */
+export type PolarAngleAxisTickEvents = ItemEventHandlers<TickItem>;
 
-interface AngleTickProps extends PolarAngleAxisTickEvents {
+/**
+ * A tick of the axis, with everything its row draws. recharts builds these in one map over the ticks
+ * (`Ticks`, PolarAngleAxis.tsx:421-470); so does the port, in one memo, and each row reads only its own.
+ */
+interface AngleTickRow {
   entry: TickItem;
   index: number;
-  cx: number;
-  cy: number;
-  radius: number;
-  orientation: "inner" | "outer";
-  tickSize: number;
-  tickLine: boolean | PolarAxisLineObjectProps;
+  class: JSX.ClassValue;
+  /** The tick handlers, called with this tick and its index. */
+  events: Record<string, (event: Event) => void>;
+  /** The attributes of the tick line, or undefined without one. */
+  line: Record<string, unknown> | undefined;
   tick: TickProp<PolarAngleTickContentProps>;
-  stroke: string | undefined;
-  tickFormatter: ((value: unknown, index: number) => string) | undefined;
+  /** recharts' `tickProps`: what a function-form `tick` gets, and the default `<Text>` draws. */
+  tickProps: PolarAngleTickContentProps;
+  /** The props of an object-form `tick`, kept in camelCase for `<Text>`. */
+  customTickProps: Record<string, unknown> | null;
+  value: string | number;
 }
 
-// Extracted child so every `props.*` read happens inside a tracking scope (JSX);
-// a derived-prop computation in a <For> callback body would fire STRICT_READ_UNTRACKED.
-const AngleAxisTick = (props: AngleTickProps): JSX.Element => {
-  const lineCoord = (): { x1: number; y1: number; x2: number; y2: number } =>
-    getTickLineCoord(
-      props.entry,
-      props.cx,
-      props.cy,
-      props.radius,
-      props.orientation,
-      props.tickSize,
-    );
-  const value = (): string | number => {
-    if (props.tickFormatter) {
-      return props.tickFormatter(props.entry.value, props.index);
-    }
-    return isNumOrStr(props.entry.value) ? props.entry.value : String(props.entry.value);
-  };
-  // The props recharts' renderTickItem hands to a function-form `tick`.
-  const tickContentProps = (): PolarAngleTickContentProps => ({
-    x: lineCoord().x2,
-    y: lineCoord().y2,
-    cx: props.cx,
-    cy: props.cy,
-    radius: props.radius,
-    index: props.index,
-    payload: props.entry,
-    textAnchor: getTickTextAnchor(props.entry, props.orientation),
-    verticalAnchor: getTickTextVerticalAnchor(props.entry),
-    orientation: props.orientation,
-    angle: 0,
-    stroke: "none",
-    fill: props.stroke,
-  });
-  return (
-    <Layer
-      class="recharts-polar-angle-axis-tick"
-      onClick={(e) => props.onClick?.(props.entry, props.index, e)}
-      onMouseEnter={(e) => props.onMouseEnter?.(props.entry, props.index, e)}
-      onMouseLeave={(e) => props.onMouseLeave?.(props.entry, props.index, e)}
-      onMouseOver={(e) => props.onMouseOver?.(props.entry, props.index, e)}
-      onMouseOut={(e) => props.onMouseOut?.(props.entry, props.index, e)}
-      onMouseMove={(e) => props.onMouseMove?.(props.entry, props.index, e)}
-      onMouseDown={(e) => props.onMouseDown?.(props.entry, props.index, e)}
-      onMouseUp={(e) => props.onMouseUp?.(props.entry, props.index, e)}
-      onTouchStart={(e) => props.onTouchStart?.(props.entry, props.index, e)}
-      onTouchMove={(e) => props.onTouchMove?.(props.entry, props.index, e)}
-      onTouchEnd={(e) => props.onTouchEnd?.(props.entry, props.index, e)}
-    >
-      <Show when={props.tickLine}>
-        {/* Object-form tickLine: extra presentation props merged AFTER the
-            defaults but BEFORE the coords (reference tickLineProps order —
-            the object can restyle, not reposition). Kebab via the canonical
-            helper since this is an intrinsic <line>. */}
-        <line
-          class="recharts-polar-angle-axis-tick-line"
-          fill="none"
-          stroke={props.stroke}
-          {...(typeof props.tickLine === "object" && props.tickLine != null
-            ? svgPropertiesNoEvents({ ...props.tickLine })
-            : {})}
-          x1={lineCoord().x1}
-          y1={lineCoord().y1}
-          x2={lineCoord().x2}
-          y2={lineCoord().y2}
-        />
-      </Show>
-      {/* Function-form tick: call with recharts' tick-content props. Ternary (not
-        <Show>) so the constant branch doesn't trip STRICT_READ. ELEMENT-form is
-        unsupported (Solid can't clone-and-inject computed props into an evaluated
-        node) — use the function form instead. */}
-      {typeof props.tick === "function" ? (
-        props.tick(tickContentProps())
-      ) : (
-        <Text
-          class="recharts-polar-angle-axis-tick-value"
-          stroke="none"
-          fill={props.stroke}
-          x={lineCoord().x2}
-          y={lineCoord().y2}
-          textAnchor={getTickTextAnchor(props.entry, props.orientation)}
-          verticalAnchor={getTickTextVerticalAnchor(props.entry)}
-        >
-          {value()}
-        </Text>
-      )}
-    </Layer>
-  );
+const sameKeys = (a: object, b: object): boolean => shallowEqual(Object.keys(a), Object.keys(b));
+
+/** A row equal to the one before draws the same: it is kept, so the tick is not updated (F7). */
+const sameAngleTick = (a: AngleTickRow, b: AngleTickRow): boolean =>
+  a.entry === b.entry &&
+  a.index === b.index &&
+  a.value === b.value &&
+  a.tick === b.tick &&
+  shallowEqual(a.class, b.class) &&
+  sameKeys(a.events, b.events) &&
+  shallowEqual(a.line, b.line) &&
+  shallowEqual(a.tickProps, b.tickProps) &&
+  shallowEqual(a.customTickProps, b.customTickProps);
+
+const AngleAxisTick = (props: { row: AngleTickRow }): JSX.Element => (
+  // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
+  <g class={props.row.class} {...props.row.events}>
+    <Show when={props.row.line}>
+      {(line) => <line class="recharts-polar-angle-axis-tick-line" {...line()} />}
+    </Show>
+    {/* Function-form tick: called with recharts' tick props. Ternary (not <Show>) so the constant
+        branch doesn't trip STRICT_READ. ELEMENT-form is unsupported (Solid can't clone-and-inject
+        computed props into an evaluated node): use the function form instead. */}
+    {typeof props.row.tick === "function" ? (
+      props.row.tick(props.row.tickProps)
+    ) : props.row.tick === false ? null : (
+      <AngleAxisTickText row={props.row} />
+    )}
+  </g>
+);
+
+/** What the default tick `<Text>` gets: recharts' `<Text {...tickProps}>`, where `tickProps` holds `customTickProps` (PolarAngleAxis.tsx:417, 437-450). */
+const getTickTextProps = (row: AngleTickRow): TextProps => ({
+  ...row.tickProps,
+  ...row.customTickProps,
+  class: "recharts-polar-angle-axis-tick-value",
+  x: row.tickProps.x,
+  y: row.tickProps.y,
+  children: row.value,
+});
+
+const AngleAxisTickText = (props: { row: AngleTickRow }): JSX.Element => {
+  // A new row comes with each render, as recharts renders a new `<Text>`. The projection keeps one property per
+  // prop of the Text, so a resize, which moves the tick, updates the position and not the words or the style.
+  const text = createProjection<TextProps>(() => getTickTextProps(props.row), {});
+  return <Text {...text} />;
 };
 
 export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>(
@@ -331,83 +298,176 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
 ): JSX.Element {
   const store = useAppStore();
   const layout = usePolarChartLayout();
-  const merged = merge(polarAngleAxisDefaultProps, props);
+  const merged = resolveDefaultProps(props, polarAngleAxisDefaultProps);
   const isPanorama = useIsPanorama();
+  // The theme gives defaults to the axis line, the tick lines and the tick texts.
+  const propsWithTheme = useBackwardsCompatibleTheme<Styles1D>(
+    (theme) => theme.axis,
+    () => props,
+    undefined,
+  );
+  const axisProps = createMemo(() => pickPolarAxisSvgProps(propsWithTheme()));
 
   if (store != null) {
-    registerInStore<AngleAxisSettings>(
-      (): AngleAxisSettings | undefined => {
-        const evaluatedType = getAxisTypeBasedOnLayout(layout(), "angleAxis", merged.type);
-        if (evaluatedType == null) {
-          return undefined;
-        }
-        return {
-          id: merged.angleAxisId,
-          scale: merged.scale,
-          type: evaluatedType,
-          dataKey: merged.dataKey,
-          unit: undefined,
-          name: merged.name,
-          // Ignored on purpose: axis calc behaves as if false (recharts note).
-          allowDuplicatedCategory: false,
-          allowDataOverflow: false,
-          reversed: merged.reversed,
-          includeHidden: false,
-          domain: merged.domain,
-          allowDecimals: merged.allowDecimals,
-          tickCount: merged.tickCount,
-          ticks: merged.ticks,
-          // DEVIATION: the settings slice shares the cartesian tick renderer type,
-          // so a polar function-form renderer is recorded as `true` (presence only —
-          // the renderer itself stays local to this component's render; no selector
-          // reads the function back out of the store).
-          tick: typeof merged.tick === "function" ? true : merged.tick,
-          niceTicks: merged.niceTicks,
-        };
-      },
-      {
-        // addAngleAxis overwrites by id, so it doubles as replace-on-change.
-        add: (next) => store.actions.polarAxis.addAngleAxis(next),
-        replace: (_prev, next) => store.actions.polarAxis.addAngleAxis(next),
-        remove: (prev) => store.actions.polarAxis.removeAngleAxis(prev),
-      },
-    );
+    store.actions.polarAxis.registerAngleAxis((): AngleAxisSettings | undefined => {
+      const evaluatedType = getAxisTypeBasedOnLayout(layout(), "angleAxis", merged.type);
+      if (evaluatedType == null) {
+        return undefined;
+      }
+      return {
+        id: merged.angleAxisId,
+        scale: merged.scale,
+        type: evaluatedType,
+        dataKey: merged.dataKey,
+        unit: undefined,
+        name: merged.name,
+        // Ignored on purpose: axis calc behaves as if false (recharts note).
+        allowDuplicatedCategory: false,
+        allowDataOverflow: false,
+        reversed: merged.reversed,
+        includeHidden: false,
+        domain: merged.domain,
+        allowDecimals: merged.allowDecimals,
+        tickCount: merged.tickCount,
+        ticks: merged.ticks,
+        // DEVIATION: the settings slice shares the cartesian tick renderer type,
+        // so a polar function-form renderer is recorded as `true` (presence only —
+        // the renderer itself stays local to this component's render; no selector
+        // reads the function back out of the store).
+        tick: typeof merged.tick === "function" ? true : merged.tick,
+        niceTicks: merged.niceTicks,
+      };
+    });
   }
 
   const viewBox = useAppSelector(selectPolarViewBox);
   const scale = useAppSelector((state) =>
     selectPolarAxisScale(state, "angleAxis", merged.angleAxisId),
   );
-  const ticks = useAppSelector((state) =>
+  const selectedTicks = useAppSelector((state) =>
     selectPolarAngleAxisTicks(state, "angleAxis", merged.angleAxisId, isPanorama),
   );
+  // The ticks are built anew on each data change. A tick equal to the one at the same position before is kept,
+  // so the ticks that did not change are not updated (F7).
+  const ticks = createMemo<ReadonlyArray<TickItem> | undefined>((previous) => {
+    const next = selectedTicks();
+    return next == null ? undefined : reuseEqualItems(previous, next, shallowEqual);
+  });
 
-  const renderData = (): {
-    cx: number;
-    cy: number;
-    radius: number;
-    ticks: ReadonlyArray<TickItem>;
-  } | null => {
-    const vb = viewBox();
-    const t = ticks();
-    if (vb == null || scale() == null || t == null || t.length === 0 || merged.hide) {
-      return null;
-    }
-    return { cx: vb.cx, cy: vb.cy, radius: vb.outerRadius, ticks: t };
-  };
+  // The geometry the axis is drawn at, or null when it is not drawn. It does not hold the ticks and keeps its
+  // value while the centre and radius stay the same, so a data change does not move every tick (F7).
+  const renderData = createMemo(
+    (): { cx: number; cy: number; radius: number } | null => {
+      const vb = viewBox();
+      const t = ticks();
+      // recharts does not read `hide` here: a hidden polar axis is still drawn
+      // (PolarAngleAxis.tsx:476, PolarRadiusAxis.tsx:397-418).
+      if (vb == null || scale() == null || t == null || t.length === 0) {
+        return null;
+      }
+      return { cx: vb.cx, cy: vb.cy, radius: vb.outerRadius };
+    },
+    { equals: shallowEqual },
+  );
+  // recharts spreads `svgPropertiesNoEvents(props)` on the axis line, the tick lines and the tick texts, and
+  // its props hold the view box and the defaults: `angle` 0, `cx`, `cy`, `orientation` and `radius` reach the
+  // DOM too (PolarAngleAxis.tsx:379-397, 421-431, 485-491).
+  const axisAttributes = createMemo<Record<string, unknown>>(
+    () => {
+      const rd = renderData();
+      return {
+        ...axisProps(),
+        angle: 0,
+        cx: rd?.cx,
+        cy: rd?.cy,
+        orientation: merged.orientation,
+        radius: rd?.radius,
+      };
+    },
+    { equals: shallowEqual },
+  );
+  const tickRows = createMemo<ReadonlyArray<AngleTickRow>>(
+    (previous) => {
+      const rd = renderData();
+      const entries = ticks();
+      if (rd == null || entries == null) {
+        return [];
+      }
+      const attributes = axisAttributes();
+      const orientation = merged.orientation;
+      const tickSize = merged.tickSize;
+      const tick = merged.tick;
+      const tickLine = merged.tickLine;
+      const tickFormatter = merged.tickFormatter;
+      const stroke = propsWithTheme().stroke;
+      const groupClass = [
+        "recharts-layer recharts-polar-angle-axis-tick",
+        getClassFromUnknown(tick),
+      ];
+      const customTickProps = svgPropertiesNoEventsFromUnknownKeepCase(tick);
+      // Object-form tickLine: extra presentation props merged AFTER the defaults but BEFORE the coords
+      // (recharts' tickLineProps order: the object can restyle, not reposition).
+      const lineAttributes = tickLine
+        ? {
+            ...svgPropertiesNoEvents(attributes),
+            fill: "none",
+            ...(typeof tickLine === "object" ? svgPropertiesNoEvents({ ...tickLine }) : {}),
+          }
+        : undefined;
+      const rows = entries.map((entry, index): AngleTickRow => {
+        const coord = getTickLineCoord(entry, rd.cx, rd.cy, rd.radius, orientation, tickSize);
+        const value = tickFormatter
+          ? tickFormatter(entry.value, index)
+          : isNumOrStr(entry.value)
+            ? entry.value
+            : String(entry.value);
+        return {
+          entry,
+          index,
+          class: groupClass,
+          events: adaptEventsOfChild(
+            props,
+            () => entry,
+            () => index,
+            [],
+          ),
+          line: lineAttributes == null ? undefined : { ...lineAttributes, ...coord },
+          tick,
+          tickProps: {
+            ...attributes,
+            // The values `attributes` holds, typed.
+            angle: 0,
+            cx: rd.cx,
+            cy: rd.cy,
+            orientation,
+            radius: rd.radius,
+            textAnchor: getTickTextAnchor(entry, orientation),
+            verticalAnchor: getTickTextVerticalAnchor(entry),
+            stroke: "none",
+            fill: stroke,
+            index,
+            payload: entry,
+            x: coord.x2,
+            y: coord.y2,
+          },
+          customTickProps,
+          value,
+        };
+      });
+      return reuseEqualItems(previous, rows, sameAngleTick);
+      // Lazy: the rows (and the `tickFormatter` calls) are computed when the ticks render, as recharts calls the
+      // formatter in its render, not for the store states the chart goes through while it registers its items.
+    },
+    { lazy: true },
+  );
 
   const axisClass = (): string =>
     ["recharts-polar-angle-axis", "angleAxis", merged.class]
       .filter((c): c is string => Boolean(c))
       .join(" ");
 
-  const axisLinePoints = (rd: {
-    cx: number;
-    cy: number;
-    radius: number;
-    ticks: ReadonlyArray<TickItem>;
-  }): Coordinate[] =>
-    rd.ticks.map((entry) => polarToCartesian(rd.cx, rd.cy, rd.radius, entry.coordinate));
+  const axisLinePoints = (rd: { cx: number; cy: number; radius: number }): Coordinate[] =>
+    (ticks() ?? []).map((entry) => polarToCartesian(rd.cx, rd.cy, rd.radius, entry.coordinate));
 
   return (
     <Show when={renderData()}>
@@ -425,8 +485,8 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
                 fallback={
                   <Polygon
                     class="recharts-polar-angle-axis-line"
+                    {...axisAttributes()}
                     fill="none"
-                    stroke={merged.stroke}
                     {...(typeof merged.axisLine === "object" && merged.axisLine != null
                       ? merged.axisLine
                       : {})}
@@ -436,8 +496,8 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
               >
                 <Dot
                   class="recharts-polar-angle-axis-line"
+                  {...axisAttributes()}
                   fill="none"
-                  stroke={merged.stroke}
                   {...(typeof merged.axisLine === "object" && merged.axisLine != null
                     ? merged.axisLine
                     : {})}
@@ -448,33 +508,9 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
               </Show>
             </Show>
             <Layer class="recharts-polar-angle-axis-ticks">
-              <For each={rd().ticks}>
-                {(entry, i) => (
-                  <AngleAxisTick
-                    entry={entry}
-                    index={i()}
-                    cx={rd().cx}
-                    cy={rd().cy}
-                    radius={rd().radius}
-                    orientation={merged.orientation}
-                    tickSize={merged.tickSize}
-                    tickLine={merged.tickLine}
-                    tick={merged.tick}
-                    stroke={merged.stroke}
-                    tickFormatter={merged.tickFormatter}
-                    onClick={props.onClick}
-                    onMouseEnter={props.onMouseEnter}
-                    onMouseLeave={props.onMouseLeave}
-                    onMouseOver={props.onMouseOver}
-                    onMouseOut={props.onMouseOut}
-                    onMouseMove={props.onMouseMove}
-                    onMouseDown={props.onMouseDown}
-                    onMouseUp={props.onMouseUp}
-                    onTouchStart={props.onTouchStart}
-                    onTouchMove={props.onTouchMove}
-                    onTouchEnd={props.onTouchEnd}
-                  />
-                )}
+              {/* Keyed by coordinate, as recharts keys the ticks (`tick-${entry.coordinate}`). */}
+              <For each={tickRows()} keyed={(row) => row.entry.coordinate}>
+                {(row) => <AngleAxisTick row={row()} />}
               </For>
             </Layer>
           </Layer>

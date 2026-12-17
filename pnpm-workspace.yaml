@@ -15,19 +15,7 @@ allowBuilds:
 # Pre/post scripts must run so the library's `pretest` reference gate fires.
 enablePrePostScripts: true
 
-# Solid 2.0 release candidates and their tooling publish faster than the default
-# minimum release age. Keep this list to the exact versions pinned in the manifests.
-minimumReleaseAgeExclude:
-  - solid-js@2.0.0-rc.19
-  - "@solidjs/web@2.0.0-rc.19"
-  - "@solidjs/signals@2.0.0-rc.19"
-  - "@solidjs/diagnostics@2.0.0-rc.19"
-  - "@solidjs/compiler@2.0.0-rc.19"
-  - "@solidjs/babel-plugin@2.0.0-rc.19"
-  - "@solidjs/vite-plugin@3.0.0-next.52"
-  - "@solidjs/testing-library@1.0.0-rc.2"
-
-# Release-candidate Solid 2.0 + Vite+ toolchain: hoisted layout so plugin peer
+# Solid 2.0 + Vite+ toolchain: hoisted layout so plugin peer
 # resolution and the `vp` bin behave like the npm-flat setup proven green.
 nodeLinker: hoisted
 
@@ -40,10 +28,15 @@ nodeLinker: hoisted
 # Oxlint the plugin runs on Oxlint's parser and only uses those packages' type
 # definitions and utilities, never the TypeScript compiler API, so accept TS 7 for
 # them. Revisit when typescript-eslint declares TS 7 support.
+#
+# `@solidjs/vite-plugin` 3.0.1 lists jest-dom up to 7 as an optional peer. It only looks up
+# `@testing-library/jest-dom/vitest` to add it as a setup file, which jest-dom 8 (the release
+# that supports Vitest 5) still provides. Revisit when the plugin widens its range.
 peerDependencyRules:
   allowedVersions:
     vite: "*"
     typescript: "7"
+    "@testing-library/jest-dom": "8"
 
 # Remap `vite` to the Vite+ engine (@voidzero-dev/vite-plus-core) for every specifier,
 # including plugin peer ranges, and pin `vitest` to the stock release vite-plus bundles
@@ -51,5 +44,17 @@ peerDependencyRules:
 # Vitest copy (see node_modules/vite-plus/README.md). Keep both in lockstep with the
 # installed `vite-plus` version / `vp toolchain vitest`.
 overrides:
-  vite@*: "npm:@voidzero-dev/vite-plus-core@1.4.0"
-  vitest@*: "5.0.5"
+  vite@*: "npm:@voidzero-dev/vite-plus-core@8.4.4000"
+  vitest@*: "5.1.2"
+
+minimumReleaseAgeExclude:
+  - "@voidzero-dev/vite-plus-core@8.4.4000"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.11.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.11.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.11.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.11.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.11.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.11.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.11.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.11.0"
+  - vite-plus@1.11.0

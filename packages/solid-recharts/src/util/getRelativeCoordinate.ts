@@ -1,5 +1,6 @@
 // Ported from recharts 3.8.1 src/util/getRelativeCoordinate.ts (commit 7a23854).
-// Pure function — no framework surface — so behavior is byte-identical to recharts.
+// Deviation: recharts hands out React events, whose `currentTarget` is typed as the element. The handlers
+// here receive the native event, so that is accepted too.
 
 import {
   RelativePointer,
@@ -16,6 +17,17 @@ function isSvgPointer(
   pointer: MousePointer | TouchPointer,
 ): pointer is SVGMousePointer | SVGTouchPointer {
   return "getBBox" in pointer.currentTarget && typeof pointer.currentTarget.getBBox === "function";
+}
+
+function assertIsPointer(
+  event: MousePointer | TouchPointer | MouseEvent | TouchEvent,
+): asserts event is MousePointer | TouchPointer {
+  const target: unknown = event.currentTarget;
+  if (typeof target !== "object" || target == null || !("getBoundingClientRect" in target)) {
+    throw new TypeError(
+      "getRelativeCoordinate: the event has no element as its currentTarget. Call it while the event is handled.",
+    );
+  }
 }
 
 /**
@@ -40,11 +52,12 @@ function isSvgPointer(
  * @param event The mouse or touch event from event handlers (works with both HTML and SVG elements)
  * @returns Coordinates relative to the top-left corner of the element. Single object for Mouse events, array of objects for Touch events.
  */
-export function getRelativeCoordinate(event: MousePointer): RelativePointer;
-export function getRelativeCoordinate(event: TouchPointer): Array<RelativePointer>;
+export function getRelativeCoordinate(event: MousePointer | MouseEvent): RelativePointer;
+export function getRelativeCoordinate(event: TouchPointer | TouchEvent): Array<RelativePointer>;
 export function getRelativeCoordinate(
-  event: MousePointer | TouchPointer,
+  event: MousePointer | TouchPointer | MouseEvent | TouchEvent,
 ): RelativePointer | Array<RelativePointer> {
+  assertIsPointer(event);
   const rect = event.currentTarget.getBoundingClientRect();
 
   let scaleX: number, scaleY: number;

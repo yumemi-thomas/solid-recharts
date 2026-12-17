@@ -1,11 +1,7 @@
-// Ported from recharts 3.8.1 test/shape/Symbols.spec.tsx.
-// Harness changes only: render from the local Solid shim (thunk), no React
-// import; `type={undefined}` cast uses `unknown`. The 3 standalone Symbols
-// tests are ported; the 4th ('Expect no points attribute on path') renders a
-// full LineChart with XAxis/YAxis/Line and is DEFERRED until the chart vertical
-// is ported.
+// Ported from recharts 3.11.3 test/shape/Symbols.spec.tsx.
 import { render } from "@solidjs/testing-library";
-import { Surface, Symbols } from "../../src";
+import { Line, LineChart, Surface, Symbols, XAxis, YAxis } from "../../src";
+import { getSymbolHalfWidth } from "../../src/shape/Symbols";
 
 describe("<Symbols />", () => {
   test("Render 1 symbol", () => {
@@ -38,6 +34,46 @@ describe("<Symbols />", () => {
     expect(container.querySelectorAll(".recharts-symbols")).toHaveLength(0);
   });
 
-  // DEFERRED: 'Expect no points attribute on path' renders a full LineChart with
-  // XAxis/YAxis/Line — port it with the chart vertical.
+  test("Expect no points attribute on path", () => {
+    const { container } = render(() => (
+      <LineChart
+        width={400}
+        height={400}
+        data={[
+          { name: "test", uv: 100 },
+          { name: "test2", uv: 120 },
+          { name: "test3", uv: 150 },
+        ]}
+        margin={{ top: 20, right: 20, bottom: 20, left: 20 }}
+      >
+        <XAxis />
+        <YAxis type="category" />
+        <Line dataKey="uv" />
+      </LineChart>
+    ));
+
+    const symbols = container.querySelectorAll(".recharts-line .recharts-line-curve");
+    expect(symbols).toHaveLength(1);
+    expect(symbols[0]).not.toHaveAttribute("points");
+  });
+});
+
+describe("getSymbolHalfWidth", () => {
+  test("returns the radius of a circle", () => {
+    expect(getSymbolHalfWidth("circle", 20, "diameter")).toBeCloseTo(10);
+  });
+
+  test("returns half of the side of a square", () => {
+    expect(getSymbolHalfWidth("square", 20, "diameter")).toBeCloseTo(10);
+  });
+
+  test("returns less than half of the size for diamond, which is narrower than it is tall", () => {
+    expect(getSymbolHalfWidth("diamond", 20, "diameter")).toBeCloseTo(5.774, 3);
+  });
+
+  test("scales with size", () => {
+    expect(getSymbolHalfWidth("star", 40, "diameter")).toBeCloseTo(
+      2 * getSymbolHalfWidth("star", 20, "diameter"),
+    );
+  });
 });

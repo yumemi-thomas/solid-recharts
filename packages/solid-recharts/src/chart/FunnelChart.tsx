@@ -2,7 +2,7 @@
 // `forwardRef` → `ref` prop; thin user-facing wrapper over CartesianChart.
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { CartesianChart } from "./CartesianChart";
+import { CartesianChartImpl } from "./CartesianChart";
 import { CartesianChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["item"];
@@ -17,7 +17,7 @@ export function FunnelChart<DataPointType = unknown>(
   props: FunnelChartProps<DataPointType>,
 ): JSX.Element {
   return (
-    <CartesianChart
+    <CartesianChartImpl
       chartName="FunnelChart"
       defaultTooltipEventType="item"
       validateTooltipEventTypes={allowedTooltipTypes}

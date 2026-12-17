@@ -3,9 +3,11 @@
 // dispatchExternalEvent; React act() → Solid flush().
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush } from "solid-js";
+import { fireEvent } from "@solidjs/testing-library";
 import type { HTMLMousePointer } from "../../src/util/types";
 import { createRechartsStore } from "../../src/state/store";
-import { dispatchMouseMove } from "../../src/state/mouseEventsMiddleware";
+import { dispatchMouseLeaveChart, dispatchMouseMove } from "../../src/state/mouseEventsMiddleware";
+import { dispatchTouchMove } from "../../src/state/touchEventsMiddleware";
 import { dispatchKeyDown } from "../../src/state/keyboardEventsMiddleware";
 import { dispatchExternalEvent } from "../../src/state/externalEventsMiddleware";
 import { getMockDomRect } from "../helper/mockGetBoundingClientRect";
@@ -21,6 +23,8 @@ function createMockMousePointer(x: number, y: number): HTMLMousePointer {
     },
   };
 }
+
+const mockMouseMoveEvent = { type: "mousemove", currentTarget: null };
 
 describe("Throttling Middleware", () => {
   let store: ReturnType<typeof createRechartsStore>;
@@ -195,6 +199,107 @@ describe("Throttling Middleware", () => {
 
       expect(vi.getTimerCount()).toBe(0);
       expect(mockHandler).toHaveBeenCalled();
+    });
+  });
+
+  describe("when there are multiple charts on the same page", () => {
+    let otherStore: ReturnType<typeof createRechartsStore>;
+
+    beforeEach(() => {
+      otherStore = createRechartsStore();
+    });
+
+    function throttleBothCharts(): void {
+      store.actions.eventSettings.setEventSettings({ throttleDelay: 100, throttledEvents: "all" });
+      otherStore.actions.eventSettings.setEventSettings({
+        throttleDelay: 100,
+        throttledEvents: "all",
+      });
+      flush();
+    }
+
+    it("should not cancel the pending mousemove frame of another chart", () => {
+      dispatchMouseMove(store, createMockMousePointer(50, 50));
+      dispatchMouseMove(otherStore, createMockMousePointer(60, 60));
+
+      // One pending frame per chart
+      expect(vi.getTimerCount()).toBe(2);
+    });
+
+    it("should not skip the mousemove timeout of another chart when throttleDelay is a number", () => {
+      throttleBothCharts();
+
+      dispatchMouseMove(store, createMockMousePointer(50, 50));
+      dispatchMouseMove(otherStore, createMockMousePointer(60, 60));
+
+      // One pending timeout per chart
+      expect(vi.getTimerCount()).toBe(2);
+    });
+
+    it("should not cancel the pending mousemove of another chart when the mouse leaves one chart", () => {
+      dispatchMouseMove(store, createMockMousePointer(50, 50));
+      expect(vi.getTimerCount()).toBe(1);
+
+      dispatchMouseLeaveChart(otherStore);
+
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it("should call the leading edge external event handler of every chart", () => {
+      throttleBothCharts();
+      const handler = vi.fn();
+      const otherHandler = vi.fn();
+
+      dispatchExternalEvent(store, { reactEvent: mockMouseMoveEvent, handler });
+      dispatchExternalEvent(otherStore, { reactEvent: mockMouseMoveEvent, handler: otherHandler });
+
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(otherHandler).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(100);
+
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(otherHandler).toHaveBeenCalledTimes(1);
+    });
+
+    it("should call each external event handler with the state of its own chart", () => {
+      throttleBothCharts();
+      store.actions.tooltip.setMouseOverAxisIndex({
+        activeIndex: "1",
+        activeDataKey: undefined,
+        activeCoordinate: { x: 10, y: 20 },
+      });
+      flush();
+      const handler = vi.fn();
+      const otherHandler = vi.fn();
+
+      dispatchExternalEvent(store, { reactEvent: mockMouseMoveEvent, handler });
+      dispatchExternalEvent(otherStore, { reactEvent: mockMouseMoveEvent, handler: otherHandler });
+      vi.advanceTimersByTime(100);
+
+      expect(handler).toHaveBeenCalledWith(
+        expect.objectContaining({ isTooltipActive: true }),
+        expect.anything(),
+      );
+      expect(otherHandler).toHaveBeenCalledTimes(1);
+      expect(otherHandler).toHaveBeenCalledWith(
+        expect.objectContaining({ isTooltipActive: false }),
+        expect.anything(),
+      );
+    });
+
+    it("should not cancel the pending touchmove frame of another chart", () => {
+      const element = document.createElement("div");
+      element.addEventListener("touchmove", (event) => {
+        const { touches } = event;
+        dispatchTouchMove(store, { touches, currentTarget: element });
+        dispatchTouchMove(otherStore, { touches, currentTarget: element });
+      });
+
+      fireEvent.touchMove(element, { touches: [{ clientX: 50, clientY: 50 }] });
+
+      // One pending frame per chart
+      expect(vi.getTimerCount()).toBe(2);
     });
   });
 });

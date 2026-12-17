@@ -95,20 +95,6 @@ describe("<YAxis /> Label", () => {
       const customLabel = screen.getByText("Test Label");
       expect(customLabel).toBeInTheDocument();
     });
-    // SKIP: element-form label — Solid elements are DOM nodes, not introspectable
-    // ({ props }), so parseLabel can't read a passed JSX element (recharts uses
-    // React.isValidElement/cloneElement). Documented deferral.
-    it.skip("should render label if label prop is a React element", () => {
-      render(() => (
-        <AreaChart width={500} height={500} data={PageData}>
-          <Area dataKey="uv" />
-          {/* @ts-expect-error element-form label: a JSX element is not ImplicitLabelType (element-introspection deferral) */}
-          <YAxis label={<span>Test Label</span>} />
-        </AreaChart>
-      ));
-      const customLabel = screen.getByText("Test Label");
-      expect(customLabel).toBeInTheDocument();
-    });
     it("should render label if label props is an object, and it should pass the object as props to the label component", () => {
       const { container } = render(() => (
         <AreaChart width={500} height={500} data={PageData}>
@@ -142,28 +128,6 @@ describe("<YAxis /> Label", () => {
           textContent: "Test Label",
           transform: "rotate(-90, 10, 250)",
           x: "10",
-          y: "250",
-        },
-      ]);
-    });
-    // SKIP: same element-introspection limitation — <Label> with element children.
-    it.skip("renders nonsense if <Label /> itself has element children", () => {
-      const { container } = render(() => (
-        <AreaChart width={500} height={500} data={PageData}>
-          <Area dataKey="uv" />
-          <YAxis>
-            <Label value="Test Label" angle={-80} position="insideEnd">
-              {/* @ts-expect-error the type here says it doesn't accept span, and it is correct! the Label doesn't render it properly */}
-              <span>Additional Content</span>
-            </Label>
-          </YAxis>
-        </AreaChart>
-      ));
-      expectYAxisLabel(container, [
-        {
-          textContent: "[object Object]",
-          transform: "rotate(-80, 35, 250)",
-          x: "35",
           y: "250",
         },
       ]);

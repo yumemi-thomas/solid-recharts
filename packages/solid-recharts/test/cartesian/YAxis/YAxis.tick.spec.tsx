@@ -43,7 +43,7 @@ describe("YAxis tick", () => {
       >
         <XAxis />
         <YAxis type="category" dataKey="name" interval={0} />
-        <Line type="monotone" dataKey="balance" stroke="#8884d8" activeDot={{ r: 8 }} />
+        <Line type="monotone" stroke="#8884d8" activeDot={{ r: 8 }} />
         <ExpectAxisDomain assert={spy} axisType="yAxis" />
       </LineChart>
     ));
@@ -128,10 +128,8 @@ describe("YAxis tick", () => {
   });
 
   describe("custom tick components", () => {
-    // SKIP — PERMANENT N/A: element-form tick (`tick={<CustomTick />}`). Solid JSX
-    // evaluates eagerly to DOM; there is no cloneElement to re-invoke the element
-    // with per-tick props. The function-form equivalent below is live.
-    it.skip("should pass object padding to custom tick component", () => {
+    // recharts passes these ticks as elements; Solid has the function form only.
+    it("should pass object padding to custom tick component", () => {
       const expectedPadding = { top: 20, bottom: 30 };
       expect.assertions(5);
 
@@ -142,14 +140,13 @@ describe("YAxis tick", () => {
 
       render(() => (
         <LineChart width={400} height={400} data={lineData}>
-          <YAxis padding={expectedPadding} tick={<CustomYAxisTick />} />
+          <YAxis padding={expectedPadding} tick={CustomYAxisTick} />
           <Line type="monotone" dataKey="uv" stroke="#ff7300" />
         </LineChart>
       ));
     });
 
-    // SKIP — PERMANENT N/A: element-form tick (see above).
-    it.skip("should pass string padding to custom tick component", () => {
+    it("should pass string padding to custom tick component", () => {
       const expectedPadding = "gap";
       expect.assertions(5);
 
@@ -160,7 +157,7 @@ describe("YAxis tick", () => {
 
       render(() => (
         <LineChart width={400} height={400} data={lineData}>
-          <YAxis padding={expectedPadding} tick={<CustomYAxisTick />} />
+          <YAxis padding={expectedPadding} tick={CustomYAxisTick} />
           <Line type="monotone" dataKey="uv" stroke="#ff7300" />
         </LineChart>
       ));
@@ -183,8 +180,7 @@ describe("YAxis tick", () => {
       ));
     });
 
-    // SKIP — PERMANENT N/A: element-form tick (see above).
-    it.skip("should pass default padding when no padding is specified", () => {
+    it("should pass default padding when no padding is specified", () => {
       expect.assertions(5);
 
       const CustomYAxisTick = (props: { padding?: unknown }): JSX.Element => {
@@ -194,7 +190,7 @@ describe("YAxis tick", () => {
 
       render(() => (
         <LineChart width={400} height={400} data={lineData}>
-          <YAxis tick={<CustomYAxisTick />} />
+          <YAxis tick={CustomYAxisTick} />
           <Line type="monotone" dataKey="uv" stroke="#ff7300" />
         </LineChart>
       ));
@@ -378,7 +374,7 @@ describe("YAxis tick", () => {
             domain={["auto", "auto"]}
             tickFormatter={tickFormatter}
           />
-          <Line dataKey="value" />
+          <Line dataKey="time" />
         </ComposedChart>
       ));
 

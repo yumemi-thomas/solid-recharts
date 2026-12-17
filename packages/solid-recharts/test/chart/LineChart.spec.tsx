@@ -8,32 +8,28 @@
 //   - Inline `<Comp>` selector spies → `createSelectorTestCase` (the Solid-idiomatic
 //     equivalent), or `useAppSelector` + an effect-driven spy where shape demands it.
 //   - Any reactive-graph diagnostic fired during a test fails it via test/setup.ts.
-//
-// PERMANENT-N/A (NOT ported, one-line reason each):
-//   - "Renders customized active dot when activeDot is set to be a ReactElement":
-//     element-form render prop needs React.cloneElement injection.
-//   - "Renders 6 labels when label is a react element": element-form label.
-//   - "Renders 6 dots when dot is a react element": element-form dot.
-//   - "click on Curve should invoke onClick callback": asserts React-internal
-//     `pathRef`/`onClick`/`onMouseDown` prop keys + props-first 2-arg handler.
-//   - "<LineChart /> - Pure Rendering" (×2 blocks, ×2 each): render-spy counts
-//     (toHaveBeenCalledTimes) — N/A under Solid's reactive model.
-//   - "Rendering two line charts with syncId" (×5): fake-timer + cross-chart tooltip
-//     sync coupling; deferred as a tooltip-sync integration concern, not Line.
-//   - "should call the function and give it the latest data" / issue #4935: dataKey
-//     call-count spies (render-count coupling).
+import type { JSX } from "@solidjs/web";
 import { describe, expect, it, test, vi } from "vitest";
-import { createSignal, flush } from "solid-js";
-import { render, fireEvent } from "@solidjs/testing-library";
+import { createSignal, flush, For } from "solid-js";
+import { render, fireEvent, screen } from "@solidjs/testing-library";
 import { Brush, CartesianGrid, Legend, Line, LineChart, Tooltip, XAxis, YAxis } from "../../src";
-import type { CurveType } from "../../src/shape/Curve";
+import type { CurveType, DataKey } from "../../src";
 import type { LabelContentType } from "../../src/component/Label";
 import { PageData, pageData, generateMockData } from "../_data";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
+import type { MouseHandlerDataParam } from "../../src/synchronisation/types";
+import type { TickItem } from "../../src/util/types";
+import { expectTooltipPayload, showTooltip } from "../component/Tooltip/tooltipTestHelpers";
+import { lineChartMouseHoverTooltipSelector } from "../component/Tooltip/tooltipMouseHoverSelectors";
+import { useAppSelector } from "../../src/state/hooks";
 import { assertNotNull } from "../helper/assertNotNull";
 import { expectXAxisTicks } from "../helper/expectAxisTicks";
 import { expectLines } from "../helper/expectLine";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
-import { createSelectorTestCase } from "../helper/createSelectorTestCase";
+import {
+  createSelectorTestCase,
+  createSynchronisedSelectorTestCase,
+} from "../helper/createSelectorTestCase";
 import {
   selectAxisRangeWithReverse,
   selectTicksOfGraphicalItem,
@@ -108,9 +104,24 @@ describe("<LineChart />", () => {
     expect(allLines).toHaveLength(1);
     const line = allLines[0];
     assertNotNull(line);
+    expect(line.getAttributeNames().sort()).toEqual([
+      "class",
+      "d",
+      "fill",
+      "height",
+      "id",
+      "stroke",
+      "stroke-dasharray",
+      "stroke-width",
+      "width",
+    ]);
     expect(line).toHaveAttribute("stroke", "#ff7300");
+    expect(line).toHaveAttribute("stroke-width", "1");
+    expect(line).toHaveAttribute("fill", "none");
     expect(line).toHaveAttribute("width", "300");
     expect(line).toHaveAttribute("height", "330");
+    expect(line).toHaveAttribute("id", expect.stringMatching("recharts-line-[:a-z0-9]+"));
+    expect(line).toHaveAttribute("class", "recharts-curve recharts-line-curve");
     expect(line).toHaveAttribute("stroke-dasharray", "0px 0px");
     expect(line).toHaveAttribute(
       "d",
@@ -118,13 +129,32 @@ describe("<LineChart />", () => {
     );
   });
 
-  describe("renders two lines with two axes", () => {
-    const renderTestCase = createSelectorTestCase((props) => (
+  test("renders two lines with two axes", () => {
+    const xAxisRangeSpy = vi.fn();
+    const xAxisLineTicks = vi.fn();
+
+    const Comp = (): null => {
+      createEffect(
+        useAppSelector((state) => selectAxisRangeWithReverse(state, "xAxis", 0, false)),
+        (value) => xAxisRangeSpy(value),
+      );
+      createEffect(
+        useAppSelector((state) => selectTicksOfGraphicalItem(state, "xAxis", 0, false)),
+        (value) => xAxisLineTicks(value),
+      );
+      return null;
+    };
+    const { container } = rechartsTestRender(() => (
       <LineChart
         width={500}
         height={300}
         data={pageData}
-        margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
+        margin={{
+          top: 5,
+          right: 30,
+          left: 20,
+          bottom: 5,
+        }}
       >
         <CartesianGrid yAxisId="left" />
         <XAxis dataKey="name" />
@@ -133,48 +163,108 @@ describe("<LineChart />", () => {
         <Legend />
         <Line yAxisId="left" dataKey="pv" />
         <Line yAxisId="right" dataKey="uv" />
-        {props.children}
+        <Comp />
       </LineChart>
     ));
 
-    it("should select the x axis range and ticks and draw two lines", () => {
-      const { spy: rangeSpy, container } = renderTestCase((state) =>
-        selectAxisRangeWithReverse(state, "xAxis", 0, false),
-      );
-      expectLastCalledWith(rangeSpy, [80, 410]);
+    expect(xAxisRangeSpy).toHaveBeenLastCalledWith([80, 410]);
+    expect(xAxisLineTicks).toHaveBeenLastCalledWith([
+      {
+        coordinate: 80,
+        index: 0,
+        offset: 0,
+        value: "Page A",
+      },
+      {
+        coordinate: 135,
+        index: 1,
+        offset: 0,
+        value: "Page B",
+      },
+      {
+        coordinate: 190,
+        index: 2,
+        offset: 0,
+        value: "Page C",
+      },
+      {
+        coordinate: 245,
+        index: 3,
+        offset: 0,
+        value: "Page D",
+      },
+      {
+        coordinate: 300,
+        index: 4,
+        offset: 0,
+        value: "Page E",
+      },
+      {
+        coordinate: 355,
+        index: 5,
+        offset: 0,
+        value: "Page F",
+      },
+      {
+        coordinate: 410,
+        index: 6,
+        offset: 0,
+        value: "Page G",
+      },
+    ]);
 
-      const { spy: ticksSpy } = renderTestCase((state) =>
-        selectTicksOfGraphicalItem(state, "xAxis", 0, false),
-      );
-      expectLastCalledWith(ticksSpy, [
-        { coordinate: 80, index: 0, offset: 0, value: "Page A" },
-        { coordinate: 135, index: 1, offset: 0, value: "Page B" },
-        { coordinate: 190, index: 2, offset: 0, value: "Page C" },
-        { coordinate: 245, index: 3, offset: 0, value: "Page D" },
-        { coordinate: 300, index: 4, offset: 0, value: "Page E" },
-        { coordinate: 355, index: 5, offset: 0, value: "Page F" },
-        { coordinate: 410, index: 6, offset: 0, value: "Page G" },
-      ]);
+    const allLines = container.querySelectorAll(".recharts-line .recharts-line-curve");
+    expect(allLines).toHaveLength(2);
+    const line1 = allLines[0];
+    assertNotNull(line1);
+    expect(line1.getAttributeNames().sort()).toEqual([
+      "class",
+      "d",
+      "fill",
+      "height",
+      "id",
+      "stroke",
+      "stroke-dasharray",
+      "stroke-width",
+      "width",
+    ]);
+    expect(line1).toHaveAttribute("stroke", "#3182bd");
+    expect(line1).toHaveAttribute("stroke-width", "1");
+    expect(line1).toHaveAttribute("fill", "none");
+    expect(line1).toHaveAttribute("width", "330");
+    expect(line1).toHaveAttribute("height", "160");
+    expect(line1).toHaveAttribute("id", expect.stringMatching("recharts-line-[:a-z0-9]+"));
+    expect(line1).toHaveAttribute("class", "recharts-curve recharts-line-curve");
+    expect(line1).toHaveAttribute("stroke-dasharray", "0px 0px");
+    expect(line1).toHaveAttribute(
+      "d",
+      "M80,58.333L135,58.333L190,36.067L245,18.6L300,5L355,17.267L410,74.333",
+    );
 
-      const allLines = container.querySelectorAll(".recharts-line .recharts-line-curve");
-      expect(allLines).toHaveLength(2);
-      const line1 = allLines[0];
-      const line2 = allLines[1];
-      assertNotNull(line1);
-      assertNotNull(line2);
-      expect(line1).toHaveAttribute("stroke", "#3182bd");
-      expect(line1).toHaveAttribute("width", "330");
-      expect(line1).toHaveAttribute("height", "160");
-      expect(line1).toHaveAttribute(
-        "d",
-        "M80,58.333L135,58.333L190,36.067L245,18.6L300,5L355,17.267L410,74.333",
-      );
-      expect(line2).toHaveAttribute("stroke", "#3182bd");
-      expect(line2).toHaveAttribute("width", "330");
-      expect(line2).toHaveAttribute("height", "160");
-      expect(line2).toHaveAttribute("d", "M80,106L135,106L190,78.2L245,25.3L300,17L355,13L410,25");
-      expect(line1.getAttribute("id")).not.toEqual(line2.getAttribute("id"));
-    });
+    const line2 = allLines[1];
+    assertNotNull(line2);
+    expect(line2.getAttributeNames().sort()).toEqual([
+      "class",
+      "d",
+      "fill",
+      "height",
+      "id",
+      "stroke",
+      "stroke-dasharray",
+      "stroke-width",
+      "width",
+    ]);
+    expect(line2).toHaveAttribute("stroke", "#3182bd");
+    expect(line2).toHaveAttribute("stroke-width", "1");
+    expect(line2).toHaveAttribute("fill", "none");
+    expect(line2).toHaveAttribute("width", "330");
+    expect(line2).toHaveAttribute("height", "160");
+    expect(line2).toHaveAttribute("id", expect.stringMatching("recharts-line-[:a-z0-9]+"));
+    expect(line2).toHaveAttribute("class", "recharts-curve recharts-line-curve");
+    expect(line2).toHaveAttribute("stroke-dasharray", "0px 0px");
+    expect(line2).toHaveAttribute("d", "M80,106L135,106L190,78.2L245,25.3L300,17L355,13L410,25");
+
+    expect(line1.getAttribute("id")).not.toEqual(line2.getAttribute("id"));
   });
 
   test("Sets title and description correctly", () => {
@@ -365,6 +455,35 @@ describe("<LineChart />", () => {
     expect(path.length - path.split("M").join("").length).toEqual(1);
   });
 
+  test("Renders customized active dot when activeDot is set to be a function", () => {
+    const ActiveDot = (props: { cx?: number; cy?: number }): JSX.Element => (
+      <circle cx={props.cx} cy={props.cy} r={10} class="customized-active-dot" />
+    );
+
+    const { container } = rechartsTestRender(() => (
+      <LineChart
+        width={400}
+        height={400}
+        data={PageData}
+        margin={{ top: 20, right: 20, bottom: 20, left: 20 }}
+      >
+        <Line activeDot={ActiveDot} type="monotone" dataKey="uv" stroke="#ff7300" />
+        <Tooltip />
+      </LineChart>
+    ));
+
+    const chart = container.querySelector(".recharts-wrapper");
+    assertNotNull(chart);
+    expect(container.querySelectorAll(".customized-active-dot")).toHaveLength(0);
+
+    fireEvent.mouseMove(chart, { bubbles: true, cancelable: true, clientX: 200, clientY: 200 });
+    flush();
+    vi.runOnlyPendingTimers();
+    flush();
+
+    expect(container.querySelectorAll(".customized-active-dot")).toHaveLength(1);
+  });
+
   test("Renders 1 dot no line when the length of data is 1", () => {
     const { container } = render(() => (
       <LineChart
@@ -399,9 +518,9 @@ describe("<LineChart />", () => {
     labels.forEach((l) => {
       expect(Array.from(l.getAttributeNames()).sort()).toEqual([
         "class",
-        "fill",
         "height",
         "offset",
+        "style",
         "text-anchor",
         "width",
         "x",
@@ -410,7 +529,8 @@ describe("<LineChart />", () => {
       expect(l).toHaveAttribute("offset", "5");
       expect(l).toHaveAttribute("class", "recharts-text recharts-label");
       expect(l).toHaveAttribute("text-anchor", "middle");
-      expect(l).toHaveAttribute("fill", "#808080");
+      expect(l).not.toHaveAttribute("fill", "#808080");
+      expect(l).toHaveStyle({ fill: "#808080" });
     });
 
     expect(labels[0]).toHaveAttribute("x", "20");
@@ -514,6 +634,115 @@ describe("<LineChart />", () => {
     ));
     flush();
     expect(container.querySelectorAll(".customized-dot")).toHaveLength(6);
+  });
+
+  test("click on Curve should invoke onClick callback", () => {
+    const onClick = vi.fn();
+    const onMouseDown = vi.fn();
+    const onMouseUp = vi.fn();
+    const { container } = rechartsTestRender(() => (
+      <LineChart
+        width={400}
+        height={400}
+        data={PageData}
+        margin={{ top: 20, right: 20, bottom: 20, left: 20 }}
+      >
+        <Line
+          onClick={onClick}
+          onMouseDown={onMouseDown}
+          onMouseUp={onMouseUp}
+          type="monotone"
+          dataKey="uv"
+          stroke="#ff7300"
+        />
+      </LineChart>
+    ));
+
+    const curve = container.querySelector(".recharts-line-curve");
+    assertNotNull(curve);
+    expect(onMouseDown).not.toHaveBeenCalled();
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onMouseUp).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(curve, { clientX: 13, clientY: 17 });
+    flush();
+    expect(onMouseDown).toHaveBeenCalledWith(
+      expect.objectContaining({
+        class: "recharts-line-curve",
+        clipPath: undefined,
+        connectNulls: false,
+        fill: "none",
+        height: 360,
+        layout: "horizontal",
+        onClick,
+        onMouseDown,
+        onMouseUp,
+        // a ref is a function in Solid
+        pathRef: expect.any(Function),
+        points: expect.any(Array),
+        stroke: "#ff7300",
+        strokeDasharray: "0px 0px",
+        strokeWidth: 1,
+        type: "monotone",
+        width: 360,
+      }),
+      expect.objectContaining({ clientX: 13, clientY: 17, type: "mousedown" }),
+    );
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onMouseUp).not.toHaveBeenCalled();
+
+    fireEvent.mouseUp(curve, { clientX: 29, clientY: 37 });
+    flush();
+
+    expect(onMouseUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        class: "recharts-line-curve",
+        clipPath: undefined,
+        connectNulls: false,
+        fill: "none",
+        height: 360,
+        layout: "horizontal",
+        onClick,
+        onMouseDown,
+        onMouseUp,
+        // a ref is a function in Solid
+        pathRef: expect.any(Function),
+        points: expect.any(Array),
+        stroke: "#ff7300",
+        strokeDasharray: "0px 0px",
+        strokeWidth: 1,
+        type: "monotone",
+        width: 360,
+      }),
+      expect.objectContaining({ clientX: 29, clientY: 37, type: "mouseup" }),
+    );
+    expect(onClick).not.toHaveBeenCalled();
+
+    fireEvent.click(curve, { clientX: 19, clientY: 23 });
+    flush();
+
+    expect(onClick).toHaveBeenCalledWith(
+      expect.objectContaining({
+        class: "recharts-line-curve",
+        clipPath: undefined,
+        connectNulls: false,
+        fill: "none",
+        height: 360,
+        layout: "horizontal",
+        onClick,
+        onMouseDown,
+        onMouseUp,
+        // a ref is a function in Solid
+        pathRef: expect.any(Function),
+        points: expect.any(Array),
+        stroke: "#ff7300",
+        strokeDasharray: "0px 0px",
+        strokeWidth: 1,
+        type: "monotone",
+        width: 360,
+      }),
+      expect.objectContaining({ clientX: 19, clientY: 23, type: "click" }),
+    );
   });
 
   test("Should update the line chart when the brush changes", () => {
@@ -835,6 +1064,115 @@ describe("<LineChart /> and various data sources", () => {
     ]);
   });
 
+  it("should render the chart when the same data are defined on Line elements and not on the chart - with a custom domain perhaps?", () => {
+    const { container } = rechartsTestRender(() => (
+      <LineChart width={400} height={400}>
+        <Line data={data1} isAnimationActive={false} label dataKey="x" />
+        <Line data={data1} isAnimationActive={false} label dataKey="y" />
+        <XAxis dataKey="label" domain={["Iter: 0", "Iter: 1", "Iter: 2", "Iter: 3", "Iter: 4"]} />
+      </LineChart>
+    ));
+    expectLabels(container, ["258", "295", "193", "168", "117", "597", "745", "657", "538", "762"]);
+    // sic! the XAxis renders all ticks twice -anyway- and ignores my attempt at setting a domain
+    expectXAxisTicks(container, [
+      {
+        textContent: "Iter: 0",
+        x: "5",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 1",
+        x: "48.333333333333336",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 2",
+        x: "91.66666666666667",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 3",
+        x: "135",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 4",
+        x: "178.33333333333334",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 0",
+        x: "221.66666666666669",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 1",
+        x: "265",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 2",
+        x: "308.33333333333337",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 3",
+        x: "351.6666666666667",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 4",
+        x: "395",
+        y: "373",
+      },
+    ]);
+  });
+
+  it(`should render the chart when the same data are defined on Line elements and not on the chart
+            - with a custom domain and allowDuplicateCategory=false`, () => {
+    const { container } = rechartsTestRender(() => (
+      <LineChart width={400} height={400}>
+        <Line data={data1} isAnimationActive={false} label dataKey="x" />
+        <Line data={data1} isAnimationActive={false} label dataKey="y" />
+        <XAxis
+          dataKey="label"
+          // here is a duplicate, on purpose
+          domain={["Iter: 0", "Iter: 0", "Iter: 1", "Iter: 2", "Iter: 3", "Iter: 4"]}
+          allowDuplicatedCategory={false}
+        />
+      </LineChart>
+    ));
+    expectLabels(container, ["258", "295", "193", "168", "117", "597", "745", "657", "538", "762"]);
+    // so XAxis will filter the provided domain for duplicates, too
+    expectXAxisTicks(container, [
+      {
+        textContent: "Iter: 0",
+        x: "5",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 1",
+        x: "102.5",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 2",
+        x: "200",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 3",
+        x: "297.5",
+        y: "373",
+      },
+      {
+        textContent: "Iter: 4",
+        x: "395",
+        y: "373",
+      },
+    ]);
+  });
+
   it("should render the same chart when the different data are defined on Line elements and not on the chart", () => {
     const { container } = render(() => (
       <LineChart width={400} height={400}>
@@ -922,5 +1260,564 @@ describe("<LineChart /> with dataKey as a function", () => {
     setUseData2(true);
     flush();
     expectLines(container, [{ d: "M5,5L150,101.667L295,198.333" }]);
+  });
+  it("should call the function and give it the latest data", () => {
+    const spy = vi.fn();
+    const [data, setData] = createSignal(data1);
+    rechartsTestRender(() => (
+      <LineChart width={300} height={300} data={data()}>
+        <Line dataKey={spy} />
+      </LineChart>
+    ));
+
+    expect(spy).toHaveBeenNthCalledWith(1, data1[0]);
+    expect(spy).toHaveBeenNthCalledWith(2, data1[1]);
+    expect(spy).toHaveBeenNthCalledWith(3, data1[2]);
+
+    spy.mockReset();
+
+    setData(data2);
+    flush();
+
+    expect(spy).toHaveBeenNthCalledWith(1, data2[0]);
+    expect(spy).toHaveBeenNthCalledWith(2, data2[1]);
+    expect(spy).toHaveBeenNthCalledWith(3, data2[2]);
+  });
+
+  test("reproducing https://github.com/recharts/recharts/issues/4935", () => {
+    const dataKey1Spy = vi.fn(dataKey1);
+    const dataKey2Spy = vi.fn(dataKey2);
+    const Reproduction = () => {
+      const [useData2, setUseData2] = createSignal(false);
+
+      return (
+        <>
+          <button type="button" onClick={() => setUseData2(true)}>
+            Use data2
+          </button>
+          <LineChart width={300} height={300} data={useData2() ? data2 : data1}>
+            <Line dataKey={useData2() ? dataKey2Spy : dataKey1Spy} isAnimationActive={false} />
+          </LineChart>
+        </>
+      );
+    };
+
+    const { container } = rechartsTestRender(() => <Reproduction />);
+    expectLines(container, [{ d: "M5,198.333L150,101.667L295,5" }]);
+    expect(dataKey1Spy).toHaveBeenNthCalledWith(1, data1[0]);
+    expect(dataKey1Spy).toHaveBeenLastCalledWith(data1[2]);
+    expect(dataKey2Spy).toHaveBeenCalledTimes(0);
+    const callsWithData1 = dataKey1Spy.mock.calls.length;
+
+    fireEvent.click(screen.getByText("Use data2"));
+    flush();
+
+    expectLines(container, [{ d: "M5,5L150,101.667L295,198.333" }]);
+    expect(dataKey1Spy).toHaveBeenCalledTimes(callsWithData1);
+
+    expect(dataKey2Spy).toHaveBeenNthCalledWith(1, data2[0]);
+    expect(dataKey2Spy).toHaveBeenLastCalledWith(data2[2]);
+  });
+});
+
+describe("<LineChart /> with repeated categories and allowDuplicatedCategory=false", () => {
+  type MyDataType = {
+    name: string;
+    category: { name: string };
+    0: string;
+    value: number;
+  };
+  const data: ReadonlyArray<MyDataType> = ["A", "B", "A"].map((name, index) => ({
+    name,
+    category: { name },
+    0: name,
+    value: index + 1,
+  }));
+
+  const accessors: ReadonlyArray<[string, DataKey<MyDataType, string>]> = [
+    ["a flat key", "name"],
+    // @ts-expect-error the dot syntax of lodash is not typed well
+    ["a nested key", "category.name"],
+    ["a function", (entry) => entry.category.name],
+    ["the numeric key 0", 0],
+  ];
+
+  test.each(accessors)(
+    "places every point on its category tick when XAxis dataKey is %s",
+    (_, dataKey) => {
+      const { container } = render(() => (
+        <LineChart width={500} height={300} data={data}>
+          <XAxis dataKey={dataKey} allowDuplicatedCategory={false} />
+          <Line dataKey="value" isAnimationActive={false} />
+        </LineChart>
+      ));
+
+      const dots = Array.from(container.querySelectorAll(".recharts-line-dot"));
+      expect(dots.map((dot) => dot.getAttribute("cx"))).toEqual(["5", "495", "5"]);
+    },
+  );
+});
+
+describe("<LineChart /> - Pure Rendering", () => {
+  const lineDotSpy = vi.fn();
+  const tickSpy = vi.fn();
+
+  beforeEach(() => {
+    lineDotSpy.mockClear();
+    tickSpy.mockClear();
+  });
+
+  const Chart = () => (
+    <LineChart
+      width={400}
+      height={400}
+      data={PageData}
+      margin={{ top: 20, right: 20, bottom: 20, left: 20 }}
+    >
+      <Line
+        isAnimationActive={false}
+        type="monotone"
+        dataKey="uv"
+        stroke="#ff7300"
+        dot={lineDotSpy}
+      />
+      <Tooltip />
+      <XAxis tick={tickSpy} />
+      <YAxis />
+      <Brush />
+    </LineChart>
+  );
+
+  // protect against the future where someone might mess up our clean rendering
+  test("should only render Line once when the mouse enters and moves", () => {
+    const { container } = rechartsTestRender(() => <Chart />);
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(3);
+
+    fireEvent.mouseEnter(container, { clientX: 30, clientY: 200, bubbles: true, cancelable: true });
+    flush();
+    fireEvent.mouseMove(container, { clientX: 200, clientY: 200, bubbles: true, cancelable: true });
+    flush();
+    fireEvent.mouseLeave(container);
+    flush();
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(3);
+  });
+
+  // protect against the future where someone might mess up our clean rendering
+  test("should only render Line once when the brush moves but doesn't change start/end indices", () => {
+    const { container } = rechartsTestRender(() => <Chart />);
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(3);
+
+    const leftCursor = container.querySelector(".recharts-brush-traveller");
+    assertNotNull(leftCursor);
+
+    fireEvent.mouseDown(leftCursor, { clientX: 0, clientY: 0, bubbles: true, cancelable: true });
+    flush();
+    fireEvent.mouseMove(window, { clientX: 0, clientY: 0, bubbles: true, cancelable: true });
+    flush();
+
+    fireEvent.mouseUp(window);
+    flush();
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("<LineChart /> - Pure Rendering with legend", () => {
+  const lineDotSpy = vi.fn();
+  const tickSpy = vi.fn();
+
+  beforeEach(() => {
+    lineDotSpy.mockClear();
+    tickSpy.mockClear();
+  });
+
+  const Chart = () => (
+    <LineChart
+      width={400}
+      height={400}
+      data={PageData}
+      margin={{ top: 20, right: 20, bottom: 20, left: 20 }}
+    >
+      <Line
+        isAnimationActive={false}
+        type="monotone"
+        dataKey="uv"
+        stroke="#ff7300"
+        dot={lineDotSpy}
+      />
+      <Tooltip />
+      <XAxis />
+      <YAxis tick={tickSpy} />
+      <Brush />
+      <Legend />
+    </LineChart>
+  );
+
+  // protect against the future where someone might mess up our clean rendering
+  test("should only render Line once when the mouse enters and moves", () => {
+    const { container } = rechartsTestRender(() => <Chart />);
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(4);
+
+    fireEvent.mouseEnter(container, { clientX: 30, clientY: 200, bubbles: true, cancelable: true });
+    flush();
+
+    fireEvent.mouseMove(container, { clientX: 200, clientY: 200, bubbles: true, cancelable: true });
+    flush();
+
+    fireEvent.mouseLeave(container);
+    flush();
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(4);
+  });
+
+  // protect against the future where someone might mess up our clean rendering
+  test("should only render Line once when the brush moves but doesn't change start/end indices", () => {
+    const { container } = rechartsTestRender(() => <Chart />);
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(4);
+
+    const leftCursor = container.querySelector(".recharts-brush-traveller");
+    assertNotNull(leftCursor);
+    fireEvent.mouseDown(leftCursor, { clientX: 0, clientY: 0, bubbles: true, cancelable: true });
+    flush();
+    fireEvent.mouseMove(window, { clientX: 0, clientY: 0, bubbles: true, cancelable: true });
+    flush();
+    fireEvent.mouseUp(window);
+    flush();
+
+    expect(lineDotSpy).toHaveBeenCalledTimes(PageData.length);
+    expect(tickSpy).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("<LineChart /> - Rendering two line charts with syncId", () => {
+  const margin = { top: 20, right: 20, bottom: 20, left: 20 };
+  const height = 400;
+  const width = 400;
+
+  // X Axis mirrored
+  const data2 = [
+    { name: "Page F", uv: 500, pv: 4800, amt: 2400 },
+    { name: "Page E", uv: 550, pv: 3908, amt: 2400 },
+    { name: "Page D", uv: 800, pv: 9800, amt: 2400 },
+    { name: "Page C", uv: 100, pv: 1398, amt: 2400 },
+    { name: "Page B", uv: 678, pv: 4567, amt: 2400 },
+    { name: "Page A", uv: 230, pv: 2400, amt: 2400 },
+  ];
+
+  beforeEach(() => {
+    mockGetBoundingClientRect({ width: 100, height: 100 });
+  });
+
+  function hoverOverFirstLineItem(container: Element) {
+    const chartWidth = width - margin.left - margin.right;
+    const dotSpacing = chartWidth / (PageData.length - 1);
+
+    fireEvent.mouseMove(container, {
+      bubbles: true,
+      cancelable: true,
+      clientX: margin.left + 0.1 * dotSpacing,
+      clientY: height / 2,
+    });
+    flush();
+
+    vi.runOnlyPendingTimers();
+    flush();
+  }
+
+  describe.each(["index", undefined] as const)("when syncMethod=%s", (syncMethod) => {
+    const renderTestCase = createSynchronisedSelectorTestCase(
+      (props) => (
+        <LineChart
+          width={width}
+          height={height}
+          data={PageData}
+          margin={margin}
+          syncId="test"
+          syncMethod={syncMethod}
+        >
+          <Line isAnimationActive={false} type="monotone" dataKey="uv" stroke="#ff7300" />
+          <Tooltip />
+          <XAxis dataKey="name" />
+          {props.children}
+        </LineChart>
+      ),
+      (props) => (
+        <LineChart
+          width={width}
+          height={height}
+          data={data2}
+          margin={margin}
+          syncId="test"
+          syncMethod={syncMethod}
+        >
+          <Line isAnimationActive={false} type="monotone" dataKey="uv" stroke="#ff7300" />
+          <Tooltip />
+          <XAxis dataKey="name" />
+          {props.children}
+        </LineChart>
+      ),
+    );
+    test("should show tooltips for both charts MouseEnter and hide on MouseLeave/Escape", async () => {
+      const { container, wrapperA, wrapperB } = renderTestCase();
+
+      expect(container.querySelectorAll(".recharts-tooltip-cursor")).toHaveLength(0);
+
+      const firstChart = wrapperA.querySelector(".recharts-wrapper");
+
+      assertNotNull(firstChart);
+
+      // simulate entering just past Page A of Chart1 to test snapping of the cursor line
+      hoverOverFirstLineItem(firstChart);
+
+      // There are two tooltips - one for each LineChart as they have the same syncId
+      const tooltipCursors = container.querySelectorAll(".recharts-tooltip-cursor");
+      expect(tooltipCursors).toHaveLength(2);
+
+      // make sure tooltips display the correct values, i.e. the value of the first item in the data
+      expectTooltipPayload(wrapperA, "Page A", ["uv : 400"]);
+      expectTooltipPayload(wrapperB, "Page F", ["uv : 500"]);
+
+      // Check the activeDots are highlighted
+      const activeDotNodes = container.querySelectorAll(".recharts-active-dot");
+      expect(activeDotNodes).toHaveLength(2);
+
+      // simulate leaving the area
+      fireEvent.mouseLeave(firstChart);
+      flush();
+      expect(container.querySelectorAll(".recharts-tooltip-cursor")).toHaveLength(0);
+
+      // hover on the same spot again
+      hoverOverFirstLineItem(firstChart);
+      expect(container.querySelectorAll(".recharts-tooltip-cursor")).toHaveLength(2);
+    });
+  });
+
+  describe("when syncMethod=value", () => {
+    const renderTestCase = createSynchronisedSelectorTestCase(
+      (props) => (
+        <LineChart
+          width={width}
+          height={height}
+          data={PageData}
+          margin={margin}
+          syncId="test"
+          syncMethod="value"
+        >
+          <Line type="monotone" dataKey="uv" stroke="#ff7300" />
+          <Tooltip />
+          <XAxis dataKey="name" />
+          {props.children}
+        </LineChart>
+      ),
+      (props) => (
+        <LineChart
+          width={width}
+          height={height}
+          data={data2}
+          margin={margin}
+          syncId="test"
+          syncMethod="value"
+        >
+          <Line type="monotone" dataKey="uv" stroke="#ff7300" />
+          <Tooltip />
+          <XAxis dataKey="name" />
+          {props.children}
+        </LineChart>
+      ),
+    );
+
+    test("should show tooltips for both charts on MouseEnter and hide on MouseLeave", async () => {
+      const { container, wrapperA, wrapperB } = renderTestCase();
+
+      // simulate entering just past Page A of Chart1 to test snapping of the cursor line
+      expect(container.querySelectorAll(".recharts-tooltip-cursor")).toHaveLength(0);
+
+      const firstChart = wrapperA.querySelector(".recharts-wrapper");
+
+      assertNotNull(firstChart);
+
+      hoverOverFirstLineItem(firstChart);
+
+      // There are two tooltips - one for each LineChart as they have the same syncId
+      const tooltipCursors = container.querySelectorAll(".recharts-tooltip-cursor");
+      expect(tooltipCursors).toHaveLength(2);
+
+      // make sure tooltips display the correct values, synced by XAxis label
+      expectTooltipPayload(wrapperA, "Page A", ["uv : 400"]);
+      expectTooltipPayload(wrapperB, "Page A", ["uv : 230"]);
+
+      // Check the activeDots are highlighted
+      expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(2);
+
+      // simulate leaving the area
+      fireEvent.mouseLeave(firstChart);
+      flush();
+      vi.advanceTimersByTime(100);
+      flush();
+
+      expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(0);
+    });
+  });
+
+  describe("when syncMethod=value but with the other example reported in https://github.com/recharts/recharts/issues/5740", () => {
+    const series = [
+      {
+        name: "Series 1",
+        data: [
+          { x: 0, y: 0 },
+          { x: 1, y: 1 },
+          { x: 2, y: 2 },
+        ],
+      },
+    ];
+
+    const series2 = [
+      {
+        name: "Series 2",
+        data: [
+          { x: 1, y: 0 },
+          { x: 2, y: 1 },
+          { x: 3, y: 2 },
+        ],
+      },
+    ];
+
+    const renderTestCase = createSynchronisedSelectorTestCase(
+      (props) => (
+        <LineChart width={width} height={height} margin={margin} syncId="test" syncMethod="value">
+          <XAxis dataKey="x" type="number" domain={[0, 3]} />
+          <YAxis dataKey="y" />
+          <Tooltip cursor={{ stroke: "red" }} />
+          <For each={series}>{(s) => <Line dataKey="y" data={s.data} name={s.name} />}</For>
+          {props.children}
+        </LineChart>
+      ),
+      (props) => (
+        <LineChart width={width} height={height} margin={margin} syncId="test" syncMethod="value">
+          <XAxis dataKey="x" type="number" domain={[0, 3]} />
+          <YAxis dataKey="y" />
+          <Tooltip cursor={{ stroke: "red", strokeWidth: "5px" }} />
+          <For each={series2}>{(s) => <Line dataKey="y" data={s.data} name={s.name} />}</For>
+          <Brush />
+          {props.children}
+        </LineChart>
+      ),
+    );
+
+    test("should show tooltips for both charts on MouseEnter and hide on MouseLeave", async () => {
+      const { container, wrapperA, wrapperB } = renderTestCase();
+
+      // simulate entering just past Page A of Chart1 to test snapping of the cursor line
+      expect(container.querySelectorAll(".recharts-tooltip-cursor")).toHaveLength(0);
+
+      const firstChart = wrapperA.querySelector(".recharts-wrapper");
+
+      assertNotNull(firstChart);
+
+      showTooltip(container, lineChartMouseHoverTooltipSelector);
+
+      // There are two tooltips - one for each LineChart as they have the same syncId
+      const tooltipCursors = container.querySelectorAll(".recharts-tooltip-cursor");
+      expect(tooltipCursors).toHaveLength(2);
+
+      // make sure tooltips display the correct values, synced by XAxis label
+      expectTooltipPayload(wrapperA, "1", ["Series 1 : 1"]);
+      expectTooltipPayload(wrapperB, "1", ["Series 2 : 0"]);
+
+      // Check the activeDots are highlighted
+      expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(2);
+
+      // simulate leaving the area
+      fireEvent.mouseLeave(firstChart);
+      flush();
+      vi.advanceTimersByTime(100);
+      flush();
+
+      expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(0);
+    });
+  });
+
+  describe("when syncMethod=<function>", () => {
+    const syncMethodFunction = (
+      tooltipTicks: ReadonlyArray<TickItem>,
+      data: MouseHandlerDataParam,
+    ) => {
+      return (Number(data.activeTooltipIndex) + 1) % tooltipTicks.length;
+    };
+
+    const renderTestCase = createSynchronisedSelectorTestCase(
+      (props) => (
+        <LineChart
+          width={width}
+          height={height}
+          data={PageData}
+          margin={margin}
+          syncId="test"
+          syncMethod={syncMethodFunction}
+        >
+          <Line type="monotone" dataKey="uv" stroke="#ff7300" />
+          <Tooltip />
+          <XAxis dataKey="name" />
+          {props.children}
+        </LineChart>
+      ),
+      (props) => (
+        <LineChart
+          width={width}
+          height={height}
+          data={data2}
+          margin={margin}
+          syncId="test"
+          syncMethod={syncMethodFunction}
+        >
+          <Line type="monotone" dataKey="uv" stroke="#ff7300" />
+          <Tooltip />
+          <XAxis dataKey="name" />
+          {props.children}
+        </LineChart>
+      ),
+    );
+
+    test("should show tooltips for both charts on MouseEnter and hide on MouseLeave", async () => {
+      const { container, wrapperA, wrapperB } = renderTestCase();
+
+      // simulate entering just past Page A of Chart1 to test snapping of the cursor line
+      expect(container.querySelectorAll(".recharts-tooltip-cursor")).toHaveLength(0);
+
+      const firstChart = wrapperA.querySelector(".recharts-wrapper");
+      assertNotNull(firstChart);
+
+      hoverOverFirstLineItem(firstChart);
+
+      // There are two tooltips - one for each LineChart as they have the same syncId
+      expect(container.querySelectorAll(".recharts-tooltip-cursor")).toHaveLength(2);
+
+      // mouse hovered over first item which is page A in the original PageData
+      expectTooltipPayload(wrapperA, "Page A", ["uv : 400"]);
+      // the function always returns 1 which means the second element in the data2 array
+      expectTooltipPayload(wrapperB, "Page E", ["uv : 550"]);
+
+      // Check the activeDots are highlighted
+      expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(2);
+
+      // simulate leaving the area
+      fireEvent.mouseLeave(firstChart);
+      flush();
+      vi.advanceTimersByTime(100);
+      flush();
+      expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(0);
+    });
   });
 });

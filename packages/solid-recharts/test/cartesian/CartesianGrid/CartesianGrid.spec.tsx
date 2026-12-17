@@ -14,7 +14,7 @@
 //   - "...to the background" cases: the `rect.recharts-cartesian-grid-bg` rect.
 //   - "uses offset.width and offset.height when width and height are NaN".
 import { describe, expect, it, type Mock, test, vi } from "vitest";
-import { createEffect, flush } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import {
   CartesianGrid,
@@ -34,6 +34,7 @@ import {
 import type { ChartOffsetInternal, Margin } from "../../../src/util/types";
 import type {
   AxisPropsForCartesianGridTicksGeneration,
+  GridLineType,
   GridLineTypeFunctionProps,
   HorizontalCoordinatesGenerator,
   VerticalCoordinatesGenerator,
@@ -461,6 +462,41 @@ describe.each(allChartsThatSupportCartesianGrid)(
             },
           ]);
         });
+
+        it("should put x, y, width and height as coordinates to all stripes", () => {
+          const { container } = render(() => (
+            <ChartElement width={500} height={500}>
+              <CartesianGrid
+                {...exampleCartesianGridDimensions}
+                verticalPoints={verticalPoints}
+                horizontalPoints={horizontalPoints}
+                horizontalFill={["red", "black"]}
+                verticalFill={["green", "blue"]}
+              />
+            </ChartElement>
+          ));
+          flush();
+          const horizontalStripes = container.querySelectorAll(
+            ".recharts-cartesian-gridstripes-horizontal rect",
+          );
+          expect(horizontalStripes).toHaveLength(5);
+          horizontalStripes.forEach((stripe) => {
+            expect.soft(stripe).toHaveAttribute("x", "1");
+            expect.soft(stripe).toHaveAttribute("y", expect.any(String));
+            expect.soft(stripe).toHaveAttribute("width", "300");
+            expect.soft(stripe).toHaveAttribute("height", expect.any(String));
+          });
+          const verticalStripes = container.querySelectorAll(
+            ".recharts-cartesian-gridstripes-vertical rect",
+          );
+          expect(verticalStripes).toHaveLength(4);
+          verticalStripes.forEach((stripe) => {
+            expect.soft(stripe).toHaveAttribute("x", expect.any(String));
+            expect.soft(stripe).toHaveAttribute("y", "2");
+            expect.soft(stripe).toHaveAttribute("width", expect.any(String));
+            expect.soft(stripe).toHaveAttribute("height", "200");
+          });
+        });
       });
 
       describe("layout and size when inherited from parent chart", () => {
@@ -508,6 +544,37 @@ describe.each(allChartsThatSupportCartesianGrid)(
             expect.soft(line).toHaveAttribute("y", "14");
             expect.soft(line).toHaveAttribute("y1", "14");
             expect.soft(line).toHaveAttribute("y2", "389");
+          });
+        });
+
+        it("should put x, y, width and height as coordinates to all stripes", () => {
+          const { container } = render(() => (
+            <ChartElement margin={chartMargin} width={500} height={400}>
+              <CartesianGrid
+                fill="green"
+                verticalPoints={verticalPoints}
+                horizontalPoints={horizontalPoints}
+                horizontalFill={["red", "black"]}
+                verticalFill={["green", "blue"]}
+              />
+            </ChartElement>
+          ));
+          flush();
+          const horizontalStripes = container.querySelectorAll(
+            ".recharts-cartesian-gridstripes-horizontal rect",
+          );
+          expect(horizontalStripes).toHaveLength(5);
+          horizontalStripes.forEach((stripe) => {
+            expect.soft(stripe).toHaveAttribute("x", "12");
+            expect.soft(stripe).toHaveAttribute("width", "475");
+          });
+          const verticalStripes = container.querySelectorAll(
+            ".recharts-cartesian-gridstripes-vertical rect",
+          );
+          expect(verticalStripes).toHaveLength(5);
+          verticalStripes.forEach((stripe) => {
+            expect.soft(stripe).toHaveAttribute("y", "14");
+            expect.soft(stripe).toHaveAttribute("height", "375");
           });
         });
       });
@@ -1370,6 +1437,7 @@ describe.each(allChartsThatSupportCartesianGrid)(
             expect(horizontal).toHaveBeenCalledTimes(horizontalPoints.length);
 
             const expectedProps: GridLineTypeFunctionProps = {
+              fill: "none",
               stroke: "#ccc",
               syncWithTicks: false,
               height: 200,
@@ -1446,6 +1514,72 @@ describe.each(allChartsThatSupportCartesianGrid)(
               horizontalPoints.length,
             );
           });
+
+          // Port regression: a line got the computed points of both directions, and no generator.
+          it("should pass the generators, and only the computed points of its own direction", () => {
+            const horizontal = vi.fn((_p: GridLineTypeFunctionProps) => <g />);
+            const vertical = vi.fn((_p: GridLineTypeFunctionProps) => <g />);
+            const horizontalCoordinatesGenerator = vi.fn(() => [10, 20]);
+            const verticalCoordinatesGenerator = vi.fn(() => [30, 40]);
+            render(() => (
+              <ChartElement width={500} height={500}>
+                <CartesianGrid
+                  {...exampleCartesianGridDimensions}
+                  horizontal={horizontal}
+                  vertical={vertical}
+                  horizontalCoordinatesGenerator={horizontalCoordinatesGenerator}
+                  verticalCoordinatesGenerator={verticalCoordinatesGenerator}
+                />
+              </ChartElement>
+            ));
+            flush();
+            expect(horizontal).toHaveBeenLastCalledWith(
+              expect.objectContaining({
+                horizontalPoints: [10, 20],
+                verticalPoints: [],
+                horizontalCoordinatesGenerator,
+                verticalCoordinatesGenerator,
+              }),
+            );
+            expect(vertical).toHaveBeenLastCalledWith(
+              expect.objectContaining({
+                horizontalPoints: [],
+                verticalPoints: [30, 40],
+                horizontalCoordinatesGenerator,
+                verticalCoordinatesGenerator,
+              }),
+            );
+          });
+        });
+
+        // Port regression: the line type was read untracked (a Solid diagnostic).
+        it("should switch between default and custom lines when the horizontal prop changes", () => {
+          const custom = (p: GridLineTypeFunctionProps) => <g class="my-line" data-y={p.y1} />;
+          const [horizontal, setHorizontal] = createSignal<GridLineType>(true);
+          const { container } = render(() => (
+            <ChartElement width={500} height={500}>
+              <CartesianGrid
+                {...exampleCartesianGridDimensions}
+                horizontalPoints={horizontalPoints}
+                horizontal={horizontal()}
+              />
+            </ChartElement>
+          ));
+          flush();
+          const horizontalLines = () =>
+            container.querySelectorAll(".recharts-cartesian-grid-horizontal > *");
+          expect(horizontalLines()).toHaveLength(horizontalPoints.length);
+          expect(container.querySelectorAll(".my-line")).toHaveLength(0);
+
+          setHorizontal(() => custom);
+          flush();
+          expect(container.querySelectorAll(".my-line")).toHaveLength(horizontalPoints.length);
+          expect(horizontalLines()).toHaveLength(horizontalPoints.length);
+
+          setHorizontal(true);
+          flush();
+          expect(container.querySelectorAll(".my-line")).toHaveLength(0);
+          expect(horizontalLines()).toHaveLength(horizontalPoints.length);
         });
 
         describe("vertical as a function", () => {
@@ -1468,6 +1602,7 @@ describe.each(allChartsThatSupportCartesianGrid)(
             expect(vertical).toHaveBeenCalledTimes(verticalPoints.length);
 
             const expectedProps: GridLineTypeFunctionProps = {
+              fill: "none",
               stroke: "#ccc",
               syncWithTicks: false,
               height: 200,

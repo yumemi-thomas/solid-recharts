@@ -485,6 +485,7 @@ describe("selectAngleAxisWithScaleAndViewport", () => {
         cx: 250,
         cy: 250,
         dataKey: "value",
+        range: [90, -270],
         type: "category",
       }),
     );

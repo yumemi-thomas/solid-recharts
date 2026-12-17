@@ -1,11 +1,12 @@
 // Ported from recharts 3.8.1 src/state/externalEventsMiddleware.ts (commit 7a23854).
 //
 // Solid rewrite: redux listener middleware → `dispatchExternalEvent(store, payload)`.
+import { flush } from "solid-js";
 import { createEventProxy } from "../util/createEventProxy";
 import type { CategoricalChartFunc } from "../chart/types";
 import type { MouseHandlerDataParam } from "../synchronisation/types";
 import {
-  selectActiveCoordinate,
+  selectActiveTooltipCoordinate,
   selectActiveLabel,
   selectActiveTooltipDataKey,
   selectActiveTooltipIndex,
@@ -14,21 +15,31 @@ import {
 import { selectTooltipEventType } from "./selectors/selectTooltipEventType";
 import type { RechartsStore } from "./store";
 import { isEventThrottled } from "./isEventThrottled";
+import { createPerStoreState } from "./perStore";
 
 export type ExternalEventActionPayload<E = Event> = {
   reactEvent: E;
   handler: CategoricalChartFunc<E> | undefined;
 };
 
-const rafIdMap = new Map<string, number>();
-const timeoutIdMap = new Map<string, ReturnType<typeof setTimeout>>();
-const latestEventMap = new Map<
-  string,
-  {
-    reactEvent: Event & { currentTarget: unknown };
-    invoke: (state: MouseHandlerDataParam) => void;
-  }
->();
+/** Keyed by event type: a click must not cancel a pending mousemove. */
+type ExternalEventsState = {
+  rafIdMap: Map<string, number>;
+  timeoutIdMap: Map<string, ReturnType<typeof setTimeout>>;
+  latestEventMap: Map<
+    string,
+    {
+      reactEvent: Event & { currentTarget: unknown };
+      invoke: (state: MouseHandlerDataParam) => void;
+    }
+  >;
+};
+
+const getExternalEventsState = createPerStoreState<ExternalEventsState>(() => ({
+  rafIdMap: new Map(),
+  timeoutIdMap: new Map(),
+  latestEventMap: new Map(),
+}));
 
 export function dispatchExternalEvent<E extends Event & { currentTarget: unknown }>(
   store: RechartsStore,
@@ -39,6 +50,7 @@ export function dispatchExternalEvent<E extends Event & { currentTarget: unknown
     return;
   }
 
+  const { rafIdMap, timeoutIdMap, latestEventMap } = getExternalEventsState(store);
   const eventType = reactEvent.type;
   const eventProxy = createEventProxy(reactEvent);
 
@@ -74,6 +86,8 @@ export function dispatchExternalEvent<E extends Event & { currentTarget: unknown
       }
 
       const { invoke } = latestAction;
+      // Commit what this event wrote to the tooltip state: the handler receives that state.
+      flush();
       const currentState = store.state;
       const tooltipEventType = selectTooltipEventType(
         currentState,
@@ -81,12 +95,7 @@ export function dispatchExternalEvent<E extends Event & { currentTarget: unknown
       );
       const { trigger, defaultIndex } = currentState.tooltip.settings;
       const nextState: MouseHandlerDataParam = {
-        activeCoordinate: selectActiveCoordinate(
-          currentState,
-          tooltipEventType,
-          trigger,
-          defaultIndex,
-        ),
+        activeCoordinate: selectActiveTooltipCoordinate(currentState),
         activeDataKey: selectActiveTooltipDataKey(currentState),
         activeIndex: selectActiveTooltipIndex(currentState),
         activeLabel: selectActiveLabel(currentState, tooltipEventType, trigger, defaultIndex),

@@ -50,4 +50,39 @@ describe("chartDataSlice", () => {
     expect(state.dataStartIndex).toBe(0);
     expect(state.dataEndIndex).toBe(0);
   });
+
+  it("should move the start index inside shorter data", () => {
+    const { state, actions } = createChartDataSlice();
+    actions.setChartData([{ v: 1 }, { v: 2 }, { v: 3 }, { v: 4 }]);
+    actions.setDataStartEndIndexes({ startIndex: 3 });
+    flush();
+    expect(state.dataStartIndex).toBe(3);
+    actions.setChartData([{ v: 1 }, { v: 2 }]);
+    flush();
+    expect(state.dataStartIndex).toBe(1);
+    expect(state.dataEndIndex).toBe(1);
+  });
+
+  it("should clamp a start index stored while the data was empty", () => {
+    const { state, actions } = createChartDataSlice();
+    actions.setChartData([]);
+    actions.setDataStartEndIndexes({ startIndex: -3 });
+    flush();
+    expect(state.dataStartIndex).toBe(-3);
+    actions.setChartData([{ v: 1 }, { v: 2 }, { v: 3 }]);
+    flush();
+    expect(state.dataStartIndex).toBe(0);
+  });
+
+  it("should keep brush indexes inside the data", () => {
+    const { state, actions } = createChartDataSlice();
+    actions.setChartData([{ v: 1 }, { v: 2 }, { v: 3 }]);
+    actions.setDataStartEndIndexes({ startIndex: 10, endIndex: 20 });
+    flush();
+    expect(state.dataStartIndex).toBe(2);
+    expect(state.dataEndIndex).toBe(2);
+    actions.setDataStartEndIndexes({ startIndex: -4 });
+    flush();
+    expect(state.dataStartIndex).toBe(0);
+  });
 });

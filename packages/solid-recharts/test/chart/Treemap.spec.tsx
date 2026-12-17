@@ -1,11 +1,13 @@
-// Subset port of recharts 3.8.1 test/chart/Treemap.spec.tsx (commit 7a23854): the
-// squarified treemap renders one <Rectangle> per node (an implicit root + every
-// data node), laid out so children tile their parent's rect. `flush()` because the
-// chart size is reported via an effect before the layout computes.
-import { describe, expect, it, vi } from "vitest";
-import { createEffect, flush } from "solid-js";
-import { render, fireEvent, screen } from "@solidjs/testing-library";
-import { Tooltip, Treemap, XAxis, YAxis } from "../../src";
+// Ported from recharts 3.11.3 test/chart/Treemap.spec.tsx.
+//
+// `flush()` because the chart size is reported via an effect before the layout computes, and because
+// writes are batched. The element form of `content` and `label` is N/A (no cloneElement).
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
+import { type ComponentProps, createEffect, createSignal, flush } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { render, fireEvent, screen, within } from "@solidjs/testing-library";
+import { LabelList, RechartsThemeProvider, Tooltip, Treemap, XAxis, YAxis } from "../../src";
+import type { Props as LabelProps } from "../../src/component/Label";
 import { getTooltip, showTooltip } from "../component/Tooltip/tooltipTestHelpers";
 import { treemapNodeChartMouseHoverTooltipSelector } from "../component/Tooltip/tooltipMouseHoverSelectors";
 import {
@@ -24,6 +26,18 @@ import { exampleTreemapData } from "../_data";
 import { assertNotNull } from "../helper/assertNotNull";
 import { mockTouchingElement } from "../helper/mockTouchingElement";
 
+const siblingGapData = [
+  { name: "Left", value: 100 },
+  { name: "Right", value: 100 },
+];
+
+/** Renders, and lets the chart size and the label measurements settle. */
+function renderChart(chart: () => JSX.Element): ReturnType<typeof render> {
+  const result = render(chart);
+  flush();
+  return result;
+}
+
 const data = [
   {
     name: "A",
@@ -41,6 +55,119 @@ const data = [
 ];
 
 describe("<Treemap />", () => {
+  it.each([
+    {
+      description: "node names by default",
+      dataKey: undefined,
+      expected: ["Tile: Left", "Tile: Right"],
+    },
+    {
+      description: "names from the payload",
+      dataKey: "name",
+      expected: ["Tile: Left", "Tile: Right"],
+    },
+    {
+      description: "values from the payload",
+      dataKey: "value",
+      expected: ["Tile: 100", "Tile: 100"],
+    },
+  ])("renders explicit LabelList with $description", ({ dataKey, expected }) => {
+    const { container } = renderChart(() => (
+      <Treemap
+        width={400}
+        height={250}
+        data={siblingGapData}
+        isAnimationActive={false}
+        nameKey="name"
+        dataKey="value"
+        label={false}
+      >
+        <LabelList dataKey={dataKey} formatter={(value) => `Tile: ${value}`} fill="black" />
+      </Treemap>
+    ));
+
+    const labels = container.querySelectorAll(".recharts-label-list .recharts-label");
+
+    // Explicit labels work even when automatic labels are disabled.
+    // Only data tiles receive labels, not the synthetic root.
+    expect(labels).toHaveLength(2);
+    expect(Array.from(labels, (label) => label.textContent)).toEqual(expected);
+    expect(container.querySelectorAll(".recharts-rectangle")).toHaveLength(3);
+  });
+
+  it("updates explicit LabelList entries after navigating into a nested tile", () => {
+    const { container } = renderChart(() => (
+      <Treemap
+        width={400}
+        height={250}
+        data={[
+          {
+            name: "Group",
+            children: [{ name: "Child", value: 100 }],
+          },
+        ]}
+        isAnimationActive={false}
+        nameKey="name"
+        dataKey="value"
+        type="nest"
+        label={false}
+      >
+        <LabelList fill="black" />
+      </Treemap>
+    ));
+
+    const readLabels = () =>
+      Array.from(
+        container.querySelectorAll(".recharts-label-list .recharts-label"),
+        (label) => label.textContent,
+      );
+
+    // Descendants are not labelled until their level is displayed.
+    expect(readLabels()).toEqual(["Group"]);
+
+    const groupTile = container.querySelector(".recharts-treemap-depth-1 .recharts-rectangle");
+    assertNotNull(groupTile);
+    fireEvent.click(groupTile);
+    flush();
+
+    expect(readLabels()).toEqual(["Child"]);
+  });
+
+  it("updates built-in label visibility when the label prop changes", () => {
+    const props = {
+      width: 400,
+      height: 250,
+      data: siblingGapData,
+      isAnimationActive: false,
+      nameKey: "name",
+      dataKey: "value",
+    };
+
+    const [label, setLabel] = createSignal<boolean | undefined>(undefined);
+    const { container } = renderChart(() => <Treemap {...props} label={label()} />);
+    const queryByText = (text: string) => within(container).queryByText(text);
+
+    // Default labels remain visible.
+    expect(queryByText("Left")).toBeInTheDocument();
+    expect(queryByText("Right")).toBeInTheDocument();
+
+    setLabel(false);
+    flush();
+
+    // Hiding labels must not remove the tiles.
+    expect(queryByText("Left")).not.toBeInTheDocument();
+    expect(queryByText("Right")).not.toBeInTheDocument();
+    expect(container.querySelectorAll(".recharts-rectangle")).toHaveLength(3);
+
+    setLabel(true);
+    flush();
+
+    // Labels can be enabled again without changing the data.
+    expect(queryByText("Left")).toBeInTheDocument();
+    expect(queryByText("Right")).toBeInTheDocument();
+    expect(container.querySelectorAll(".recharts-rectangle")).toHaveLength(3);
+  });
+
   it("renders one rectangle per node (implicit root + every data node)", () => {
     const { container } = render(() => <Treemap width={500} height={250} data={data} />);
     flush();
@@ -78,10 +205,10 @@ describe("<Treemap />", () => {
     flush();
 
     // In flat mode recharts only fires onClick on leaf nodes. "A" has children, so
-    // click the leaf "B" rect (the 2nd depth-1 node in depth-first order).
-    const leafRect = container.querySelectorAll(
-      ".recharts-treemap-depth-1 .recharts-rectangle",
-    )[1]!;
+    // click the tile of the leaf "B". The nested tiles of "A" come before it.
+    const leafRect = container
+      .querySelectorAll(".recharts-treemap-depth-1")[1]!
+      .querySelector(".recharts-rectangle")!;
     fireEvent.click(leafRect);
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onClick.mock.calls[0]![0]).toMatchObject({ name: "B", depth: 1 });
@@ -205,7 +332,7 @@ describe("<Treemap /> nest navigation", () => {
 
     expect(container.querySelectorAll(".recharts-rectangle")).toHaveLength(4);
     expect(container.querySelectorAll(".recharts-treemap-depth-1")).toHaveLength(3);
-    expect(container.querySelectorAll(".recharts-treemap-depth-1")[0]).toHaveTextContent("U");
+    expect(within(container).getByText("U")).toBeInTheDocument();
   });
 
   it("breadcrumb navigation allows going back to root", () => {
@@ -240,6 +367,46 @@ describe("<Treemap /> nest navigation", () => {
     flush();
 
     expect(container.querySelectorAll(".recharts-rectangle").length).toBe(initialNodeCount);
+  });
+
+  test("keeps the same breadcrumb elements across re-renders", () => {
+    const props = {
+      dataKey: "value",
+      height: 250,
+      isAnimationActive: false,
+      nameKey: "name",
+      type: "nest" as const,
+      width: 500,
+    };
+    const [chartData, setChartData] =
+      createSignal<ComponentProps<typeof Treemap>["data"]>(exampleTreemapData);
+    const [fill, setFill] = createSignal<string | undefined>(undefined);
+    const { container } = renderChart(() => (
+      <Treemap {...props} data={chartData()} fill={fill()} />
+    ));
+
+    fireEvent.click(screen.getByText("A"));
+    flush();
+
+    const before = Array.from(container.querySelectorAll(".recharts-treemap-nest-index-box"));
+    expect(before).toHaveLength(2);
+
+    setFill("gold");
+    flush();
+
+    const after = Array.from(container.querySelectorAll(".recharts-treemap-nest-index-box"));
+    expect(after).toHaveLength(2);
+    // The chart must reuse the nodes rather than unmounting and recreating them: a breadcrumb that is
+    // replaced between mousedown and mouseup never receives the click.
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+
+    // New data starts over from the top level, which is still the same element.
+    setChartData(siblingGapData);
+    flush();
+    const reset = Array.from(container.querySelectorAll(".recharts-treemap-nest-index-box"));
+    expect(reset).toHaveLength(1);
+    expect(reset[0]).toBe(before[0]);
   });
 
   it("clicking the current root cell in nest mode does not drill repeatedly", () => {
@@ -527,7 +694,8 @@ describe("<Treemap /> mouse events", () => {
     ));
     flush();
 
-    const nodes = container.querySelectorAll(".recharts-treemap-depth-1 g");
+    // `mouseenter` does not bubble in the DOM, so the events go to the layer of each tile.
+    const nodes = container.querySelectorAll(".recharts-treemap-depth-1 > g");
     expect(nodes[0]).toBeInTheDocument();
     expect(nodes[1]).toBeInTheDocument();
 
@@ -543,13 +711,105 @@ describe("<Treemap /> mouse events", () => {
 
     expect(onMouseLeave.mock.calls[0]).toHaveLength(2);
     const arg1 = onMouseLeave.mock.calls[0]![0];
-    expect(arg1).toMatchObject({
+    const expectedTreemapNode: TreemapNode = {
       id: expect.stringMatching(/^recharts-treemap-+/),
+      width: 363,
+      height: 250,
       name: "A",
+      size: 24593,
+      children: null,
+      value: 24593,
       depth: 1,
       index: 0,
       tooltipIndex: "children[0]",
-    });
+      area: 90719.61872159594,
+      x: 0,
+      y: 0,
+      root: {
+        children: [
+          {
+            name: "A",
+            size: 24593,
+            children: null,
+            value: 24593,
+            depth: 1,
+            index: 0,
+            tooltipIndex: "children[0]",
+            area: 90719.61872159594,
+            x: 0,
+            y: 0,
+            width: 363,
+            height: 250,
+          },
+          {
+            name: "B",
+            size: 1302,
+            children: null,
+            value: 1302,
+            depth: 1,
+            index: 1,
+            tooltipIndex: "children[1]",
+            area: 4802.868441244172,
+            x: 363,
+            y: 0,
+            height: 70,
+            width: 69,
+          },
+          {
+            name: "C",
+            size: 652,
+            children: null,
+            value: 652,
+            depth: 1,
+            index: 2,
+            tooltipIndex: "children[2]",
+            area: 2405.1230596706605,
+            x: 432,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "D",
+            size: 636,
+            children: null,
+            value: 636,
+            depth: 1,
+            index: 3,
+            tooltipIndex: "children[3]",
+            area: 2346.1016348934663,
+            x: 466,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "E",
+            size: 6703,
+            children: null,
+            value: 6703,
+            depth: 1,
+            index: 4,
+            tooltipIndex: "children[4]",
+            area: 24726.28814259576,
+            x: 363,
+            y: 70,
+            height: 180,
+            width: 137,
+          },
+        ],
+        x: 0,
+        y: 0,
+        width: 500,
+        height: 250,
+        name: "",
+        value: 33886,
+        depth: 0,
+        index: 0,
+        tooltipIndex: "",
+      },
+    };
+    expect(arg1).toEqual(expectedTreemapNode);
     const arg2 = onMouseLeave.mock.calls[0]![1];
     expect(arg2.type).toBe("mouseleave");
     expect(arg2.target).toBeInstanceOf(SVGElement);
@@ -579,16 +839,105 @@ describe("<Treemap /> mouse events", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onClick.mock.calls[0]).toHaveLength(1);
     const arg1 = onClick.mock.calls[0]![0];
-    expect(arg1).toMatchObject({
+    const expectedTreemapNode: TreemapNode = {
       id: expect.stringMatching(/^recharts-treemap-+/),
+      width: 363,
+      height: 250,
       name: "A",
+      size: 24593,
+      children: null,
+      value: 24593,
       depth: 1,
       index: 0,
       tooltipIndex: "children[0]",
-      value: 24593,
-      size: 24593,
-    });
-    expect(arg1.root).toMatchObject({ depth: 0, name: "", value: 33886, tooltipIndex: "" });
+      area: 90719.61872159594,
+      x: 0,
+      y: 0,
+      root: {
+        children: [
+          {
+            name: "A",
+            size: 24593,
+            children: null,
+            value: 24593,
+            depth: 1,
+            index: 0,
+            tooltipIndex: "children[0]",
+            area: 90719.61872159594,
+            x: 0,
+            y: 0,
+            width: 363,
+            height: 250,
+          },
+          {
+            name: "B",
+            size: 1302,
+            children: null,
+            value: 1302,
+            depth: 1,
+            index: 1,
+            tooltipIndex: "children[1]",
+            area: 4802.868441244172,
+            x: 363,
+            y: 0,
+            height: 70,
+            width: 69,
+          },
+          {
+            name: "C",
+            size: 652,
+            children: null,
+            value: 652,
+            depth: 1,
+            index: 2,
+            tooltipIndex: "children[2]",
+            area: 2405.1230596706605,
+            x: 432,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "D",
+            size: 636,
+            children: null,
+            value: 636,
+            depth: 1,
+            index: 3,
+            tooltipIndex: "children[3]",
+            area: 2346.1016348934663,
+            x: 466,
+            y: 0,
+            height: 70,
+            width: 34,
+          },
+          {
+            name: "E",
+            size: 6703,
+            children: null,
+            value: 6703,
+            depth: 1,
+            index: 4,
+            tooltipIndex: "children[4]",
+            area: 24726.28814259576,
+            x: 363,
+            y: 70,
+            height: 180,
+            width: 137,
+          },
+        ],
+        x: 0,
+        y: 0,
+        width: 500,
+        height: 250,
+        name: "",
+        value: 33886,
+        depth: 0,
+        index: 0,
+        tooltipIndex: "",
+      },
+    };
+    expect(arg1).toEqual(expectedTreemapNode);
   });
 
   it("should not call touch event handlers", () => {
@@ -639,12 +988,6 @@ describe("with Tooltip trigger=hover", () => {
     expect(tooltip).not.toBeVisible();
   });
 
-  // Deferred: with custom content the tooltip-activation handler lives only on the
-  // wrapping node <Layer> (faithful to recharts' ContentItem). recharts' helper fires
-  // a *bubbling* `mouseOver` on the inner element, which React synthesizes into the
-  // Layer's `onMouseEnter`; this port's helper fires a non-bubbling `mouseEnter` on the
-  // inner element, which never reaches the Layer. Default content works because the
-  // <Rectangle> itself carries the handler. Pure event-model divergence, not an impl gap.
   it("should display/hide Tooltip on mouse enter/leave when custom content is passed as a function", () => {
     const { container } = render(() => (
       <Treemap
@@ -999,5 +1342,583 @@ describe("addToTreemapNodeIndex + treemapPayloadSearcher tandem", () => {
     expect(level2).toBeDefined();
     expect(treemapPayloadSearcher(computedRootNode, activeIndex1)).toBe(level1);
     expect(treemapPayloadSearcher(computedRootNode, activeIndex2)).toBe(level2);
+  });
+});
+
+describe("<Treemap /> shared labels", () => {
+  const props = {
+    width: 400,
+    height: 250,
+    data: siblingGapData,
+    isAnimationActive: false,
+    nameKey: "name",
+    dataKey: "value",
+  };
+
+  function readLabels(container: Element) {
+    return Array.from(container.querySelectorAll(".recharts-label-list .recharts-label"));
+  }
+
+  it("renders default names through LabelList without a synthetic-root label", () => {
+    const { container } = renderChart(() => <Treemap {...props} />);
+    expect(readLabels(container).map((label) => label.textContent)).toEqual(["Left", "Right"]);
+    expect(container.querySelectorAll(".recharts-rectangle")).toHaveLength(3);
+  });
+
+  it("supports object labels with dataKey, formatter, position and explicit fill", () => {
+    const { container } = renderChart(() => (
+      <Treemap
+        {...props}
+        label={{
+          dataKey: "value",
+          formatter: (value) => `Value: ${String(value)}`,
+          position: "inside",
+          fill: "purple",
+        }}
+      />
+    ));
+    expect(readLabels(container).map((label) => label.textContent)).toEqual([
+      "Value: 100",
+      "Value: 100",
+    ]);
+    expect(readLabels(container).map((label) => label.getAttribute("fill"))).toEqual([
+      "purple",
+      "purple",
+    ]);
+  });
+
+  it("supports function labels with values and calculated view boxes", () => {
+    const custom = vi.fn(({ x, y, value }: LabelProps) => (
+      <text x={x} y={y} data-testid="custom-label">
+        {value}
+      </text>
+    ));
+    const { container } = renderChart(() => <Treemap {...props} label={custom} />);
+    expect(
+      Array.from(
+        container.querySelectorAll('[data-testid="custom-label"]'),
+        (label) => label.textContent,
+      ),
+    ).toEqual(["Left", "Right"]);
+    expect(custom.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({
+        value: "Left",
+        viewBox: expect.objectContaining({ x: 0, y: 0 }),
+      }),
+    );
+  });
+
+  // An element `label` has no Solid equivalent (no cloneElement): a function renders the component.
+  it("supports a custom label component", () => {
+    function Custom(label: LabelProps) {
+      return (
+        <text
+          x={label.x}
+          y={label.y}
+          data-testid="element-label"
+        >{`Custom: ${String(label.value)}`}</text>
+      );
+    }
+    const { container } = renderChart(() => (
+      <Treemap {...props} label={(labelProps) => <Custom {...labelProps} />} />
+    ));
+    expect(
+      Array.from(
+        container.querySelectorAll('[data-testid="element-label"]'),
+        (label) => label.textContent,
+      ),
+    ).toEqual(["Custom: Left", "Custom: Right"]);
+  });
+
+  it("size-filters default labels but not explicitly configured labels", () => {
+    const [label, setLabel] = createSignal<ComponentProps<typeof Treemap>["label"]>(undefined);
+    const { container } = renderChart(() => (
+      <Treemap {...props} width={10} height={10} label={label()} />
+    ));
+    expect(readLabels(container)).toHaveLength(0);
+    setLabel({ fill: "black" });
+    flush();
+    expect(readLabels(container)).toHaveLength(2);
+  });
+
+  it("does not add default labels to custom tile content", () => {
+    const { container } = renderChart(() => (
+      <Treemap {...props} content={() => <rect data-testid="custom-tile" />} />
+    ));
+    expect(readLabels(container)).toHaveLength(0);
+    expect(container.querySelectorAll('[data-testid="custom-tile"]')).toHaveLength(3);
+  });
+
+  it("resolves label themes by branch rather than by flattened label index", () => {
+    const { container } = renderChart(() => (
+      <RechartsThemeProvider
+        value={{
+          graphicalItems: [
+            { fill: "red", label: { style: { fill: "purple" } } },
+            { fill: "green", label: { style: { fill: "orange" } } },
+          ],
+        }}
+      >
+        <Treemap
+          {...props}
+          data={[
+            { name: "Parent A", children: [{ name: "Child A", value: 100 }] },
+            { name: "Parent B", children: [{ name: "Child B", value: 100 }] },
+          ]}
+        />
+      </RechartsThemeProvider>
+    ));
+    expect(
+      readLabels(container).map((label) => [label.textContent, label.getAttribute("fill")]),
+    ).toEqual([
+      ["Parent A", "purple"],
+      ["Child A", "purple"],
+      ["Parent B", "orange"],
+      ["Child B", "orange"],
+    ]);
+  });
+
+  it("uses the page background as the automatic inside-label color", () => {
+    const { container } = renderChart(() => (
+      <RechartsThemeProvider
+        value={{ graphicalItems: [{ fill: "navy" }], pageBackground: "white" }}
+      >
+        <Treemap {...props} />
+      </RechartsThemeProvider>
+    ));
+    expect(readLabels(container).map((label) => label.getAttribute("fill"))).toEqual([
+      "white",
+      "white",
+    ]);
+  });
+
+  it("lets explicit label fill override the graphical-item label theme", () => {
+    const { container } = renderChart(() => (
+      <RechartsThemeProvider
+        value={{ graphicalItems: [{ fill: "navy", label: { style: { fill: "purple" } } }] }}
+      >
+        <Treemap {...props} label={{ fill: "orange" }} />
+      </RechartsThemeProvider>
+    ));
+    expect(readLabels(container).map((label) => label.getAttribute("fill"))).toEqual([
+      "orange",
+      "orange",
+    ]);
+  });
+});
+
+/**
+ * True if the element is inside the layer that animates the tile.
+ */
+function hasAnimatedAncestor(element: Element): boolean {
+  return element.closest('[style*="translate"]') != null;
+}
+
+// Regression coverage for Treemap-specific label placement.
+describe("<Treemap /> label rendering boundaries", () => {
+  const props = {
+    width: 400,
+    height: 250,
+    nameKey: "name",
+    dataKey: "value",
+    isAnimationActive: false,
+  };
+
+  it("keeps a parent default label before its full-size child tile", () => {
+    const { container } = renderChart(() => (
+      <Treemap {...props} data={[{ name: "Parent", children: [{ name: "Child", value: 100 }] }]} />
+    ));
+    const parent = container.querySelector(".recharts-treemap-depth-1 .recharts-label");
+    const childTile = container.querySelector(".recharts-treemap-depth-2 .recharts-rectangle");
+    assertNotNull(parent);
+    assertNotNull(childTile);
+    expect(parent.textContent).toBe("Parent");
+    expect(parent.compareDocumentPosition(childTile) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
+      0,
+    );
+  });
+
+  it("keeps default labels in the layer of their tile, like the previous built-in text", () => {
+    const { container } = renderChart(() => (
+      <Treemap
+        {...props}
+        data={[{ name: "Leaf", value: 100 }]}
+        isAnimationActive
+        animationBegin={1000}
+      />
+    ));
+    const label = container.querySelector(".recharts-treemap-depth-1 .recharts-label");
+    const tile = container.querySelector(".recharts-treemap-depth-1 .recharts-rectangle");
+    assertNotNull(label);
+    assertNotNull(tile);
+    const tileLayer = tile.parentElement?.parentElement;
+    assertNotNull(tileLayer);
+    expect(tileLayer.contains(label)).toBe(true);
+  });
+
+  it("navigates in nest mode when the default name is clicked", () => {
+    const { container } = renderChart(() => (
+      <Treemap
+        {...props}
+        type="nest"
+        data={[
+          { name: "Group", children: [{ name: "Child", value: 100 }] },
+          { name: "Other", value: 100 },
+        ]}
+      />
+    ));
+    fireEvent.click(screen.getByText("Group"));
+    flush();
+    expect(
+      Array.from(container.querySelectorAll(".recharts-label"), (label) => label.textContent),
+    ).toEqual(["Child"]);
+  });
+
+  it("does not animate explicitly configured labels while tiles animate", () => {
+    const { container } = renderChart(() => (
+      <Treemap
+        {...props}
+        data={[{ name: "Leaf", value: 100 }]}
+        isAnimationActive
+        animationBegin={1000}
+        label={false}
+      >
+        <LabelList dataKey="name" />
+      </Treemap>
+    ));
+    const label = container.querySelector(".recharts-label-list .recharts-label");
+    assertNotNull(label);
+    expect(label.textContent).toBe("Leaf");
+    expect(hasAnimatedAncestor(label)).toBe(false);
+    const tile = container.querySelector(".recharts-treemap-depth-1 .recharts-rectangle");
+    assertNotNull(tile);
+    expect(hasAnimatedAncestor(tile)).toBe(true);
+  });
+});
+
+describe("<Treemap /> static label background regressions", () => {
+  const props = {
+    width: 400,
+    height: 250,
+    data: [{ name: "Leaf", value: 100 }],
+    isAnimationActive: true,
+    animationBegin: 1000,
+    animationDuration: 3000,
+  };
+  const labelSettings = {
+    position: "inside" as const,
+    angle: 30,
+    background: { fill: "white", stroke: "black", style: { opacity: 0.75 } },
+  };
+  let getBBoxDescriptor: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    getBBoxDescriptor = Object.getOwnPropertyDescriptor(SVGElement.prototype, "getBBox");
+    Object.defineProperty(SVGElement.prototype, "getBBox", {
+      configurable: true,
+      value: () => ({ x: 180, y: 115, width: 40, height: 20 }),
+    });
+  });
+
+  afterEach(() => {
+    if (getBBoxDescriptor == null) {
+      Reflect.deleteProperty(SVGElement.prototype, "getBBox");
+    } else {
+      Object.defineProperty(SVGElement.prototype, "getBBox", getBBoxDescriptor);
+    }
+  });
+
+  it.each(["implicit", "explicit"])(
+    "keeps a portaled %s label background and text static",
+    (kind) => {
+      const { container } = renderChart(() => (
+        <Treemap {...props} label={kind === "implicit" ? labelSettings : false}>
+          {kind === "explicit" ? <LabelList {...labelSettings} /> : null}
+        </Treemap>
+      ));
+      const background = container.querySelector<SVGRectElement>(".recharts-text-background");
+      const text = container.querySelector<SVGTextElement>(".recharts-label");
+      assertNotNull(background);
+      assertNotNull(text);
+      expect(hasAnimatedAncestor(text)).toBe(false);
+      expect(hasAnimatedAncestor(background)).toBe(false);
+      expect(background.style.translate).toBe("");
+      expect(background.style.transition).toBe("");
+      expect(background.style.opacity).toBe("0.75");
+      expect(background.getAttribute("fill")).toBe("white");
+      expect(background.getAttribute("stroke")).toBe("black");
+      expect(text.getAttribute("transform")).toContain("rotate(30");
+      expect(background.getAttribute("transform")).toBe(text.getAttribute("transform"));
+    },
+  );
+
+  it("keeps an inline background static", () => {
+    const { container } = renderChart(() => (
+      <Treemap {...props} label={false}>
+        <LabelList {...labelSettings} zIndex={0} />
+      </Treemap>
+    ));
+    const background = container.querySelector<SVGRectElement>(".recharts-text-background");
+    assertNotNull(background);
+    expect(hasAnimatedAncestor(background)).toBe(false);
+    expect(background.style.translate).toBe("");
+  });
+
+  it("retains an explicit background zIndex without animation", () => {
+    const { container } = renderChart(() => (
+      <Treemap
+        {...props}
+        label={{ position: "inside", background: { zIndex: 500, fill: "white" } }}
+      />
+    ));
+    const background = container.querySelector<SVGRectElement>(
+      ".recharts-zIndex-layer_500 .recharts-text-background",
+    );
+    assertNotNull(background);
+    expect(hasAnimatedAncestor(background)).toBe(false);
+    expect(background.style.translate).toBe("");
+  });
+
+  it("keeps backgrounds enabled by a graphical-item theme static", () => {
+    const { container } = renderChart(() => (
+      <RechartsThemeProvider
+        value={{ graphicalItems: [{ fill: "navy", label: { background: true } }] }}
+      >
+        <Treemap {...props} label={{ position: "inside" }} />
+      </RechartsThemeProvider>
+    ));
+    const background = container.querySelector<SVGRectElement>(".recharts-text-background");
+    assertNotNull(background);
+    expect(hasAnimatedAncestor(background)).toBe(false);
+    expect(background.style.translate).toBe("");
+  });
+
+  it("keeps default-label backgrounds static with an explicit themed zIndex", () => {
+    const { container } = renderChart(() => (
+      <RechartsThemeProvider
+        value={{ graphicalItems: [{ fill: "navy", label: { background: { zIndex: 500 } } }] }}
+      >
+        <Treemap {...props} />
+      </RechartsThemeProvider>
+    ));
+    const background = container.querySelector<SVGRectElement>(
+      ".recharts-zIndex-layer_500 .recharts-text-background",
+    );
+    assertNotNull(background);
+    expect(background.style.translate).toBe("");
+  });
+
+  it("keeps labels static when tile animation is disabled", () => {
+    const [isAnimationActive, setIsAnimationActive] = createSignal(true);
+    const { container } = renderChart(() => (
+      <Treemap {...props} label={labelSettings} isAnimationActive={isAnimationActive()} />
+    ));
+    setIsAnimationActive(false);
+    flush();
+    const background = container.querySelector<SVGRectElement>(".recharts-text-background");
+    assertNotNull(background);
+    expect(hasAnimatedAncestor(background)).toBe(false);
+    expect(background.style.transition).toBe("");
+  });
+});
+
+describe("<Treemap /> typography theme without graphical-item styles", () => {
+  it.each([
+    { typography: { fill: "purple" }, expected: "purple" },
+    { typography: { color: "green" }, expected: "green" },
+    { typography: { fill: "purple", color: "green" }, expected: "purple" },
+  ])(
+    "uses $expected for default labels with an empty graphicalItems palette",
+    ({ typography, expected }) => {
+      const { container } = renderChart(() => (
+        <RechartsThemeProvider value={{ graphicalItems: [], typography }}>
+          <Treemap width={400} height={250} data={siblingGapData} isAnimationActive={false} />
+        </RechartsThemeProvider>
+      ));
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(2);
+      expect(Array.from(labels, (label) => label.getAttribute("fill"))).toEqual([
+        expected,
+        expected,
+      ]);
+    },
+  );
+});
+
+describe("<Treemap /> labels without extra contexts", () => {
+  const props = {
+    width: 400,
+    height: 250,
+    data: siblingGapData,
+    isAnimationActive: false,
+    nameKey: "name",
+    dataKey: "value",
+  } as const;
+
+  function readLabelTexts(container: Element): ReadonlyArray<string | null> {
+    return Array.from(container.querySelectorAll(".recharts-label"), (label) => label.textContent);
+  }
+
+  it("draws the default names without taking pointer events, so the tile keeps hover, click and touch", () => {
+    const { container } = renderChart(() => <Treemap {...props} />);
+    const labels = Array.from(container.querySelectorAll(".recharts-label"));
+
+    expect(labels.map((label) => label.textContent)).toEqual(["Left", "Right"]);
+    labels.forEach((label) => expect(label).toHaveAttribute("pointer-events", "none"));
+  });
+
+  it("draws labels from the label prop without taking pointer events, unless set explicitly", () => {
+    const [pointerEvents, setPointerEvents] = createSignal<"auto" | undefined>(undefined);
+    const { container } = renderChart(() => (
+      <Treemap
+        {...props}
+        label={
+          pointerEvents() == null
+            ? { dataKey: "value" }
+            : { dataKey: "value", pointerEvents: pointerEvents() }
+        }
+      />
+    ));
+    container
+      .querySelectorAll(".recharts-label")
+      .forEach((label) => expect(label).toHaveAttribute("pointer-events", "none"));
+
+    setPointerEvents("auto");
+    flush();
+    container
+      .querySelectorAll(".recharts-label")
+      .forEach((label) => expect(label).toHaveAttribute("pointer-events", "auto"));
+  });
+
+  it("renders LabelList children in addition to the default names", () => {
+    const { container } = renderChart(() => (
+      <Treemap {...props}>
+        <LabelList dataKey="value" />
+      </Treemap>
+    ));
+
+    const texts = readLabelTexts(container);
+    expect(texts).toHaveLength(4);
+    expect(texts).toEqual(expect.arrayContaining(["Left", "Right", "100", "100"]));
+  });
+
+  it("renders only the LabelList children with label={false}", () => {
+    const { container } = renderChart(() => (
+      <Treemap {...props} label={false}>
+        <LabelList dataKey="value" />
+      </Treemap>
+    ));
+
+    expect(readLabelTexts(container)).toEqual(["100", "100"]);
+  });
+
+  it("renders no labels with label={false} and no children", () => {
+    const { container } = renderChart(() => <Treemap {...props} label={false} />);
+
+    expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+  });
+
+  it("keeps the nest indicator arrow next to the default name", () => {
+    const { container } = renderChart(() => (
+      <Treemap
+        {...props}
+        type="nest"
+        data={[
+          {
+            name: "Group",
+            children: [
+              { name: "One", value: 1 },
+              { name: "Two", value: 1 },
+            ],
+          },
+        ]}
+      />
+    ));
+
+    expect(container.querySelector(".recharts-polygon")).toBeInTheDocument();
+    expect(readLabelTexts(container)).toEqual(["Group"]);
+  });
+});
+
+// recharts stores the nameKey value as it is (Treemap.tsx:192) and its breadcrumb falls back to
+// "root" for a name that is not a string (Treemap.tsx:1549-1550).
+describe("Treemap with numeric names", () => {
+  const numericNames = [
+    {
+      name: 2023,
+      children: [
+        { name: 1, size: 100 },
+        { name: 2, size: 60 },
+      ],
+    },
+    { name: 2024, size: 120 },
+  ];
+
+  it("passes a numeric name to content as a number", () => {
+    const names: unknown[] = [];
+    render(() => (
+      <Treemap
+        width={500}
+        height={300}
+        data={numericNames}
+        dataKey="size"
+        isAnimationActive={false}
+        content={(node: TreemapNode) => {
+          names.push(node.name);
+          return <rect />;
+        }}
+      />
+    ));
+    flush();
+    // recharts: ["", 2023, 1, 2, 2024]
+    expect(names).toContain(2023);
+    expect(names).not.toContain("2023");
+  });
+
+  it("labels a drilled-in node with a numeric name 'root' in the breadcrumb", () => {
+    const { container } = render(() => (
+      <Treemap
+        width={500}
+        height={330}
+        data={numericNames}
+        dataKey="size"
+        type="nest"
+        isAnimationActive={false}
+      />
+    ));
+    flush();
+    const tile = container.querySelector('path[name="2023"]');
+    expect(tile).not.toBeNull();
+    tile?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flush();
+    const crumbs = [...container.querySelectorAll(".recharts-treemap-nest-index-box")].map(
+      (e) => e.textContent,
+    );
+    expect(crumbs).toEqual(["", "root"]);
+  });
+});
+
+// recharts passes a node's className through (Treemap.tsx:939, omit(nodeProps, ['children', 'id'])).
+describe("Treemap with a className in a data entry", () => {
+  it("puts it on the tile", () => {
+    const { container } = render(() => (
+      <Treemap
+        width={300}
+        height={200}
+        data={[
+          { name: "A", size: 3, className: "ta" },
+          { name: "B", size: 5 },
+        ]}
+        dataKey="size"
+        isAnimationActive={false}
+      />
+    ));
+    flush();
+    expect(container.querySelector('path[name="A"]')?.getAttribute("class")).toBe(
+      "recharts-rectangle ta",
+    );
+    expect(container.querySelector('path[name="B"]')?.getAttribute("class")).toBe(
+      "recharts-rectangle",
+    );
   });
 });

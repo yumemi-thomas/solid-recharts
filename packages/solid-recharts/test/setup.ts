@@ -33,12 +33,11 @@ import "./helper/expectFunctionReturning";
 import { afterEach, aroundEach, expect, vi } from "vitest";
 import { captureArtifact } from "@solidjs/diagnostics";
 import { cleanup } from "@solidjs/testing-library";
-import { acceptedDiagnosticsFor } from "./utils/diagnostics-allowlist";
+import { restoreHTMLElementProperties } from "./helper/mockHTMLElementProperty";
 
 // GLOBAL DIAGNOSTICS GUARD — always on, every test, no opt-out.
 //
-// The diagnostics discipline is zero-tolerance: any non-allowlisted Solid 2.0
-// diagnostic is a bug — a STRICT_READ_UNTRACKED warning means a future state
+// The diagnostics discipline is zero-tolerance: any Solid 2.0 diagnostic is a bug — a STRICT_READ_UNTRACKED warning means a future state
 // change silently won't propagate. Error-severity diagnostics already throw;
 // warn-severity ones (STRICT_READ_UNTRACKED, NO_OWNER_EFFECT, …) only LOG, so
 // without this guard they slip through every test silently.
@@ -47,19 +46,21 @@ import { acceptedDiagnosticsFor } from "./utils/diagnostics-allowlist";
 // does — including the unmount in the `afterEach` below — happens inside one
 // `captureArtifact` window. `attribution: false` keeps this to the diagnostics
 // channel (no per-run bookkeeping across ~5400 tests) and `autoFlush: false`
-// leaves the reactive queue exactly as the test left it. The only escape hatch
-// is the allowlist in test/utils/diagnostics-allowlist.ts.
+// leaves the reactive queue exactly as the test left it. There is no escape hatch:
+// no code is accepted, in any test (budgets.json has no `allow`, which
+// test/performance/chartBudgets.spec.tsx checks).
 aroundEach(async (runTest, { task }) => {
   const { artifact } = await captureArtifact(() => runTest(), {
     scenario: task.name,
     attribution: false,
     autoFlush: false,
   });
-  expect(artifact).toHaveNoDiagnostics({ allow: acceptedDiagnosticsFor(task.file.name) });
+  expect(artifact).toHaveNoDiagnostics();
 });
 
 afterEach(() => {
   // Unmount first so cleanup-time diagnostics (e.g. onCleanup misuse) are caught.
   cleanup();
+  restoreHTMLElementProperties();
   vi.clearAllTimers();
 });

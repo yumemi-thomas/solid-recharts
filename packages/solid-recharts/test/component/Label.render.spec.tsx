@@ -42,7 +42,7 @@ describe("Label / LabelList", () => {
     ));
     flush();
 
-    const list = container.querySelector(".recharts-bar .recharts-label-list");
+    const list = container.querySelector(".recharts-label-list");
     expect(list).not.toBeNull();
     const labels = container.querySelectorAll(".recharts-label-list .recharts-label");
     expect(labels).toHaveLength(data.length);

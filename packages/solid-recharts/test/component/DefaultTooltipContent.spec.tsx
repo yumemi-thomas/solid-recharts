@@ -69,6 +69,28 @@ describe("DefaultTooltipContent", () => {
     expect(tooltip[0]).toHaveTextContent("mock labelFormatterSOME NAME : SOME VALUE");
   });
 
+  // recharts renders `{entry.unit || ''}` (src/component/DefaultTooltipContent.tsx:190): a unit of 0 renders
+  // nothing. Captured from recharts 3.11.3 in Chromium: `<span class="recharts-tooltip-item-unit"></span>`.
+  it("renders an empty unit for a unit of 0", () => {
+    const { container } = render(() => (
+      <DefaultTooltipContent
+        {...mockProps}
+        payload={[
+          {
+            dataKey: "uv",
+            name: "uv",
+            value: 200,
+            unit: 0,
+            graphicalItemId: "recharts-area-0",
+          },
+        ]}
+      />
+    ));
+    const unit = container.querySelector(".recharts-tooltip-item-unit");
+    expect(unit).not.toBeNull();
+    expect(unit?.textContent).toBe("");
+  });
+
   it("renders without crashing when payload contains null or undefined entries", () => {
     const mockPropsWithSparsePayload: DefaultTooltipContentProps = {
       ...mockProps,
@@ -99,4 +121,26 @@ describe("DefaultTooltipContent", () => {
     const tooltipItems = container.querySelectorAll("li.recharts-tooltip-item");
     expect(tooltipItems.length).toBe(2);
   });
+});
+
+it.each([
+  { formatted: null, expected: "null" },
+  { formatted: undefined, expected: "undefined" },
+  { formatted: false, expected: "false" },
+  { formatted: true, expected: "true" },
+  { formatted: [[1, 2], 3], expected: "1,2,3" },
+  { formatted: ["a", "b"], expected: "a,b" },
+  { formatted: new Date(0), expected: String(new Date(0)) },
+])("stringifies a non-element labelFormatter result ($expected)", ({ formatted, expected }) => {
+  const { container } = render(() => (
+    <DefaultTooltipContent label={1} payload={[]} labelFormatter={() => formatted} />
+  ));
+  expect(container.querySelector(".recharts-tooltip-label")?.textContent).toBe(expected);
+});
+
+it("preserves the element returned by labelFormatter", () => {
+  const { container } = render(() => (
+    <DefaultTooltipContent label={1} payload={[]} labelFormatter={() => <em>formatted</em>} />
+  ));
+  expect(container.querySelector(".recharts-tooltip-label em")).toHaveTextContent("formatted");
 });

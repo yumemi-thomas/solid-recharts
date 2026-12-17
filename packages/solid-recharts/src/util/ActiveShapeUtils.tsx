@@ -4,12 +4,11 @@
 // (render prop), a partial-props object (merged into the default shape), or a
 // boolean/undefined (default shape). Deviations: the React-element option
 // (cloneElement) is dropped — Solid has no cloneElement, and ActiveShape no longer
-// includes the element constituent; the default shape is rendered via `<Dynamic>`.
+// includes the element constituent. The `<Layer>` is a plain `<g>` with the same class.
 // `className`→`class`.
-import { Layer } from "../container/Layer";
 import type { JSX } from "@solidjs/web";
-import { Dynamic } from "@solidjs/web";
-import { ActiveShape } from "./types";
+import { createMemo, Show, untrack } from "solid-js";
+import type { ActiveShape, WithFillObject } from "./types";
 
 type ShapeRenderer<PropsType> = (props: PropsType) => JSX.Element;
 
@@ -21,8 +20,12 @@ export type ShapeProps<PropsType extends object, ElementType extends SVGElement 
   inactiveClass?: string;
 };
 
+/**
+ * Merges the props of a shape option into the props of the default shape. The option wins.
+ * An object option may set `fill` to a fill object: the default shapes paint those with their own definition.
+ */
 function mergeShapeProps<PropsType extends object>(
-  option: Partial<PropsType>,
+  option: Partial<PropsType> | WithFillObject<Partial<PropsType>>,
   props: PropsType,
 ): PropsType {
   return { ...props, ...option };
@@ -43,31 +46,37 @@ function isActiveShape(shape: object): boolean {
 export function Shape<PropsType extends object, ElementType extends SVGElement = SVGElement>(
   props: ShapeProps<PropsType, ElementType>,
 ): JSX.Element {
-  const renderShape = (): JSX.Element => {
+  // Each caller passes one constant default shape, so it is read once, and rendered directly.
+  const DefaultShape = untrack(() => props.DefaultShape);
+  // A function option renders the shape on its own. Every other option renders the default shape,
+  // so React keeps that element when the option changes between them (from the shape to an object
+  // `activeShape` on hover): here the one default shape stays mounted and only its props change.
+  const renderOption = createMemo(() => {
     const option = props.option;
-    if (option === props.DefaultShape) {
-      return <Dynamic component={props.DefaultShape} {...props.shapeProps} />;
-    }
-    if (typeof option === "function") {
-      return option(props.shapeProps, getShapeIndex(props.shapeProps));
-    }
-    if (option != null && typeof option === "object") {
-      return (
-        <Dynamic component={props.DefaultShape} {...mergeShapeProps(option, props.shapeProps)} />
-      );
-    }
-    return <Dynamic component={props.DefaultShape} {...props.shapeProps} />;
-  };
+    return typeof option === "function" && option !== DefaultShape ? option : undefined;
+  });
+  // Memoized: the spread below reads it once for each key, and `shapeProps` is usually built anew
+  // on each read.
+  const defaultShapeProps = createMemo((): PropsType => {
+    const option = props.option;
+    return option != null && typeof option === "object"
+      ? mergeShapeProps(option, props.shapeProps)
+      : props.shapeProps;
+  });
 
+  // The `<Layer className>` of recharts (ActiveShapeUtils.tsx:126-130): a plain group with that class.
   return (
-    <Layer
-      class={
+    <g
+      class={[
+        "recharts-layer",
         isActiveShape(props.shapeProps)
           ? (props.activeClass ?? "recharts-active-shape")
-          : (props.inactiveClass ?? "recharts-shape")
-      }
+          : (props.inactiveClass ?? "recharts-shape"),
+      ]}
     >
-      {renderShape()}
-    </Layer>
+      <Show when={renderOption()} fallback={<DefaultShape {...defaultShapeProps()} />}>
+        {(render) => <>{render()(props.shapeProps, getShapeIndex(props.shapeProps))}</>}
+      </Show>
+    </g>
   );
 }

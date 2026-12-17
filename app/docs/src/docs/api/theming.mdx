@@ -1,0 +1,112 @@
+export const meta = {
+  slug: "theming",
+  title: "Theming",
+  group: "guides",
+  description:
+    "Set colors, fonts, strokes and tooltip styles once for every chart below a provider.",
+  example: "theme-auto",
+  order: 2,
+};
+
+# Theming
+
+A theme is one object that sets the default look of every chart below it: series colors, fonts, grid and
+axis strokes, tooltip and legend styles. Without a provider, charts keep the classic recharts look.
+
+```tsx
+import {
+  autoTheme,
+  Bar,
+  BarChart,
+  RechartsThemeProvider,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "solid-recharts";
+
+<RechartsThemeProvider value={autoTheme}>
+  <BarChart width={500} height={300} data={data}>
+    <XAxis dataKey="name" />
+    <YAxis />
+    <Tooltip />
+    <Bar dataKey="uv" />
+    <Bar dataKey="pv" />
+  </BarChart>
+</RechartsThemeProvider>;
+```
+
+<Example slug="theme-auto" />
+
+## Built-in themes
+
+| Theme        | Use it for                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| `lightTheme` | Light pages                                                                                 |
+| `darkTheme`  | Dark pages                                                                                  |
+| `autoTheme`  | Pages that switch: it follows the CSS `color-scheme` through `light-dark()`, no JS involved |
+| `emptyTheme` | A blank starting point: nothing is styled unless you set it                                 |
+
+`lightPalette`, `darkPalette` and `autoPalette` are the series colors on their own.
+
+`autoTheme` needs a `color-scheme` on the page:
+
+```css
+:root {
+  color-scheme: light dark; /* follow the system */
+}
+:root[data-theme="dark"] {
+  color-scheme: dark; /* or your own toggle */
+}
+```
+
+## Switching at runtime
+
+`value` is reactive like any other prop. Changing it updates only the attributes that depend on the theme.
+
+```tsx
+const [mode, setMode] = createSignal<"light" | "dark">("light");
+
+<RechartsThemeProvider value={mode() === "dark" ? darkTheme : lightTheme}>
+  <Dashboard />
+</RechartsThemeProvider>;
+```
+
+## Your own theme
+
+A theme is a plain object, so start from a built-in one. Any CSS value works, `var()` included. Style
+objects use Solid's kebab-case keys.
+
+```tsx
+import { lightTheme, type RechartsTheme } from "solid-recharts";
+
+const brandTheme: RechartsTheme = {
+  ...lightTheme,
+  graphicalItems: [
+    { fill: "var(--chart-1)", stroke: "var(--chart-1)" },
+    { fill: "var(--chart-2)", stroke: "var(--chart-2)" },
+  ],
+  typography: { ...lightTheme.typography, "font-family": "Inter, sans-serif" },
+  grid: { ...lightTheme.grid, strokeDasharray: "1 4" },
+};
+```
+
+Series take their colors from `graphicalItems` by `dataKey`: the same data has the same color across the
+charts that share it.
+
+## Precedence
+
+Explicit props always win over the theme. A series with its own `fill` or `stroke` opts out of the theme's
+`fill` and `stroke` together, so the two never mix.
+
+## Reading the theme
+
+`useRechartsTheme()` returns an accessor, `undefined` without a provider:
+
+```tsx
+const theme = useRechartsTheme();
+return <div style={{ color: theme()?.typography?.color }}>…</div>;
+```
+
+## See also
+
+- [Patterns and gradients](/docs/fills) — fill objects work in themes too

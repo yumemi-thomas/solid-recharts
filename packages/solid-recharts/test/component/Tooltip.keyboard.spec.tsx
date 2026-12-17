@@ -28,23 +28,23 @@ describe("<Tooltip /> keyboard navigation", () => {
     ));
     flush();
 
-    const wrapper = container.querySelector(".recharts-wrapper") as Element;
+    const surface = container.querySelector("svg.recharts-surface") as SVGElement;
 
     // Focus → keyboard interaction seeds index 0 ("Page A").
-    fireEvent.focus(wrapper);
+    surface.focus();
     flush();
     expect(label(container)).toBe("Page A");
 
     // ArrowRight → index 1 ("Page B"); again → index 2 ("Page C").
-    fireEvent.keyDown(wrapper, { key: "ArrowRight" });
+    fireEvent.keyDown(surface, { key: "ArrowRight" });
     flush();
     expect(label(container)).toBe("Page B");
-    fireEvent.keyDown(wrapper, { key: "ArrowRight" });
+    fireEvent.keyDown(surface, { key: "ArrowRight" });
     flush();
     expect(label(container)).toBe("Page C");
 
     // ArrowLeft → back to index 1 ("Page B").
-    fireEvent.keyDown(wrapper, { key: "ArrowLeft" });
+    fireEvent.keyDown(surface, { key: "ArrowLeft" });
     flush();
     expect(label(container)).toBe("Page B");
   });

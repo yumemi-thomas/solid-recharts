@@ -63,7 +63,7 @@ describe("selectAxisScale", () => {
         {props.children}
       </BarChart>
     ));
-    const { container } = renderTestCase((state: RechartsRootState) =>
+    const { container, spy } = renderTestCase((state: RechartsRootState) =>
       selectAxisScale(state, "xAxis", "0", false),
     );
     expectXAxisTicks(container, [
@@ -74,6 +74,9 @@ describe("selectAxisScale", () => {
       { textContent: "Page E", x: "72.5", y: "73" },
       { textContent: "Page F", x: "87.5", y: "73" },
     ]);
+    const scale = spy.mock.lastCall?.[0];
+    expect(scale?.domain()).toEqual(["Page A", "Page B", "Page C", "Page D", "Page E", "Page F"]);
+    expect(scale?.range()).toEqual([5, 95]);
   });
 
   it("should not change when an irrelevant property in the state changes", () => {

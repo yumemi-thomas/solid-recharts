@@ -1,33 +1,39 @@
-// Ported from recharts 3.8.1 src/component/Tooltip.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/component/Tooltip.tsx.
 //
 // FIRST-LIGHT PORT — renders the floating tooltip box from the active payload.
 // Deferred (documented): the <Cursor> highlight (task #19), cross-chart sync
 // (useTooltipChartSynchronisation), per-entry custom `content` ELEMENT cloning
 // (React.cloneElement has no Solid equivalent — a function `content` is supported,
 // an element `content` is rendered as-is without prop injection). Solid
-// deviations: `resolveDefaultProps`→`merge`; the settings-dispatch useEffect →
-// createEffect; React `createPortal` → `<Portal mount>`; selectors are read via
-// useAppSelector accessors; `useElementOffset`'s dependency array is a no-op in
-// the Solid port (the ResizeObserver tracks the node directly).
-import { createEffect, createMemo, merge, Show } from "solid-js";
+// deviations: the settings-dispatch useEffect → a registration (state/registry.ts);
+// React `createPortal` → `<Portal mount>`; selectors are read via
+// useAppSelector accessors.
+import { createMemo, Show } from "solid-js";
 import { JSX, Portal } from "@solidjs/web";
 import {
   DefaultTooltipContent,
-  Formatter,
   NameType,
   Payload,
   Props as DefaultTooltipContentProps,
-  TooltipItemSorter,
   ValueType,
 } from "./DefaultTooltipContent";
 import { TooltipBoundingBox } from "./TooltipBoundingBox";
-import { Cursor, CursorDefinition } from "./Cursor";
+import { TooltipCursor, CursorDefinition, isCursorDrawn } from "./Cursor";
+import { selectChartName } from "../state/selectors/rootPropsSelectors";
 import { getUniqPayload, UniqueOption } from "../util/payload/getUniqPayload";
-import { AllowInDimension, AnimationDuration, Coordinate, EasingInput } from "../util/types";
+import {
+  AllowInDimension,
+  AnimationDuration,
+  Coordinate,
+  EasingInput,
+  type TooltipEventType,
+} from "../util/types";
 import { useViewBox } from "../context/chartLayoutContext";
 import { useAccessibilityLayer } from "../context/accessibilityContext";
-import { useElementOffset } from "../util/useElementOffset";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { useElementSize } from "../util/useElementSize";
 import { useTooltipPortal } from "../context/tooltipPortalContext";
+import type { ActiveLabel } from "../synchronisation/types";
 import { TooltipTrigger } from "../chart/types";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { TooltipIndex, TooltipPayload, TooltipPayloadEntry } from "../state/tooltipSlice";
@@ -41,8 +47,11 @@ import {
 } from "../state/selectors/tooltipSelectors";
 import { useTooltipChartSynchronisation } from "../synchronisation/useChartSynchronisation";
 
-export type TooltipContentProps = TooltipProps & {
-  label?: string | number;
+export type TooltipContentProps<
+  TValue extends ValueType = ValueType,
+  TName extends NameType = NameType,
+> = TooltipProps<TValue, TName> & {
+  label?: ActiveLabel;
   payload: TooltipPayload;
   coordinate: Coordinate | undefined;
   active: boolean;
@@ -50,7 +59,9 @@ export type TooltipContentProps = TooltipProps & {
   activeIndex: TooltipIndex | undefined;
 };
 
-export type ContentType = JSX.Element | ((props: TooltipContentProps) => JSX.Element);
+export type ContentType<TValue extends ValueType = ValueType, TName extends NameType = NameType> =
+  | JSX.Element
+  | ((props: TooltipContentProps<TValue, TName>) => JSX.Element);
 
 function defaultUniqBy(
   entry: Payload<ValueType, NameType>,
@@ -65,20 +76,21 @@ type PropertiesReadFromContext =
   | "label"
   | "accessibilityLayer";
 
-export type TooltipProps = Omit<DefaultTooltipContentProps, PropertiesReadFromContext> & {
+export type TooltipProps<
+  TValue extends ValueType = ValueType,
+  TName extends NameType = NameType,
+> = Omit<DefaultTooltipContentProps<TValue, TName>, PropertiesReadFromContext> & {
   active?: boolean;
   allowEscapeViewBox?: AllowInDimension;
   animationDuration?: AnimationDuration;
   animationEasing?: EasingInput;
   axisId?: AxisId;
-  content?: ContentType;
+  content?: ContentType<TValue, TName>;
   cursor?: CursorDefinition;
   defaultIndex?: number | TooltipIndex;
   filterNull?: boolean;
-  formatter?: Formatter;
   includeHidden?: boolean;
   isAnimationActive?: boolean | "auto";
-  itemSorter?: TooltipItemSorter;
   offset?: number | Coordinate;
   payloadUniqBy?: UniqueOption<TooltipPayloadEntry>;
   portal?: HTMLElement | null;
@@ -114,9 +126,18 @@ export const defaultTooltipProps = {
   wrapperStyle: {},
 } as const satisfies Partial<TooltipProps>;
 
-function renderContent(content: ContentType | undefined, props: TooltipContentProps): JSX.Element {
+/**
+ * A function `content` is called again whenever its props change, as React re-renders it. The
+ * default content is created once and reads its props as they change, so its nodes stay, as React
+ * keeps them (DefaultTooltipContent.tsx keys its items by index).
+ */
+function renderContent(
+  content: ContentType | undefined,
+  contentProps: () => TooltipContentProps,
+  renderDefaultContent: () => JSX.Element,
+): JSX.Element {
   if (typeof content === "function") {
-    return content(props);
+    return content(contentProps());
   }
   if (content != null) {
     // Deviation: React clones the element and injects props; Solid has no
@@ -124,22 +145,7 @@ function renderContent(content: ContentType | undefined, props: TooltipContentPr
     // by design — use the function form for injected props).
     return content;
   }
-  return (
-    <DefaultTooltipContent
-      separator={props.separator}
-      contentStyle={props.contentStyle}
-      itemStyle={props.itemStyle}
-      labelStyle={props.labelStyle}
-      wrapperClass={props.wrapperClass}
-      labelClass={props.labelClass}
-      formatter={props.formatter}
-      labelFormatter={props.labelFormatter}
-      label={props.label}
-      payload={props.payload}
-      itemSorter={props.itemSorter}
-      accessibilityLayer={props.accessibilityLayer}
-    />
-  );
+  return renderDefaultContent();
 }
 
 /**
@@ -148,72 +154,65 @@ function renderContent(content: ContentType | undefined, props: TooltipContentPr
  * interaction or, before any interaction, from `defaultIndex`.
  */
 export const Tooltip = (props: TooltipProps): JSX.Element => {
-  const merged = merge(defaultTooltipProps, props);
+  const merged = resolveDefaultProps(props, defaultTooltipProps);
   const store = useAppStore();
   const viewBox = useViewBox();
   const accessibilityLayer = useAccessibilityLayer();
   const tooltipPortalFromContext = useTooltipPortal();
-  const [lastBoundingBox, updateBoundingBox] = useElementOffset();
 
   const defaultIndexAsString = (): TooltipIndex | undefined =>
     typeof merged.defaultIndex === "number" ? String(merged.defaultIndex) : merged.defaultIndex;
 
-  // merge() keeps an explicit `trigger={undefined}` as undefined (unlike React's
-  // resolveDefaultProps, which would apply the default). The interaction selectors
-  // gate on `trigger === "hover"`, so resolve the default explicitly.
-  const resolvedTrigger = (): TooltipTrigger => merged.trigger ?? defaultTooltipProps.trigger;
-
-  // Push the Tooltip's settings into the store so the interaction selectors can
-  // read shared/trigger/axisId/active/defaultIndex.
-  createEffect(
-    () => ({
-      shared: merged.shared,
-      trigger: resolvedTrigger(),
-      axisId: merged.axisId,
-      active: merged.active,
-      defaultIndex: defaultIndexAsString(),
-    }),
-    (settings) => {
-      store?.actions.tooltip.setTooltipSettingsState(settings);
-    },
-  );
+  // The Tooltip's settings, which the interaction selectors read (shared/trigger/axisId/active/
+  // defaultIndex): registered while mounted (state/registry.ts), as recharts' `SetTooltipSettings`.
+  store?.actions.tooltip.registerTooltipSettings(() => ({
+    shared: merged.shared,
+    trigger: merged.trigger,
+    axisId: merged.axisId,
+    active: merged.active,
+    defaultIndex: defaultIndexAsString(),
+  }));
 
   const tooltipEventType = useAppSelector((state) => selectTooltipEventType(state, merged.shared));
-  const activeState = useAppSelector((state) =>
-    selectIsTooltipActive(state, tooltipEventType(), resolvedTrigger(), defaultIndexAsString()),
+  const activeState = useAppSelector(
+    (state) =>
+      selectIsTooltipActive(state, tooltipEventType(), merged.trigger, defaultIndexAsString()),
+    (a, b) => a.isActive === b.isActive && a.activeIndex === b.activeIndex,
   );
   const payloadFromState = useAppSelector((state) =>
-    selectTooltipPayload(state, tooltipEventType(), resolvedTrigger(), defaultIndexAsString()),
+    selectTooltipPayload(state, tooltipEventType(), merged.trigger, defaultIndexAsString()),
   );
   const labelFromState = useAppSelector((state) =>
-    selectActiveLabel(state, tooltipEventType(), resolvedTrigger(), defaultIndexAsString()),
+    selectActiveLabel(state, tooltipEventType(), merged.trigger, defaultIndexAsString()),
   );
   const coordinate = useAppSelector((state) =>
-    selectActiveCoordinate(state, tooltipEventType(), resolvedTrigger(), defaultIndexAsString()),
+    selectActiveCoordinate(state, tooltipEventType(), merged.trigger, defaultIndexAsString()),
   );
 
   const finalIsActive = (): boolean => merged.active ?? activeState()?.isActive ?? false;
-  const finalLabel = (): string | number | undefined =>
+  const finalLabel = (): ActiveLabel =>
     tooltipEventType() === "axis" ? labelFromState() : undefined;
 
   // Emit cross-chart tooltip sync events when this chart's active tooltip
   // changes (no-op unless a syncId is set). Mirrors recharts' Tooltip call.
   useTooltipChartSynchronisation(
     tooltipEventType,
-    resolvedTrigger,
+    () => merged.trigger,
     coordinate,
     finalLabel,
     () => activeState()?.activeIndex ?? undefined,
     finalIsActive,
   );
 
+  // Read once: an inline element is created again on every read of the prop.
+  const content = createMemo(() => props.content);
+
   const finalPayload = createMemo<TooltipPayload>(() => {
     if (!finalIsActive()) {
       return emptyPayload;
     }
     const payload = payloadFromState() ?? emptyPayload;
-    const filterNull = props.filterNull ?? defaultTooltipProps.filterNull;
-    if (filterNull && payload.length) {
+    if (merged.filterNull && payload.length) {
       return getUniqPayload(
         payload.filter(
           (entry) => entry.value != null && (entry.hide !== true || merged.includeHidden),
@@ -225,15 +224,43 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
     return payload;
   });
 
+  const [lastBoundingBox, updateBoundingBox] = useElementSize({
+    box: "border-box",
+    initialSize: { width: 0, height: 0 },
+    observe: true,
+    // Ignore 1px changes, which could otherwise loop: the size of the element changes the layout around it
+    threshold: 1,
+    get extraDependencies() {
+      return [payloadFromState(), finalIsActive()];
+    },
+  });
+
   const portal = (): HTMLElement | null => props.portal ?? tooltipPortalFromContext();
+
+  // recharts mounts the Cursor while the tooltip is active (Tooltip.tsx:441-449), and it draws nothing for the
+  // items of most charts: it is mounted here only when it draws.
+  const chartName = useAppSelector(selectChartName);
+  const cursorEventType = (): TooltipEventType | undefined => {
+    const eventType = tooltipEventType();
+    return finalIsActive() &&
+      eventType != null &&
+      isCursorDrawn({
+        cursor: merged.cursor,
+        coordinate: coordinate(),
+        tooltipEventType: eventType,
+        chartName: chartName(),
+      })
+      ? eventType
+      : undefined;
+  };
 
   return (
     <>
       {/* The cursor is an SVG highlight (renders inline, NOT in the HTML portal),
           shown alongside the box while the tooltip is active. */}
-      <Show when={finalIsActive() ? tooltipEventType() : undefined}>
+      <Show when={cursorEventType()}>
         {(eventType) => (
-          <Cursor
+          <TooltipCursor
             cursor={merged.cursor}
             tooltipEventType={eventType()}
             coordinate={coordinate()}
@@ -244,40 +271,22 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
       </Show>
       <Show when={viewBox() && tooltipEventType() && portal()}>
         {(mount) => {
-          // Built as a plain object (spreading the Solid merge() proxy leaks a
-          // MERGE_SOURCE symbol into the bag handed to a function-form `content`).
-          const contentProps = (): TooltipContentProps => ({
-            accessibilityLayer: accessibilityLayer(),
-            active: finalIsActive(),
-            activeIndex: activeState()?.activeIndex ?? undefined,
-            allowEscapeViewBox: merged.allowEscapeViewBox,
-            animationDuration: merged.animationDuration,
-            animationEasing: merged.animationEasing,
-            axisId: merged.axisId,
-            content: merged.content,
-            contentStyle: merged.contentStyle,
-            coordinate: coordinate(),
-            cursor: merged.cursor,
-            filterNull: merged.filterNull,
-            formatter: merged.formatter,
-            includeHidden: merged.includeHidden,
-            isAnimationActive: merged.isAnimationActive,
-            // merge() leaves explicit `undefined`; React defaultProps would still apply defaults.
-            itemSorter: props.itemSorter ?? defaultTooltipProps.itemSorter,
-            itemStyle: merged.itemStyle,
-            label: finalLabel(),
-            labelStyle: merged.labelStyle,
-            labelFormatter: merged.labelFormatter,
-            offset: merged.offset,
+          // Copy enumerable string keys only. Solid's merged props carry an internal
+          // symbol, and reading an inline content element again would recreate it.
+          const contentProps = createMemo((): TooltipContentProps => ({
+            ...Object.fromEntries(
+              Object.keys(merged).map((key): [string, unknown] => [
+                key,
+                key === "content" ? content() : Reflect.get(merged, key),
+              ]),
+            ),
             payload: finalPayload(),
-            payloadUniqBy: merged.payloadUniqBy,
-            position: merged.position,
-            reverseDirection: merged.reverseDirection,
-            separator: merged.separator,
-            trigger: merged.trigger,
-            useTranslate3d: merged.useTranslate3d,
-            wrapperStyle: merged.wrapperStyle,
-          });
+            label: finalLabel(),
+            active: finalIsActive(),
+            activeIndex: activeState()?.activeIndex,
+            coordinate: coordinate(),
+            accessibilityLayer: accessibilityLayer(),
+          }));
           return (
             <Portal mount={mount()}>
               <TooltipBoundingBox
@@ -298,7 +307,24 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
                 innerRef={updateBoundingBox}
                 hasPortalFromProps={Boolean(props.portal)}
               >
-                {renderContent(merged.content, contentProps())}
+                {renderContent(content(), contentProps, () => (
+                  // Each prop is read from where it comes from, not from `contentProps`, which is a new
+                  // object on every move.
+                  <DefaultTooltipContent
+                    separator={merged.separator}
+                    contentStyle={merged.contentStyle}
+                    itemStyle={merged.itemStyle}
+                    labelStyle={merged.labelStyle}
+                    wrapperClass={merged.wrapperClass}
+                    labelClass={merged.labelClass}
+                    formatter={merged.formatter}
+                    labelFormatter={merged.labelFormatter}
+                    label={finalLabel()}
+                    payload={finalPayload()}
+                    itemSorter={merged.itemSorter}
+                    accessibilityLayer={accessibilityLayer()}
+                  />
+                ))}
               </TooltipBoundingBox>
             </Portal>
           );

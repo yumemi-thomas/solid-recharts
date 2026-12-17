@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 test/component/Tooltip/Tooltip.animation.spec.tsx.
+// Ported from recharts 3.11.3 test/component/Tooltip/Tooltip.animation.spec.tsx.
 //
 // The tooltip "animation" here is a CSS transition on the wrapper position
 // (`transition: transform 400ms ease`), produced by TooltipBoundingBox's
@@ -7,9 +7,10 @@
 // the only harness adaptations are React→Solid render (via createSelectorTestCase),
 // the no-destructure `props.children` wrapper, and selectIsTooltipActive imported
 // from tooltipSelectors (there is no `selectors` barrel in the Solid port).
-import { describe, it, expect, beforeEach } from "vitest";
+import { Show } from "solid-js";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
-import { Line, LineChart, Tooltip } from "../../../src";
+import { Line, LineChart, Tooltip, type TooltipContentProps } from "../../../src";
 import {
   expectTooltipCoordinate,
   expectTooltipNotVisible,
@@ -19,7 +20,7 @@ import {
 } from "./tooltipTestHelpers";
 import { lineChartMouseHoverTooltipSelector } from "./tooltipMouseHoverSelectors";
 import { selectIsTooltipActive } from "../../../src/state/selectors/tooltipSelectors";
-import { mockGetBoundingClientRect } from "../../helper/mockGetBoundingClientRect";
+import { getMockDomRect, mockGetBoundingClientRect } from "../../helper/mockGetBoundingClientRect";
 import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
 
 describe("Tooltip animation", () => {
@@ -82,7 +83,7 @@ describe("Tooltip animation", () => {
           top: 0,
           left: 0,
           transform: "translate(15px, 30px)",
-          transition: "transform 400ms ease",
+          transition: "transform 0.4s",
         });
       });
     });
@@ -112,7 +113,7 @@ describe("Tooltip animation", () => {
           top: 0,
           left: 0,
           transform: "translate(75px, 60px)",
-          transition: "transform 400ms ease",
+          transition: "transform 0.4s",
         });
       });
     });
@@ -171,7 +172,7 @@ describe("Tooltip animation", () => {
           top: 0,
           left: 0,
           transform: "translate(15px, 30px)",
-          transition: "transform 400ms ease",
+          transition: "transform 0.4s",
         });
       });
     });
@@ -201,7 +202,110 @@ describe("Tooltip animation", () => {
           top: 0,
           left: 0,
           transform: "translate(75px, 60px)",
-          transition: "transform 400ms ease",
+          transition: "transform 0.4s",
+        });
+      });
+    });
+  });
+
+  describe("with custom content that renders nothing while inactive", () => {
+    beforeEach(() => {
+      /*
+       * Browsers measure the tooltip wrapper as 0x0 while the content renders nothing.
+       * Everything else keeps the 10x10 mock.
+       */
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function getRect(
+        this: Element,
+      ) {
+        const isEmptyTooltipWrapper =
+          this.classList.contains("recharts-tooltip-wrapper") && this.childElementCount === 0;
+        return getMockDomRect(
+          isEmptyTooltipWrapper ? { width: 0, height: 0 } : { width: 10, height: 10 },
+        );
+      });
+    });
+
+    const MyCustomContent = (props: TooltipContentProps) => (
+      <Show when={props.active && props.payload && props.payload.length > 0}>
+        <p>My Custom Content</p>
+      </Show>
+    );
+    const renderTestCase = createSelectorTestCase((props) => (
+      <LineChart
+        width={100}
+        height={100}
+        data={[
+          { name: "A", value: 1 },
+          { name: "B", value: 2 },
+        ]}
+      >
+        <Line dataKey="value" />
+        {props.children}
+        <Tooltip content={MyCustomContent} />
+      </LineChart>
+    ));
+
+    it("should start at 0,0 when displayed first time", () => {
+      const { container } = renderTestCase();
+      const tooltip = getTooltip(container);
+      expect(tooltip.style.transform).toBe("");
+
+      showTooltipOnCoordinate(container, lineChartMouseHoverTooltipSelector, {
+        clientX: 20,
+        clientY: 20,
+      });
+
+      expect(tooltip).toHaveStyle({
+        transform: "translate(15px, 30px)",
+        transition: "transform 0.4s",
+      });
+    });
+
+    describe("when tooltip hides, and then shows again", () => {
+      it("should stay at its last position while hidden", () => {
+        const { container } = renderTestCase();
+        showTooltipOnCoordinate(container, lineChartMouseHoverTooltipSelector, {
+          clientX: 20,
+          clientY: 20,
+        });
+        hideTooltip(container, lineChartMouseHoverTooltipSelector);
+        expectTooltipNotVisible(container);
+
+        const tooltip = getTooltip(container);
+        expect(tooltip).toBeEmptyDOMElement();
+        expect(tooltip.style.transform).toBe("translate(15px, 30px)");
+      });
+
+      it("should animate from the last position towards the final position", () => {
+        const { container } = renderTestCase();
+        const tooltip = getTooltip(container);
+        showTooltipOnCoordinate(container, lineChartMouseHoverTooltipSelector, {
+          clientX: 20,
+          clientY: 20,
+        });
+        hideTooltip(container, lineChartMouseHoverTooltipSelector);
+
+        const observer = new MutationObserver(() => {});
+        observer.observe(tooltip, {
+          attributes: true,
+          attributeFilter: ["style"],
+          attributeOldValue: true,
+        });
+        showTooltipOnCoordinate(container, lineChartMouseHoverTooltipSelector, {
+          clientX: 80,
+          clientY: 80,
+        });
+        // style values before each change; the transition starts from the first one
+        const previousStyles = observer.takeRecords().map((record) => record.oldValue);
+        observer.disconnect();
+
+        expect(previousStyles[0]).toContain("transform: translate(15px, 30px)");
+        previousStyles.forEach((previousStyle) => {
+          expect(previousStyle).toContain("transform: translate(");
+        });
+        expect(tooltip).toHaveStyle({
+          transform: "translate(75px, 60px)",
+          transition: "transform 0.4s",
         });
       });
     });

@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/cartesian/Brush.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/Brush.tsx.
 //
 // A draggable data-window control rendered below the plot area. It registers its
 // height into the brush slice (the offset reserves that space), maps the current
@@ -7,28 +7,19 @@
 // start/end tick text. Dragging a traveller or the slide dispatches
 // setDataStartEndIndexes, which re-filters every graphical item's data window.
 //
-// Solid deviations: the React class component (`BrushWithState` + lifecycle) →
-// signals + a sync `createEffect`; `getDerivedStateFromProps` (sync startX/endX
-// from indices when idle) → an effect guarded by the interaction flags; window
-// drag listeners attached on drag-start and removed via `onCleanup`.
-// Panorama (advanced `<Brush>{graphicalItems}</Brush>` form) IS wired: the children
-// render under PanoramaContextProvider → RootSurface routes them to a nested Surface
-// at the brush rect, using isPanorama=true (full data range + the brush viewBox).
-// Keyboard (ArrowLeft/Right move a focused traveller by one index) and touch
-// (the same drag via changedTouches) are WIRED.
-// `dy`, `onDragEnd` (fires at drag release), and `leaveTimeOut` (drag ends after
-// the pointer leaves the brush) are WIRED.
-// Controlled startIndex/endIndex prop-sync is WIRED: the effect below dispatches
-// prop changes into the store, and traveller pixels DERIVE from the store indices
-// (drag overrides win mid-interaction, the Solid equivalent of recharts'
-// getDerivedStateFromProps "don't sync while interacting" guards). Covered by the
-// "with controlled startIndex/endIndex" Brush.spec block.
-import { createEffect, createMemo, createSignal, merge, onCleanup, Show, untrack } from "solid-js";
+// Deviations:
+//  - The React class component becomes signals, and its `getDerivedStateFromProps` a writable memo.
+//  - `children` are graphical items instead of a chart: they render under PanoramaContextProvider,
+//    and RootSurface routes them to a nested Surface at the brush rect.
+//  - There is no element form of `traveller` (a Solid element can't be cloned): use the render function.
+//  - Touch moves are listened to on the window, like mouse moves.
+import { createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { scalePoint } from "d3-scale";
 import { useAppSelector, useAppStore } from "../state/hooks";
+import { isStringifiable } from "./CartesianAxis";
 import { Layer } from "../container/Layer";
-import { Text } from "../component/Text";
+import { isRenderableText, Text, type RenderableText } from "../component/Text";
 import { RootSurface } from "../container/RootSurface";
 import { PanoramaContextProvider } from "../context/PanoramaContext";
 import { selectChartDataWithIndexes } from "../state/selectors/dataSelectors";
@@ -37,12 +28,42 @@ import { ChartData } from "../state/chartDataSlice";
 import { DataKey, Padding } from "../util/types";
 import { getValueByDataKey } from "../util/ChartUtils";
 import { isNumber, isNotNil } from "../util/DataUtils";
-import { unregisterOnCleanup } from "../state/unregisterOnCleanup";
+import { type CamelSvgProps, pickSvgPropertiesKeepCase } from "../util/svgPropertiesNoEvents";
+import { shallowEqual } from "../util/ShallowEqual";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { type ColorStyles2D, useThemeFillObject, withFillColor } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { splitFill, useFillPaint } from "../fill/fillDefinitions";
+import { useBrushChartSynchronisation } from "../synchronisation/useChartSynchronisation";
 
 export type BrushTickFormatter = (value: unknown, index: number) => string | number;
 type BrushTravellerId = "startX" | "endX";
 
-export interface BrushProps {
+type BrushStyleProps = Pick<ColorStyles2D, "fill" | "stroke">;
+
+/** The SVG props of a Brush. They are passed on to a custom `traveller`. */
+type BrushSvgProps = Omit<
+  CamelSvgProps<JSX.GSVGAttributes<SVGGElement>>,
+  `on${string}` | "children" | "class" | "fill" | "height" | "ref" | "stroke" | "width" | "x" | "y"
+>;
+
+/**
+ * The props that a custom `traveller` gets: its position and size, and the SVG props of the Brush.
+ */
+export type BrushTravellerProps = BrushSvgProps &
+  BrushStyleProps & {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    class?: string;
+  };
+
+export type BrushTravellerType = (props: BrushTravellerProps) => JSX.Element;
+
+export interface BrushProps extends BrushSvgProps {
   dataKey?: DataKey<unknown>;
   /** Explicit x; defaults to the plot's left edge. */
   x?: number;
@@ -54,15 +75,29 @@ export interface BrushProps {
   height?: number;
   /** @defaultValue 5 */
   travellerWidth?: number;
-  /** Index snapping step. @defaultValue 1 */
+  /**
+   * Render function for each draggable handle (the "traveller") at the start and end of the selection.
+   * Defaults to a small rectangle with two lines.
+   */
+  traveller?: BrushTravellerType;
+  /** Number of data points to skip between chart refreshes. @defaultValue 1 */
   gap?: number;
   padding?: Padding;
-  fill?: string;
+  /**
+   * The fill of the brush background: a color, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. The travellers use the plain color.
+   *
+   * @example <Brush fill={{ color: "#fff", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
   stroke?: string;
   startIndex?: number;
   endIndex?: number;
   tickFormatter?: BrushTickFormatter;
-  /** Accessible label for the travellers; falls back to `Min value: …, Max value: …`. */
+  /**
+   * Custom accessible label of the travellers. If not provided, it is generated from the data
+   * at the current start and end index.
+   */
   ariaLabel?: string;
   /** Always show the start/end text (not only while interacting). @defaultValue false */
   alwaysShowText?: boolean;
@@ -87,12 +122,15 @@ export const brushDefaultProps = {
   height: 40,
   travellerWidth: 5,
   gap: 1,
-  fill: "#fff",
-  stroke: "#666",
   padding: { top: 1, right: 1, bottom: 1, left: 1 },
   alwaysShowText: false,
   leaveTimeOut: 1000,
 } as const satisfies Partial<BrushProps>;
+
+const defaultLegacyBrushThemeProps: BrushStyleProps = {
+  fill: "#fff",
+  stroke: "#666",
+};
 
 const range0 = (n: number): number[] => {
   const out: number[] = [];
@@ -142,32 +180,65 @@ function getIndex({
   };
 }
 
+/**
+ * recharts `getTextOfTick` (Brush.tsx:375-380): the raw value (a Date, a boolean, null, …) goes to
+ * `tickFormatter` and, without one, straight into `<Text>`, which stringifies it (`children.toString()`)
+ * and renders nothing for a nullish child. The port's `Text` takes `RenderableText`, so any other value
+ * is stringified here, at the `Text` boundary.
+ */
 function getTextOfTick(
   data: ChartData,
   index: number,
   dataKey: DataKey<unknown> | undefined,
   tickFormatter: BrushTickFormatter | undefined,
-): string | number {
-  const value = getValueByDataKey(data[index], dataKey, index);
-  const text = typeof value === "number" || typeof value === "string" ? value : index;
-  return typeof tickFormatter === "function" ? tickFormatter(text, index) : text;
+): RenderableText {
+  const value: unknown = getValueByDataKey(data[index], dataKey, index);
+  const text = typeof tickFormatter === "function" ? tickFormatter(value, index) : value;
+  return isRenderableText(text) ? text : stringifyValue(text);
 }
 
-// Accessible label for a traveller: the `name` of the start/end data rows.
-// (sic, per recharts: the label says "value" but reads the `name` property.)
+const stringifyValue = (value: unknown): string | undefined =>
+  isStringifiable(value) ? String(value) : undefined;
+
 function getNameFromUnknown(value: unknown): string | undefined {
-  if (isNotNil(value) && typeof value === "object" && "name" in value) {
-    const { name }: { name: unknown } = value;
-    if (typeof name === "string") {
-      return name;
-    }
+  if (
+    isNotNil(value) &&
+    typeof value === "object" &&
+    "name" in value &&
+    typeof value.name === "string"
+  ) {
+    return value.name;
   }
   return undefined;
 }
 
-function getAriaLabel(data: ChartData, startIndex: number, endIndex: number): string {
-  const start = getNameFromUnknown(data[startIndex]);
-  const end = getNameFromUnknown(data[endIndex]);
+function getAriaLabelText(
+  data: ChartData,
+  index: number,
+  dataKey: DataKey<unknown> | undefined,
+): string | undefined {
+  const name = getNameFromUnknown(data[index]);
+  if (name != null) {
+    return name;
+  }
+  if (dataKey == null) {
+    return undefined;
+  }
+  const value: unknown = getValueByDataKey(data[index], dataKey);
+  return stringifyValue(value);
+}
+
+function getAriaLabel(
+  data: ChartData,
+  startIndex: number,
+  endIndex: number,
+  dataKey: DataKey<unknown> | undefined,
+): string | undefined {
+  const start = getAriaLabelText(data, startIndex, dataKey);
+  const end = getAriaLabelText(data, endIndex, dataKey);
+  if (start == null || end == null) {
+    return undefined;
+  }
   return `Min value: ${start}, Max value: ${end}`;
 }
 
@@ -209,9 +280,36 @@ function DefaultTraveller(props: {
   );
 }
 
+/** Traveller pixels pinned by a drag or a data change; `null` follows the stored index. */
+type TravellerPixels = { start: number | null; end: number | null };
+const UNPINNED: TravellerPixels = { start: null, end: null };
+
 export const Brush = (props: BrushProps): JSX.Element => {
   const store = useAppStore();
-  const merged = merge(brushDefaultProps, props);
+  const merged = resolveDefaultProps(props, brushDefaultProps);
+
+  const ownStyles: BrushStyleProps = {
+    get fill() {
+      return splitFill(props.fill).color;
+    },
+    get stroke() {
+      return props.stroke;
+    },
+  };
+  const activeTheme = useRechartsTheme();
+  const themeProps = useBackwardsCompatibleTheme<BrushStyleProps>(
+    (theme) => withFillColor(theme.brush),
+    () => ownStyles,
+    defaultLegacyBrushThemeProps,
+  );
+  const stroke = (): string | undefined => themeProps().stroke;
+  // Without a fill of its own, the background paints with the fill object of the theme, if there is one
+  const themeFillObject = useThemeFillObject((theme) => theme.brush);
+  const background = useFillPaint(
+    () => props.fill ?? themeFillObject(),
+    () => themeProps().fill,
+    "recharts-brush-fill",
+  );
 
   const dimensions = useAppSelector(selectBrushDimensions);
   const dataState = useAppSelector(selectChartDataWithIndexes);
@@ -225,36 +323,25 @@ export const Brush = (props: BrushProps): JSX.Element => {
   const y = (): number => (merged.y ?? dimensions()?.y ?? 0) + (merged.dy ?? 0);
   const width = (): number => merged.width ?? dimensions()?.width ?? 0;
 
-  // Register brush settings so the offset reserves `height` at the bottom. Two-arg
-  // createEffect (compute → apply): the store write happens in the untracked apply
-  // phase, like the other Set* registration components.
-  createEffect(
-    () => ({
-      x: merged.x,
-      y: merged.y,
-      width: merged.width,
-      height: merged.height,
-      padding: { ...merged.padding },
-    }),
-    (settings) => store?.actions.brush.setBrushSettings(settings),
-  );
-  unregisterOnCleanup(() => store?.actions.brush.setBrushSettings(null));
+  // The brush settings, so the offset reserves `height` at the bottom: registered while mounted
+  // (state/registry.ts), as recharts' `BrushSettingsDispatcher` dispatches them (Brush.tsx:1189-1197).
+  store?.actions.brush.registerBrushSettings(() => ({
+    x: merged.x,
+    y: merged.y,
+    width: merged.width,
+    height: merged.height,
+    padding: { ...merged.padding },
+  }));
 
-  // Sync controlled start/end index props into the store (recharts BrushInternal
-  // useEffect — always dispatch; the reducer ignores undefined fields).
-  createEffect(
-    () => ({
-      startIndex: merged.startIndex,
-      endIndex: merged.endIndex,
-      chartData: dataState()?.chartData,
-    }),
-    (idx) => {
-      store?.actions.chartData.setDataStartEndIndexes({
-        startIndex: idx.startIndex,
-        endIndex: idx.endIndex,
-      });
-    },
-  );
+  // The controlled indexes: the chartData slice applies them when they change and when the chart data
+  // changes (which resets the stored indexes), as recharts' effect does (Brush.tsx:1135-1143). A drag
+  // writes the stored indexes, and they are not undone until one of those changes again.
+  store?.actions.chartData.registerBrushIndexes(() => ({
+    startIndex: merged.startIndex,
+    endIndex: merged.endIndex,
+  }));
+
+  useBrushChartSynchronisation();
 
   // scalePoint over the data indices → pixel positions across the brush width.
   const scale = createMemo(() => {
@@ -266,15 +353,18 @@ export const Brush = (props: BrushProps): JSX.Element => {
       .domain(range0(len))
       .range([x(), x() + width() - merged.travellerWidth]);
   });
-  const scaleValues = createMemo<number[]>(() => {
-    const sc = scale();
-    return sc
-      ? sc
-          .domain()
-          .map((d) => sc(d))
-          .filter(isNotNil)
-      : [];
-  });
+  const scaleValues = createMemo<number[]>(
+    () => {
+      const sc = scale();
+      return sc
+        ? sc
+            .domain()
+            .map((d) => sc(d))
+            .filter(isNotNil)
+        : [];
+    },
+    { equals: shallowEqual },
+  );
 
   // Interaction state.
   const [isTravellerMoving, setIsTravellerMoving] = createSignal(false);
@@ -284,80 +374,83 @@ export const Brush = (props: BrushProps): JSX.Element => {
   const [movingTravellerId, setMovingTravellerId] = createSignal<BrushTravellerId | null>(null);
   let dragStartPageX = 0;
 
-  // Traveller pixels are DERIVED from the current indices via the scale; a drag sets
-  // a per-traveller pixel override (so the handle tracks the cursor mid-drag), which
-  // is cleared on release so the handle snaps to the (now-updated) index position.
-  const [overrideStartX, setOverrideStartX] = createSignal<number | null>(null);
-  const [overrideEndX, setOverrideEndX] = createSignal<number | null>(null);
-
+  // Traveller pixels are derived from the current indexes via the scale, until a drag or
+  // the keyboard moves a traveller: then both of them keep their exact pixels.
+  //
   // Recharts keeps the exact pixel positions reached during a drag, even if the
   // movement did not cross an index boundary (v3.10: the controlled-index trackers are
   // initialised up front, so releasing the mouse no longer snaps the slide back). Its
-  // `getDerivedStateFromProps` re-syncs startX/endX from the indices only when
+  // `getDerivedStateFromProps` (Brush.tsx:677-756) re-syncs startX/endX from the indices only when
   //  1. the data array identity changes,
   //  2. the brush's x / width / travellerWidth change, or
   //  3. a controlled startIndex / endIndex prop changed since the last sync — and then
   //     only while the user is NOT interacting, so a controlled `onChange` round-trip
   //     does not fight an active drag (the pending change applies once it ends).
-  // The effect below is that function, with the previous values held in plain variables.
-  let prevChartData: ChartData | undefined = untrack(data);
+  // The pinned pixels are that function: a writable memo whose previous inputs are held in plain
+  // variables, and which a drag writes.
+  let prevChartData: ChartData | undefined = untrack(() => dataState()?.chartData);
   let prevX = untrack(x);
   let prevWidth = untrack(width);
   let prevTravellerWidth = untrack(() => merged.travellerWidth);
   let prevStartIndexControlled = untrack(() => merged.startIndex);
   let prevEndIndexControlled = untrack(() => merged.endIndex);
-  createEffect(
-    () => ({
-      chartData: data(),
-      x: x(),
-      width: width(),
-      travellerWidth: merged.travellerWidth,
-      startIndexControlled: merged.startIndex,
-      endIndexControlled: merged.endIndex,
-      interacting: isSlideMoving() || isTravellerMoving() || isTravellerFocused() || isTextActive(),
-    }),
-    (next) => {
-      if (next.chartData !== prevChartData) {
-        prevChartData = next.chartData;
-        prevX = next.x;
-        prevWidth = next.width;
-        prevTravellerWidth = next.travellerWidth;
-        prevStartIndexControlled = next.startIndexControlled;
-        prevEndIndexControlled = next.endIndexControlled;
-        setOverrideStartX(null);
-        setOverrideEndX(null);
-        return;
+  const [pinned, setPinned] = createSignal<TravellerPixels>((current = UNPINNED) => {
+    const chartData = dataState()?.chartData;
+    const nextX = x();
+    const nextWidth = width();
+    const nextTravellerWidth = merged.travellerWidth;
+    const startIndexControlled = merged.startIndex;
+    const endIndexControlled = merged.endIndex;
+    const interacting =
+      isSlideMoving() || isTravellerMoving() || isTravellerFocused() || isTextActive();
+    if (chartData !== prevChartData) {
+      const firstData = prevChartData == null;
+      const controlledChanged =
+        startIndexControlled !== prevStartIndexControlled ||
+        endIndexControlled !== prevEndIndexControlled;
+      prevChartData = chartData;
+      prevX = nextX;
+      prevWidth = nextWidth;
+      prevTravellerWidth = nextTravellerWidth;
+      prevStartIndexControlled = startIndexControlled;
+      prevEndIndexControlled = endIndexControlled;
+      // As recharts' createScale: the travellers go where the stored indexes are when the Brush
+      // renders the new data. New data resets them to the whole range, and recharts applies the
+      // controlled indexes again only in the effect after that render, which does not move the travellers
+      // back (recharts 3.11.3 in Chromium: travellers at both ends, labels at the controlled range).
+      // The slice applies them in the same flush, so the whole range is computed here. When the Brush
+      // gets its first data with the chart, or its controlled indexes changed with the data, recharts'
+      // effect ran before that render, and the travellers go to the stored indexes.
+      const sc = scale();
+      if (sc == null || chartData == null) {
+        return UNPINNED;
       }
-      if (
-        next.width !== prevWidth ||
-        next.x !== prevX ||
-        next.travellerWidth !== prevTravellerWidth
-      ) {
-        prevX = next.x;
-        prevWidth = next.width;
-        prevTravellerWidth = next.travellerWidth;
-        setOverrideStartX(null);
-        setOverrideEndX(null);
-        return;
-      }
-      if (next.interacting) {
-        return;
-      }
-      if (
-        next.startIndexControlled != null &&
-        next.startIndexControlled !== prevStartIndexControlled
-      ) {
-        prevStartIndexControlled = next.startIndexControlled;
-        setOverrideStartX(null);
-      }
-      if (next.endIndexControlled != null && next.endIndexControlled !== prevEndIndexControlled) {
-        prevEndIndexControlled = next.endIndexControlled;
-        setOverrideEndX(null);
-      }
-    },
-  );
+      return firstData || controlledChanged
+        ? { start: sc(startIndex()) ?? 0, end: sc(endIndex()) ?? 0 }
+        : { start: sc(0) ?? 0, end: sc(chartData.length - 1) ?? 0 };
+    }
+    if (nextWidth !== prevWidth || nextX !== prevX || nextTravellerWidth !== prevTravellerWidth) {
+      prevX = nextX;
+      prevWidth = nextWidth;
+      prevTravellerWidth = nextTravellerWidth;
+      return UNPINNED;
+    }
+    if (interacting) {
+      return current;
+    }
+    let next = current;
+    if (startIndexControlled != null && startIndexControlled !== prevStartIndexControlled) {
+      prevStartIndexControlled = startIndexControlled;
+      next = { ...next, start: null };
+    }
+    if (endIndexControlled != null && endIndexControlled !== prevEndIndexControlled) {
+      prevEndIndexControlled = endIndexControlled;
+      next = { ...next, end: null };
+    }
+    return next;
+  });
   const startX = createMemo<number>(() => {
-    const o = overrideStartX();
+    const o = pinned().start;
     if (o != null) {
       return o;
     }
@@ -365,7 +458,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
     return sc ? (sc(startIndex()) ?? 0) : 0;
   });
   const endX = createMemo<number>(() => {
-    const o = overrideEndX();
+    const o = pinned().end;
     if (o != null) {
       return o;
     }
@@ -391,14 +484,27 @@ export const Brush = (props: BrushProps): JSX.Element => {
     return e.pageX;
   };
 
+  // Pins both travellers, also the one that did not move: once they cross each other, the index
+  // that a traveller would be derived from belongs to the other one.
+  const moveTravellers = (nextStartX: number, nextEndX: number): void => {
+    setPinned({ start: nextStartX, end: nextEndX });
+    onChange(
+      getIndex({
+        startX: nextStartX,
+        endX: nextEndX,
+        scaleValues: scaleValues(),
+        gap: merged.gap,
+        dataLength: data().length,
+      }),
+    );
+  };
+
   const handleTravellerMove = (pageX: number): void => {
     const id = movingTravellerId();
     const vals = scaleValues();
     if (id == null || vals.length === 0) {
       return;
     }
-    // Read both pixels up front; a createMemo doesn't recompute synchronously after
-    // setOverride*, so getIndex must use the freshly-computed local values.
     const curStartX = startX();
     const curEndX = endX();
     const prevValue = id === "startX" ? curStartX : curEndX;
@@ -410,29 +516,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
     }
     const nextValue = prevValue + delta;
     dragStartPageX = pageX;
-    if (id === "startX") {
-      setOverrideStartX(nextValue);
-      onChange(
-        getIndex({
-          startX: nextValue,
-          endX: curEndX,
-          scaleValues: vals,
-          gap: merged.gap,
-          dataLength: data().length,
-        }),
-      );
-    } else {
-      setOverrideEndX(nextValue);
-      onChange(
-        getIndex({
-          startX: curStartX,
-          endX: nextValue,
-          scaleValues: vals,
-          gap: merged.gap,
-          dataLength: data().length,
-        }),
-      );
-    }
+    moveTravellers(id === "startX" ? nextValue : curStartX, id === "endX" ? nextValue : curEndX);
   };
 
   const handleSlideMove = (pageX: number): void => {
@@ -452,23 +536,17 @@ export const Brush = (props: BrushProps): JSX.Element => {
     } else if (delta < 0) {
       delta = Math.max(delta, x() - sx, x() - ex);
     }
-    const nextStartX = sx + delta;
-    const nextEndX = ex + delta;
-    setOverrideStartX(nextStartX);
-    setOverrideEndX(nextEndX);
     dragStartPageX = pageX;
-    onChange(
-      getIndex({
-        startX: nextStartX,
-        endX: nextEndX,
-        scaleValues: vals,
-        gap: merged.gap,
-        dataLength: data().length,
-      }),
-    );
+    moveTravellers(sx + delta, ex + delta);
+  };
+
+  const clearLeaveTimer = (): void => {
+    clearTimeout(leaveTimer);
+    leaveTimer = undefined;
   };
 
   const handleWindowMove = (e: MouseEvent | TouchEvent): void => {
+    clearLeaveTimer();
     const pageX = getPageX(e);
     if (pageX == null) {
       return;
@@ -484,10 +562,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
     setIsTravellerMoving(false);
     setIsSlideMoving(false);
     detachListeners();
-    if (leaveTimer != null) {
-      clearTimeout(leaveTimer);
-      leaveTimer = undefined;
-    }
+    clearLeaveTimer();
     if (wasDragging) {
       merged.onDragEnd?.({ startIndex: startIndex(), endIndex: endIndex() });
     }
@@ -497,7 +572,7 @@ export const Brush = (props: BrushProps): JSX.Element => {
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   const handleLeaveWrapper = (): void => {
     if (isTravellerMoving() || isSlideMoving()) {
-      leaveTimer = setTimeout(handleWindowUp, merged.leaveTimeOut ?? 1000);
+      leaveTimer = setTimeout(handleWindowUp, merged.leaveTimeOut);
     }
   };
   const attachListeners = (): void => {
@@ -512,7 +587,10 @@ export const Brush = (props: BrushProps): JSX.Element => {
     window.removeEventListener("touchmove", handleWindowMove, true);
     window.removeEventListener("touchend", handleWindowUp, true);
   };
-  onCleanup(detachListeners);
+  onCleanup(() => {
+    clearLeaveTimer();
+    detachListeners();
+  });
 
   const startTravellerDrag = (id: BrushTravellerId, e: MouseEvent | TouchEvent): void => {
     const pageX = getPageX(e);
@@ -536,38 +614,41 @@ export const Brush = (props: BrushProps): JSX.Element => {
     attachListeners();
   };
 
-  // Keyboard: ArrowLeft/Right moves a focused traveller by one data index, snapping
-  // to the next scale tick and dispatching the new window (no overlap with the other).
   const moveTravellerByKeyboard = (direction: -1 | 1, id: BrushTravellerId): void => {
     const vals = scaleValues();
-    const cur = id === "startX" ? startIndex() : endIndex();
-    if (cur < 0 || cur >= data().length) {
+    const lastIndex = data().length - 1;
+    const curStartX = startX();
+    const curEndX = endX();
+    // The travellers can be dragged past each other, so the left one holds startIndex whatever its id.
+    const otherX = id === "startX" ? curEndX : curStartX;
+    const isLeftTraveller = id === "startX" ? curStartX <= curEndX : curEndX < curStartX;
+    const currentIndex = isLeftTraveller ? startIndex() : endIndex();
+    if (currentIndex < 0 || currentIndex > lastIndex) {
       return;
     }
-    const newIndex = cur + direction;
-    if (newIndex < 0 || newIndex >= vals.length) {
+
+    // Step to the next index on the `gap` grid, as dragging does. The last index stays reachable.
+    const steps = (currentIndex + direction) / merged.gap;
+    const newIndex = Math.min(
+      (direction > 0 ? Math.ceil(steps) : Math.floor(steps)) * merged.gap,
+      lastIndex,
+    );
+    if (newIndex < 0 || newIndex === currentIndex) {
       return;
     }
     const newScaleValue = vals[newIndex];
     if (newScaleValue == null) {
       return;
     }
-    if (
-      (id === "startX" && newScaleValue >= endX()) ||
-      (id === "endX" && newScaleValue <= startX())
-    ) {
+
+    // Prevent travellers from being on top of each other or overlapping
+    if (isLeftTraveller ? newScaleValue >= otherX : newScaleValue <= otherX) {
       return;
     }
-    const nextStartX = id === "startX" ? newScaleValue : startX();
-    const nextEndX = id === "endX" ? newScaleValue : endX();
-    onChange(
-      getIndex({
-        startX: nextStartX,
-        endX: nextEndX,
-        scaleValues: vals,
-        gap: merged.gap,
-        dataLength: data().length,
-      }),
+
+    moveTravellers(
+      id === "startX" ? newScaleValue : curStartX,
+      id === "endX" ? newScaleValue : curEndX,
     );
   };
 
@@ -590,8 +671,59 @@ export const Brush = (props: BrushProps): JSX.Element => {
   const slideX = (): number => Math.min(startX(), endX()) + merged.travellerWidth;
   const slideWidth = (): number => Math.max(Math.abs(endX() - startX()) - merged.travellerWidth, 0);
 
-  const layerClass = (): string =>
-    ["recharts-brush", merged.class].filter((c): c is string => Boolean(c)).join(" ");
+  const ariaLabel = (): string | undefined =>
+    merged.ariaLabel || getAriaLabel(data(), startIndex(), endIndex(), merged.dataKey);
+
+  /** A custom traveller gets the plain colors, and no colors from a theme. */
+  const getCustomTravellerProps = (travellerX: number): BrushTravellerProps => {
+    const { fill, stroke: travellerStroke } = activeTheme() == null ? themeProps() : ownStyles;
+    const travellerProps: BrushTravellerProps = {
+      ...pickSvgPropertiesKeepCase(props),
+      x: Math.max(travellerX, x()),
+      y: y(),
+      width: merged.travellerWidth,
+      height: merged.height,
+    };
+    delete travellerProps.fill;
+    delete travellerProps.stroke;
+    if (fill !== undefined) {
+      travellerProps.fill = fill;
+    }
+    if (travellerStroke !== undefined) {
+      travellerProps.stroke = travellerStroke;
+    }
+    return travellerProps;
+  };
+
+  const renderTraveller = (id: BrushTravellerId, travellerX: () => number): JSX.Element => (
+    <Layer
+      class="recharts-brush-traveller"
+      tabIndex={0}
+      role="slider"
+      aria-label={ariaLabel()}
+      aria-valuenow={travellerX()}
+      onMouseEnter={() => setIsTextActive(true)}
+      onMouseLeave={() => setIsTextActive(false)}
+      onMouseDown={(e) => startTravellerDrag(id, e)}
+      onTouchStart={(e) => startTravellerDrag(id, e)}
+      onKeyDown={(e) => onTravellerKeyDown(id, e)}
+      onFocus={() => setIsTravellerFocused(true)}
+      onBlur={() => setIsTravellerFocused(false)}
+      style={{ cursor: "col-resize" }}
+    >
+      {props.traveller != null ? (
+        props.traveller(getCustomTravellerProps(travellerX()))
+      ) : (
+        <DefaultTraveller
+          x={Math.max(travellerX(), x())}
+          y={y()}
+          width={merged.travellerWidth}
+          height={merged.height}
+          stroke={stroke()}
+        />
+      )}
+    </Layer>
+  );
 
   const valid = (): boolean =>
     data().length > 0 &&
@@ -605,14 +737,17 @@ export const Brush = (props: BrushProps): JSX.Element => {
   return (
     <Show when={valid()}>
       <Layer
-        class={layerClass()}
+        class={["recharts-brush", merged.class]}
         style={{ "user-select": "none" }}
         onMouseLeave={handleLeaveWrapper}
       >
+        <Show when={background.hasDefinition()}>
+          <defs>{background.renderDefinition()}</defs>
+        </Show>
         {/* Background */}
         <rect
-          stroke={merged.stroke}
-          fill={merged.fill}
+          stroke={stroke()}
+          fill={background.paint()}
           x={x()}
           y={y()}
           width={width()}
@@ -640,81 +775,37 @@ export const Brush = (props: BrushProps): JSX.Element => {
           onTouchStart={(e) => startSlideDrag(e)}
           style={{ cursor: "move" }}
           stroke="none"
-          fill={merged.stroke}
+          fill={stroke()}
           fill-opacity={0.2}
           x={slideX()}
           y={y()}
           width={slideWidth()}
           height={merged.height}
         />
-        {/* Start traveller */}
-        <Layer
-          class="recharts-brush-traveller"
-          tabIndex={0}
-          role="slider"
-          aria-label={merged.ariaLabel ?? getAriaLabel(data(), startIndex(), endIndex())}
-          aria-valuenow={startX()}
-          onMouseEnter={() => setIsTextActive(true)}
-          onMouseLeave={() => setIsTextActive(false)}
-          onMouseDown={(e) => startTravellerDrag("startX", e)}
-          onTouchStart={(e) => startTravellerDrag("startX", e)}
-          onKeyDown={(e) => onTravellerKeyDown("startX", e)}
-          onFocus={() => setIsTravellerFocused(true)}
-          onBlur={() => setIsTravellerFocused(false)}
-          style={{ cursor: "col-resize" }}
-        >
-          <DefaultTraveller
-            x={Math.max(startX(), x())}
-            y={y()}
-            width={merged.travellerWidth}
-            height={merged.height}
-            stroke={merged.stroke}
-          />
-        </Layer>
-        {/* End traveller */}
-        <Layer
-          class="recharts-brush-traveller"
-          tabIndex={0}
-          role="slider"
-          aria-label={merged.ariaLabel ?? getAriaLabel(data(), startIndex(), endIndex())}
-          aria-valuenow={endX()}
-          onMouseEnter={() => setIsTextActive(true)}
-          onMouseLeave={() => setIsTextActive(false)}
-          onMouseDown={(e) => startTravellerDrag("endX", e)}
-          onTouchStart={(e) => startTravellerDrag("endX", e)}
-          onKeyDown={(e) => onTravellerKeyDown("endX", e)}
-          onFocus={() => setIsTravellerFocused(true)}
-          onBlur={() => setIsTravellerFocused(false)}
-          style={{ cursor: "col-resize" }}
-        >
-          <DefaultTraveller
-            x={Math.max(endX(), x())}
-            y={y()}
-            width={merged.travellerWidth}
-            height={merged.height}
-            stroke={merged.stroke}
-          />
-        </Layer>
+        {renderTraveller("startX", startX)}
+        {renderTraveller("endX", endX)}
         {/* Start/end text */}
         <Show when={showText()}>
           <Layer class="recharts-brush-texts">
             <Text
               textAnchor="end"
               verticalAnchor="middle"
+              pointerEvents="none"
               x={Math.min(startX(), endX()) - 5}
               y={y() + merged.height / 2}
-              fill={merged.stroke}
+              fill={stroke()}
             >
-              {String(getTextOfTick(data(), startIndex(), merged.dataKey, merged.tickFormatter))}
+              {getTextOfTick(data(), startIndex(), merged.dataKey, merged.tickFormatter)}
             </Text>
             <Text
               textAnchor="start"
               verticalAnchor="middle"
+              pointerEvents="none"
               x={Math.max(startX(), endX()) + merged.travellerWidth + 5}
               y={y() + merged.height / 2}
-              fill={merged.stroke}
+              fill={stroke()}
             >
-              {String(getTextOfTick(data(), endIndex(), merged.dataKey, merged.tickFormatter))}
+              {getTextOfTick(data(), endIndex(), merged.dataKey, merged.tickFormatter)}
             </Text>
           </Layer>
         </Show>

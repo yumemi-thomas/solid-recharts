@@ -11,8 +11,7 @@
 // therefore carries a generated `id` (the Report* component mints it via
 // useUniqueId) and we match by `id`, the same proxy-safe strategy as
 // graphicalItemsSlice / tooltipSlice / legendSlice.
-import { createStore } from "solid-js";
-import { createCollectionActions } from "./createCollectionActions";
+import { createRegistry } from "./registry";
 import type { AxisId } from "./cartesianAxisSlice";
 import type { IfOverflow } from "../util/IfOverflow";
 import type { ReferenceLineSegment } from "../cartesian/ReferenceLine";
@@ -60,10 +59,17 @@ export const initialReferenceElementState: ReferenceElementState = {
 };
 
 export interface ReferenceElementsActions {
+  /**
+   * Register a reference element's settings for as long as it is mounted (see registry.ts): recharts'
+   * `ReportReferenceDot` / `Area` / `Line` dispatches. Call them during the element's setup.
+   */
+  registerDot(read: () => ReferenceDotSettings | undefined): void;
   addDot(dot: ReferenceDotSettings): void;
   removeDot(dot: ReferenceDotSettings): void;
+  registerArea(read: () => ReferenceAreaSettings | undefined): void;
   addArea(area: ReferenceAreaSettings): void;
   removeArea(area: ReferenceAreaSettings): void;
+  registerLine(read: () => ReferenceLineSettings | undefined): void;
   addLine(line: ReferenceLineSettings): void;
   removeLine(line: ReferenceLineSettings): void;
 }
@@ -76,52 +82,40 @@ export interface ReferenceElementsSlice {
 export function createReferenceElementsSlice(
   initialState: ReferenceElementState = initialReferenceElementState,
 ): ReferenceElementsSlice {
-  const [state, setState] = createStore<ReferenceElementState>({
-    dots: [...initialState.dots],
-    areas: [...initialState.areas],
-    lines: [...initialState.lines],
+  // What the mounted reference elements register (registry.ts), matched by id.
+  const dots = createRegistry<ReferenceDotSettings>({
+    keyOf: (dot) => dot.id,
+    initial: initialState.dots,
+  });
+  const areas = createRegistry<ReferenceAreaSettings>({
+    keyOf: (area) => area.id,
+    initial: initialState.areas,
+  });
+  const lines = createRegistry<ReferenceLineSettings>({
+    keyOf: (line) => line.id,
+    initial: initialState.lines,
   });
 
-  // State arrays are typed ReadonlyArray (immutable external API); the collection
-  // actions reassign the whole array rather than mutate in place (see ADR-0002).
-  // Reference elements have no replace action — a change is remove-then-add at the
-  // call site (ReferenceLine/Dot/Area), so only add + remove are wired.
-  const dots = createCollectionActions<ReferenceDotSettings>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.dots);
-        if (next !== s.dots) {
-          s.dots = next;
-        }
-      }),
-    (d) => d.id,
-  );
-  const areas = createCollectionActions<ReferenceAreaSettings>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.areas);
-        if (next !== s.areas) {
-          s.areas = next;
-        }
-      }),
-    (a) => a.id,
-  );
-  const lines = createCollectionActions<ReferenceLineSettings>(
-    (updater) =>
-      setState((s) => {
-        const next = updater(s.lines);
-        if (next !== s.lines) {
-          s.lines = next;
-        }
-      }),
-    (l) => l.id,
-  );
+  const state: ReferenceElementState = {
+    get dots() {
+      return dots.values();
+    },
+    get areas() {
+      return areas.values();
+    },
+    get lines() {
+      return lines.values();
+    },
+  };
 
   const actions: ReferenceElementsActions = {
+    registerDot: dots.register,
     addDot: dots.add,
     removeDot: dots.remove,
+    registerArea: areas.register,
     addArea: areas.add,
     removeArea: areas.remove,
+    registerLine: lines.register,
     addLine: lines.add,
     removeLine: lines.remove,
   };

@@ -23,20 +23,8 @@ import {
 import { mockGetBoundingClientRect } from "../../helper/mockGetBoundingClientRect";
 import { assertNotNull } from "../../helper/assertNotNull";
 
-/*
- * Ported from recharts 3.8.1 test/component/Tooltip/ActiveDot.spec.tsx.
- * Harness adaptations: React render -> Solid render(() => ...); userEvent/mouseOver
- * trigger -> showTooltip helper (mouseMove); import React dropped.
- *
- * Cases NOT ported:
- *  - "should clone custom Dot element and inject extra sneaky props" (all charts,
- *    incl. RadarChart). src/component/ActivePoints.tsx renderActiveDot() returns a
- *    custom JSX element as-is and does NOT clone it to inject the sneaky dot props
- *    (no cloneElement equivalent), so the data-testid element has no injected attrs.
- *
- *  Radar activeDot IS now wired (src/polar/Radar.tsx); the default- and function-form
- *  RadarChart cases are ported below.
- */
+// The "clone custom Dot element and inject extra sneaky props" cases clone a React element, which has
+// no counterpart in Solid. The component form below receives the same props.
 
 const commonChartProps = {
   width: 400,
@@ -68,6 +56,15 @@ describe("ActiveDot", () => {
       const circle = activeDot.querySelector("circle");
       assertNotNull(circle);
       expect(circle).toBeVisible();
+      expect(circle.getAttributeNames().sort()).toEqual([
+        "class",
+        "cx",
+        "cy",
+        "fill",
+        "r",
+        "stroke",
+        "stroke-width",
+      ]);
       expect(circle.getAttribute("class")).toEqual("recharts-dot");
       expect(circle.getAttribute("cx")).toEqual("161");
       expect(circle.getAttribute("cy")).toEqual("102.5");
@@ -139,6 +136,15 @@ describe("ActiveDot", () => {
       const circle = activeDot.querySelector("circle");
       assertNotNull(circle);
       expect(circle).toBeVisible();
+      expect(circle.getAttributeNames().sort()).toEqual([
+        "class",
+        "cx",
+        "cy",
+        "fill",
+        "r",
+        "stroke",
+        "stroke-width",
+      ]);
       expect(circle.getAttribute("class")).toEqual("recharts-dot");
       expect(circle.getAttribute("cx")).toEqual("161");
       expect(circle.getAttribute("cy")).toEqual("102.5");
@@ -244,6 +250,15 @@ describe("ActiveDot", () => {
       const circle = activeDot.querySelector("circle");
       assertNotNull(circle);
       expect(circle).toBeVisible();
+      expect(circle.getAttributeNames().sort()).toEqual([
+        "class",
+        "cx",
+        "cy",
+        "fill",
+        "r",
+        "stroke",
+        "stroke-width",
+      ]);
       expect(circle.getAttribute("class")).toEqual("recharts-dot");
       expect(circle.getAttribute("cx")).toEqual("161");
       expect(circle.getAttribute("cy")).toEqual("102.5");
@@ -315,6 +330,15 @@ describe("ActiveDot", () => {
       const circle = activeDot.querySelector("circle");
       assertNotNull(circle);
       expect(circle).toBeVisible();
+      expect(circle.getAttributeNames().sort()).toEqual([
+        "class",
+        "cx",
+        "cy",
+        "fill",
+        "r",
+        "stroke",
+        "stroke-width",
+      ]);
       expect(circle.getAttribute("class")).toEqual("recharts-dot");
       expect(circle.getAttribute("cx")).toEqual("203.42950722399726");
       expect(circle.getAttribute("cy")).toEqual("244.245");

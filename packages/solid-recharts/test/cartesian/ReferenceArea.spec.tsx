@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 test/cartesian/ReferenceArea.spec.tsx (commit 7a23854)
+// Ported from recharts 3.11.3 test/cartesian/ReferenceArea.spec.tsx
 // — the impl-ready behavioral subset the Solid ReferenceArea implements:
 // XAxis/YAxis/Bar dependency checks, coordinate-presence gating, ifOverflow
 // discard/extendDomain/hidden, string/number/object/function/boolean labels,
@@ -8,20 +8,29 @@
 // Solid deviations (documented):
 //  - React render → Solid `render(() => ...)` thunk + `flush()`.
 //  - @testing-library/react userEvent → fireEvent (the port's convention).
-//  - The function-form `shape`/`label` render props are invoked with the Solid
-//    prop record (kebab SVG keys, no React `props.x`/`props.y` top-level), so the
-//    "shape function arguments" assertion is golden-anchored to that record and
-//    the function-label renders a static <text> (it cannot read top-level x/y).
 //  - The settings report carries a generated `id` (proxy-safe removal) and is
 //    asserted via a createEffect spy + a Show toggle (no React `rerender`); the
 //    render-cycle call-count assertions are React-specific and dropped.
-//  - Element-form shape/label cases are NOT in this file (deferred: Solid
-//    elements aren't introspectable).
+//  - Element-form shape/label cases are N/A (React cloneElement); their function
+//    forms are ported.
 import { describe, expect, it, test, vi } from "vitest";
 import { createEffect, createSignal, flush, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { Props as LabelProps } from "../../src/component/Label";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { Bar, BarChart, IfOverflow, LineChart, ReferenceArea, XAxis, YAxis } from "../../src";
+import {
+  Bar,
+  BarChart,
+  Brush,
+  Line,
+  LineChart,
+  pattern,
+  patterns,
+  ReferenceArea,
+  XAxis,
+  YAxis,
+  type IfOverflow,
+} from "../../src";
 import { useAppSelector } from "../../src/state/hooks";
 import { selectReferenceAreasByAxis } from "../../src/state/selectors/axisSelectors";
 import { assertNotNull } from "../helper/assertNotNull";
@@ -277,11 +286,10 @@ describe("<ReferenceArea />", () => {
     });
 
     test("Render 1 line and 1 label when label is a function", () => {
-      // Solid render-prop form: recharts reads top-level props.x/props.y, which
-      // the Solid Label content fn surfaces under `viewBox` instead. The original
-      // assertions never check x/y, so the label renders a static <text>.
-      const renderLabel = (): JSX.Element => (
-        <text class="customized-reference-area-label">My custom label text</text>
+      const renderLabel = (props: LabelProps): JSX.Element => (
+        <text class="customized-reference-area-label" x={props.x} y={props.y}>
+          My custom label text
+        </text>
       );
       const { container } = render(() => (
         <BarChart
@@ -658,6 +666,246 @@ describe("<ReferenceArea />", () => {
       flush();
       // Only the area targeting the "right" axis (domain 0..200) is in range.
       expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(1);
+    });
+  });
+
+  describe("with an edge that is not a category on the axis", () => {
+    test.each(["discard", "hidden", "visible"] satisfies ReadonlyArray<IfOverflow>)(
+      "should not render a rect when x1 is before the brushed range and ifOverflow=%s",
+      (ifOverflow) => {
+        const { container } = render(() => (
+          <BarChart width={400} height={300} data={data}>
+            <XAxis dataKey="name" />
+            <YAxis />
+            <Bar dataKey="uv" isAnimationActive={false} />
+            <ReferenceArea x1="201102" x2="201107" ifOverflow={ifOverflow} />
+            <Brush dataKey="name" startIndex={4} endIndex={8} />
+          </BarChart>
+        ));
+        expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+      },
+    );
+
+    test.each(["discard", "hidden", "visible"] satisfies ReadonlyArray<IfOverflow>)(
+      "should not render a rect when x2 is after the brushed range and ifOverflow=%s",
+      (ifOverflow) => {
+        const { container } = render(() => (
+          <BarChart width={400} height={300} data={data}>
+            <XAxis dataKey="name" />
+            <YAxis />
+            <Bar dataKey="uv" isAnimationActive={false} />
+            <ReferenceArea x1="201104" x2="201110" ifOverflow={ifOverflow} />
+            <Brush dataKey="name" startIndex={0} endIndex={4} />
+          </BarChart>
+        ));
+        expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+      },
+    );
+
+    it("should not render a rect when y1 is not a category on the YAxis", () => {
+      const { container } = render(() => (
+        <BarChart width={400} height={300} data={data} layout="vertical">
+          <XAxis type="number" />
+          <YAxis type="category" dataKey="name" />
+          <Bar dataKey="uv" isAnimationActive={false} />
+          <ReferenceArea y1="201201" y2="201104" />
+        </BarChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+    });
+
+    it("should still render a rect when both edges are in the brushed range", () => {
+      const { container } = render(() => (
+        <BarChart width={400} height={300} data={data}>
+          <XAxis dataKey="name" />
+          <YAxis />
+          <Bar dataKey="uv" isAnimationActive={false} />
+          <ReferenceArea x1="201107" x2="201108" />
+          <Brush dataKey="name" startIndex={4} endIndex={8} />
+        </BarChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(1);
+    });
+  });
+
+  describe("with non-finite coordinates", () => {
+    const logData = [
+      { x: 1, y: 1 },
+      { x: 10, y: 10 },
+      { x: 100, y: 100 },
+    ];
+
+    test.each(["discard", "hidden", "visible", "extendDomain"] satisfies ReadonlyArray<IfOverflow>)(
+      "should not render area or label when a log scale maps y1=0 to a non-finite value and ifOverflow=%s",
+      (ifOverflow) => {
+        const { container } = render(() => (
+          <LineChart width={400} height={300} data={logData}>
+            <XAxis dataKey="x" type="number" />
+            <YAxis scale="log" domain={[1, 100]} allowDataOverflow />
+            <ReferenceArea y1={0} y2={10} ifOverflow={ifOverflow} label="Zone" />
+          </LineChart>
+        ));
+        expect(container.querySelectorAll(".recharts-reference-area")).toHaveLength(0);
+        expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+        expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+      },
+    );
+
+    test.each(["discard", "hidden", "visible", "extendDomain"] satisfies ReadonlyArray<IfOverflow>)(
+      "should not render area or label when a log scale maps negative y1 to NaN and ifOverflow=%s",
+      (ifOverflow) => {
+        const { container } = render(() => (
+          <LineChart width={400} height={300} data={logData}>
+            <XAxis dataKey="x" type="number" />
+            <YAxis scale="log" domain={[1, 100]} allowDataOverflow />
+            <ReferenceArea y1={-5} y2={10} ifOverflow={ifOverflow} label="Zone" />
+          </LineChart>
+        ));
+        expect(container.querySelectorAll(".recharts-reference-area")).toHaveLength(0);
+        expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+        expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+      },
+    );
+
+    it("should still render area and label on a log scale when coordinates are positive and finite", () => {
+      const { container } = render(() => (
+        <LineChart width={400} height={300} data={logData}>
+          <XAxis dataKey="x" type="number" />
+          <YAxis scale="log" domain={[1, 100]} allowDataOverflow />
+          <ReferenceArea y1={1} y2={10} ifOverflow="visible" label="Zone" />
+        </LineChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(1);
+      expect(container.querySelectorAll(".recharts-label")).toHaveLength(1);
+    });
+
+    it("should still render area and label on a numeric axis when coordinates are finite", () => {
+      const { container } = render(() => (
+        <LineChart width={400} height={300} data={logData}>
+          <XAxis dataKey="x" type="number" domain={[0, 100]} />
+          <YAxis domain={[0, 100]} />
+          <Line dataKey="y" isAnimationActive={false} />
+          <ReferenceArea x1={10} x2={50} y1={10} y2={50} ifOverflow="visible" label="Zone" />
+        </LineChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(1);
+      expect(container.querySelectorAll(".recharts-label")).toHaveLength(1);
+    });
+
+    test.each(["Infinity", "-Infinity"])(
+      "should not render area or label when string %s is passed on a numeric axis",
+      (badString) => {
+        const { container } = render(() => (
+          <LineChart width={400} height={300} data={logData}>
+            <XAxis dataKey="x" type="number" domain={[0, 100]} />
+            <YAxis domain={[0, 100]} />
+            <Line dataKey="y" isAnimationActive={false} />
+            <ReferenceArea<string | number, number>
+              x1={badString}
+              x2={50}
+              ifOverflow="visible"
+              label="Zone"
+            />
+          </LineChart>
+        ));
+        expect(container.querySelectorAll(".recharts-reference-area")).toHaveLength(0);
+        expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+        expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+      },
+    );
+
+    test.each([
+      { label: "x1=NaN", coords: { x1: NaN, x2: 50 } },
+      { label: "x1=Infinity", coords: { x1: Infinity, x2: 50 } },
+      { label: "x1=-Infinity", coords: { x1: -Infinity, x2: 50 } },
+      { label: "x2=NaN", coords: { x1: 10, x2: NaN } },
+      { label: "x2=Infinity", coords: { x1: 10, x2: Infinity } },
+      { label: "x2=-Infinity", coords: { x1: 10, x2: -Infinity } },
+      { label: "y1=NaN", coords: { y1: NaN, y2: 50 } },
+      { label: "y1=Infinity", coords: { y1: Infinity, y2: 50 } },
+      { label: "y1=-Infinity", coords: { y1: -Infinity, y2: 50 } },
+      { label: "y2=NaN", coords: { y1: 10, y2: NaN } },
+      { label: "y2=Infinity", coords: { y1: 10, y2: Infinity } },
+      { label: "y2=-Infinity", coords: { y1: 10, y2: -Infinity } },
+    ])("should not render area when $label on a numeric axis", ({ coords }) => {
+      const { container } = render(() => (
+        <LineChart width={400} height={300} data={logData}>
+          <XAxis dataKey="x" type="number" domain={[0, 100]} />
+          <YAxis domain={[0, 100]} />
+          <Line dataKey="y" isAnimationActive={false} />
+          <ReferenceArea {...coords} ifOverflow="visible" label="Zone" />
+        </LineChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area")).toHaveLength(0);
+      expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+      expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+    });
+
+    it("should not render area when finite endpoints overflow rectangle width to Infinity", () => {
+      const { container } = render(() => (
+        <LineChart width={400} height={300} data={logData}>
+          <XAxis dataKey="x" type="number" domain={[0, 100]} />
+          <YAxis domain={[0, 100]} />
+          <Line dataKey="y" isAnimationActive={false} />
+          <ReferenceArea x1={-3e307} x2={3e307} ifOverflow="visible" label="Zone" />
+        </LineChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area")).toHaveLength(0);
+      expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+    });
+
+    it("should not render area when finite endpoints overflow rectangle height to Infinity", () => {
+      const { container } = render(() => (
+        <LineChart width={400} height={300} data={logData}>
+          <XAxis dataKey="x" type="number" domain={[0, 100]} />
+          <YAxis domain={[0, 100]} />
+          <Line dataKey="y" isAnimationActive={false} />
+          <ReferenceArea y1={-4e307} y2={4e307} ifOverflow="visible" label="Zone" />
+        </LineChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area")).toHaveLength(0);
+      expect(container.querySelectorAll(".recharts-reference-area-rect")).toHaveLength(0);
+    });
+
+    it("should not render SVG fill definitions when coordinates are non-finite", () => {
+      const { container } = render(() => (
+        <LineChart width={400} height={300} data={logData}>
+          <XAxis dataKey="x" type="number" />
+          <YAxis scale="log" domain={[1, 100]} allowDataOverflow />
+          <ReferenceArea
+            y1={-5}
+            y2={10}
+            ifOverflow="visible"
+            fill={{ color: "blue", definition: pattern(patterns.diagonal) }}
+          />
+        </LineChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-area")).toHaveLength(0);
+      expect(container.querySelectorAll("defs pattern")).toHaveLength(0);
+    });
+
+    it("should not pass non-finite geometry to a custom shape or render a custom label when coordinates are non-finite", () => {
+      const shapeSpy = vi.fn((_props: object) => <g data-testid="custom-area-shape" />);
+      const { container } = render(() => (
+        <LineChart width={400} height={300} data={logData}>
+          <XAxis dataKey="x" type="number" />
+          <YAxis scale="log" domain={[1, 100]} allowDataOverflow />
+          <ReferenceArea
+            y1={0}
+            y2={10}
+            ifOverflow="visible"
+            shape={shapeSpy}
+            label={() => <text data-testid="custom-area-label">Zone</text>}
+          />
+        </LineChart>
+      ));
+      expect(shapeSpy).toHaveBeenCalled();
+      const lastCallArgs = shapeSpy.mock.calls.at(-1)?.[0];
+      expect(lastCallArgs).not.toHaveProperty("x");
+      expect(lastCallArgs).not.toHaveProperty("y");
+      expect(lastCallArgs).not.toHaveProperty("width");
+      expect(lastCallArgs).not.toHaveProperty("height");
+      expect(container.querySelectorAll('[data-testid="custom-area-label"]')).toHaveLength(0);
     });
   });
 });

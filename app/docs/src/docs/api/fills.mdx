@@ -1,0 +1,69 @@
+export const meta = {
+  slug: "fills",
+  title: "Patterns and gradients",
+  group: "guides",
+  description:
+    "Fill bars, areas, sectors and more with SVG patterns, gradients or your own definitions.",
+  example: "fill-patterns",
+  order: 3,
+};
+
+# Patterns and gradients
+
+`fill` accepts a fill object next to a color string. The chart renders the SVG definition, generates its
+id and repeats it in the legend; the tooltip uses the plain `color`.
+
+```tsx
+import { Bar, gradients, linearGradient, pattern, patterns } from "solid-recharts";
+
+const striped = { color: "#4338ca", definition: pattern(patterns.diagonal) };
+const faded = { color: "#0f766e", definition: linearGradient(gradients.fadeDown) };
+
+<Bar dataKey="pv" fill={striped} />
+<Bar dataKey="uv" fill={faded} />
+```
+
+<Example slug="fill-patterns" />
+
+Create definitions outside of your component: a new definition redraws the fill. Leave `color` out to
+keep the color of the [theme](/docs/theming).
+
+## Built-in definitions
+
+| Helper                        | Values                                                                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pattern(patterns.…)`         | `diagonal`, `crosshatch`, `horizontal`, `vertical`, `grid`, `dots`, `zigzag`, `circle`, `cross`, `diamond`, `square`, `star`, `triangle`, `wye` |
+| `linearGradient(gradients.…)` | `fadeDown`, `fadeUp`, `fadeRight`, `fadeLeft`                                                                                                   |
+
+Both take plain objects, so you can also write your own:
+
+```tsx
+const thin = pattern({ width: 6, height: 6, rotation: 45, path: "M0 3H6", strokeWidth: 1 });
+```
+
+## Custom definitions
+
+A definition is a component that receives the `id` to use and the base `color`:
+
+```tsx
+import type { RechartsFillDefinitionProps } from "solid-recharts";
+
+const Sunset = (props: RechartsFillDefinitionProps) => (
+  <radialGradient id={props.id}>
+    <stop offset={0} stop-color="#ffc658" />
+    <stop offset={1} stop-color={props.color} />
+  </radialGradient>
+);
+
+<Bar dataKey="uv" fill={{ color: "#ff7300", definition: Sunset }} />;
+```
+
+## Where it works
+
+Series (`Bar`, `Area`, `Pie`, `Radar`, `RadialBar`, `Scatter`, `Funnel`), `Treemap`, `SunburstChart` and
+`Sankey`, single data entries, dots and active shapes, backgrounds, grids, reference areas and dots, the
+tooltip cursor, `Brush`, the shape primitives, and the theme's `fill`.
+
+## See also
+
+- [Theming](/docs/theming)

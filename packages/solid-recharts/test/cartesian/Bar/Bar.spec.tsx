@@ -1,8 +1,7 @@
-// Port of recharts 3.8.1 test/cartesian/Bar/Bar.spec.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 test/cartesian/Bar/Bar.spec.tsx.
 // Ported: geometry, barSize, maxBarSize, label, minPointSize, background, id/clip,
 // legendType, events, stacked tooltip/activeBar (#5124), background zIndex,
 // activeBar+null data, ScatterChart matrix, state integration.
-// Deferred: full unsupported-chart matrix.
 // label spy call-count is data.length (not ×2 — no React StrictMode double-mount).
 import { createEffect, createSignal, flush, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -11,6 +10,7 @@ import {
   Bar,
   BarChart,
   BarProps,
+  Brush,
   DefaultZIndexes,
   Legend,
   Tooltip,
@@ -30,9 +30,13 @@ import type { Props as LabelProps } from "../../../src/component/Label";
 import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
 import { assertNotNull } from "../../helper/assertNotNull";
 import {
+  allCartesianChartsExcept,
+  AreaChartCase,
   BarChartCase,
-  chartsWhereBarMustNotRender,
   ComposedChartCase,
+  FunnelChartCase,
+  includingCompact,
+  LineChartCase,
   type CartesianChartTestCase,
 } from "../../helper/parameterizedTestCases";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
@@ -67,7 +71,16 @@ const chartsThatSupportBar: ReadonlyArray<CartesianChartTestCase> = [
   BarChartCase,
 ];
 
-const chartsThatDoNotSupportBar = chartsWhereBarMustNotRender(chartsThatSupportBar);
+const chartsThatDoNotSupportBar: ReadonlyArray<CartesianChartTestCase> = includingCompact(
+  // both AreaChart and LineChart will now render Bar but ... differently.
+  // also FunnelChart renders bars now!
+  allCartesianChartsExcept([
+    ...chartsThatSupportBar,
+    LineChartCase,
+    AreaChartCase,
+    FunnelChartCase,
+  ]),
+);
 
 const data = [
   { x: 10, y: 50, width: 20, height: 50, value: 100, label: "test1" },
@@ -859,7 +872,7 @@ describe.each(chartsThatSupportBar)("<Bar /> as a child of $testName", ({ ChartE
           expect(l).toHaveAttribute("offset", "5");
           expect(l).toHaveAttribute("text-anchor", "middle");
           expect(l).toHaveAttribute("width", "78");
-          expect(l).toHaveAttribute("fill", "#808080");
+          expect(l).toHaveStyle({ fill: "#808080" });
         });
       });
 
@@ -1312,6 +1325,22 @@ describe.each(chartsThatSupportBar)("<Bar /> as a child of $testName", ({ ChartE
       expectBars(container, []);
     });
 
+    // Port regression: the backgrounds had an extra wrapping layer that recharts does not render.
+    it("renders each background directly in its z-index layer", () => {
+      const { container } = renderChart(() => (
+        <ChartElement data={composedDataWithBackground}>
+          <Bar background={{ fill: "#000" }} dataKey="value" />
+        </ChartElement>
+      ));
+      const backgrounds = container.querySelectorAll(".recharts-bar-background-rectangle");
+      expect(backgrounds).toHaveLength(composedDataWithBackground.length);
+      backgrounds.forEach((background) => {
+        expect(background.parentElement?.parentElement?.classList.contains("recharts-layer")).toBe(
+          false,
+        );
+      });
+    });
+
     it("Will accept a function for the background prop", () => {
       const className = "test-custom-background";
       const backgroundComponent = () => {
@@ -1426,6 +1455,7 @@ describe.each(chartsThatSupportBar)("<Bar /> as a child of $testName", ({ ChartE
           minPointSize: 3,
           maxBarSize: 90,
           hasCustomShape: false,
+          strokeWidth: undefined,
         },
       ];
       expectLastCalledWith(spy, expected);
@@ -1471,9 +1501,69 @@ describe.each(chartsThatSupportBar)("<Bar /> as a child of $testName", ({ ChartE
           minPointSize: 0,
           maxBarSize: undefined,
           hasCustomShape: false,
+          strokeWidth: undefined,
         },
       ];
       expectLastCalledWith(spy, expected);
+    });
+
+    it("should report data defined directly on the Bar to redux state, https://github.com/recharts/recharts/issues/3985", () => {
+      const spy = vi.fn();
+      const Comp = (): null => {
+        const cartesianItems = useAppSelector((state) => state.graphicalItems.cartesianItems);
+        createEffect(
+          () => cartesianItems(),
+          (items) => spy(items),
+        );
+        return null;
+      };
+      const ownData = [{ value: 1 }, { value: 2 }];
+
+      renderChart(() => (
+        <ChartElement>
+          <Bar dataKey="value" data={ownData} />
+          <Comp />
+        </ChartElement>
+      ));
+      const expected: ReadonlyArray<CartesianGraphicalItemSettings> = [
+        {
+          id: expect.stringMatching("^recharts-bar-[:a-z0-9]+$"),
+          isPanorama: false,
+          type: "bar",
+          data: ownData,
+          dataKey: "value",
+          xAxisId: 0,
+          yAxisId: 0,
+          zAxisId: 0,
+          stackId: undefined,
+          hide: false,
+          barSize: undefined,
+          minPointSize: 0,
+          maxBarSize: undefined,
+          hasCustomShape: false,
+          strokeWidth: undefined,
+        },
+      ];
+      expectLastCalledWith(spy, expected);
+    });
+  });
+
+  describe("own data, https://github.com/recharts/recharts/issues/3985", () => {
+    it("renders Bar using its own data prop even when the chart root has no data", () => {
+      const ownData = [
+        { name: "A", value: 10 },
+        { name: "B", value: 20 },
+      ];
+
+      const { container } = renderChart(() => (
+        <ChartElement>
+          <XAxis dataKey="name" />
+          <YAxis />
+          <Bar dataKey="value" data={ownData} isAnimationActive={false} />
+        </ChartElement>
+      ));
+
+      expect(getAllBars(container)).toHaveLength(2);
     });
   });
 
@@ -1697,6 +1787,7 @@ describe("mouse interactions in stacked bar: https://github.com/recharts/rechart
         tooltipItemPayloads: [
           {
             dataDefinedOnItem: undefined,
+            getEntryColor: expect.any(Function),
             getPosition: expect.any(Function),
             settings: {
               color: undefined,
@@ -1714,6 +1805,7 @@ describe("mouse interactions in stacked bar: https://github.com/recharts/rechart
           },
           {
             dataDefinedOnItem: undefined,
+            getEntryColor: expect.any(Function),
             getPosition: expect.any(Function),
             settings: {
               color: undefined,
@@ -1770,6 +1862,7 @@ describe("mouse interactions in stacked bar: https://github.com/recharts/rechart
         tooltipItemPayloads: [
           {
             dataDefinedOnItem: undefined,
+            getEntryColor: expect.any(Function),
             getPosition: expect.any(Function),
             settings: {
               color: undefined,
@@ -1787,6 +1880,7 @@ describe("mouse interactions in stacked bar: https://github.com/recharts/rechart
           },
           {
             dataDefinedOnItem: undefined,
+            getEntryColor: expect.any(Function),
             getPosition: expect.any(Function),
             settings: {
               color: undefined,
@@ -2311,4 +2405,110 @@ describe("Bar background disabled", () => {
       expect(backgroundRects).toHaveLength(0);
     },
   );
+});
+
+describe("minPointSize in a stacked bar chart, https://github.com/recharts/recharts/issues/2460", () => {
+  it("shifts a stack segment outward instead of overlapping the segment inflated by minPointSize below it (horizontal layout)", () => {
+    const stackData = [{ name: "a", small: 1, big: 100 }];
+
+    const { container } = renderChart(() => (
+      <BarChart width={200} height={400} data={stackData}>
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Bar dataKey="small" stackId="s" minPointSize={20} isAnimationActive={false} />
+        <Bar dataKey="big" stackId="s" minPointSize={20} isAnimationActive={false} />
+      </BarChart>
+    ));
+
+    const [smallSegment, bigSegment] = getAllBarPaths(container);
+    assertNotNull(smallSegment);
+    assertNotNull(bigSegment);
+    const smallY = Number(smallSegment.getAttribute("y"));
+    const smallHeight = Number(smallSegment.getAttribute("height"));
+    const bigY = Number(bigSegment.getAttribute("y"));
+    const bigHeight = Number(bigSegment.getAttribute("height"));
+
+    // the inflated "small" segment keeps its own base edge fixed...
+    expect(smallHeight).toBe(20);
+    // ...and the "big" segment on top of it is pushed up by exactly the same amount it was inflated by,
+    // so its bottom edge lands exactly where the small segment's top edge is - no overlap, no gap.
+    expect(bigY + bigHeight).toBeCloseTo(smallY, 5);
+  });
+
+  it("shifts a stack segment outward instead of overlapping the segment inflated by minPointSize before it (vertical layout)", () => {
+    const stackData = [{ name: "a", small: 1, big: 100 }];
+
+    const { container } = renderChart(() => (
+      <BarChart layout="vertical" width={400} height={200} data={stackData}>
+        <XAxis type="number" />
+        <YAxis dataKey="name" type="category" />
+        <Bar dataKey="small" stackId="s" minPointSize={20} isAnimationActive={false} />
+        <Bar dataKey="big" stackId="s" minPointSize={20} isAnimationActive={false} />
+      </BarChart>
+    ));
+
+    const [smallSegment, bigSegment] = getAllBarPaths(container);
+    assertNotNull(smallSegment);
+    assertNotNull(bigSegment);
+    const smallX = Number(smallSegment.getAttribute("x"));
+    const smallWidth = Number(smallSegment.getAttribute("width"));
+    const bigX = Number(bigSegment.getAttribute("x"));
+
+    expect(smallWidth).toBe(20);
+    // the "big" segment starts exactly where the inflated "small" segment ends - no overlap, no gap.
+    expect(bigX).toBeCloseTo(smallX + smallWidth, 5);
+  });
+
+  it("cascades the shift across more than two segments in the same stack", () => {
+    const stackData = [{ name: "a", s1: 50, s2: 1, s3: 50 }];
+
+    const { container } = renderChart(() => (
+      <BarChart width={200} height={400} data={stackData}>
+        <XAxis dataKey="name" />
+        <YAxis domain={[0, 101]} />
+        <Bar dataKey="s1" stackId="s" minPointSize={20} isAnimationActive={false} />
+        <Bar dataKey="s2" stackId="s" minPointSize={20} isAnimationActive={false} />
+        <Bar dataKey="s3" stackId="s" minPointSize={20} isAnimationActive={false} />
+      </BarChart>
+    ));
+
+    const [seg1, seg2, seg3] = Array.from(getAllBarPaths(container)).map((path) => ({
+      y: Number(path.getAttribute("y")),
+      height: Number(path.getAttribute("height")),
+    }));
+
+    assertNotNull(seg1);
+    assertNotNull(seg2);
+    assertNotNull(seg3);
+    expect(seg2.y + seg2.height).toBeCloseTo(seg1.y, 5);
+    expect(seg3.y + seg3.height).toBeCloseTo(seg2.y, 5);
+  });
+
+  it("still avoids overlap when a Brush makes dataStartIndex non-zero", () => {
+    const stackData = [
+      { name: "skipped", small: 50, big: 50 },
+      { name: "a", small: 1, big: 100 },
+    ];
+
+    const { container } = renderChart(() => (
+      <BarChart width={200} height={400} data={stackData}>
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Bar dataKey="small" stackId="s" minPointSize={20} isAnimationActive={false} />
+        <Bar dataKey="big" stackId="s" minPointSize={20} isAnimationActive={false} />
+        <Brush dataKey="name" startIndex={1} endIndex={1} x={0} y={370} width={200} height={20} />
+      </BarChart>
+    ));
+
+    const [smallSegment, bigSegment] = getAllBarPaths(container);
+    assertNotNull(smallSegment);
+    assertNotNull(bigSegment);
+    const smallY = Number(smallSegment.getAttribute("y"));
+    const smallHeight = Number(smallSegment.getAttribute("height"));
+    const bigY = Number(bigSegment.getAttribute("y"));
+    const bigHeight = Number(bigSegment.getAttribute("height"));
+
+    expect(smallHeight).toBe(20);
+    expect(bigY + bigHeight).toBeCloseTo(smallY, 5);
+  });
 });

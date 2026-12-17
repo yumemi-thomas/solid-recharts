@@ -16,6 +16,8 @@ export interface MockAnimationManager {
   setAnimationProgress(percent: number): Promise<void>;
   /** Finish everything in the queue immediately. */
   completeAnimation(): Promise<void>;
+  /** Render the final frame and end the animation in one batch, as the browser does. */
+  finishAnimationInOneFrame(): Promise<void>;
   isAnimating(): boolean;
 }
 
@@ -99,6 +101,17 @@ export class MockControllerAnimationManager implements MockAnimationManager {
     if (this.animation.getProgress() < 1) {
       await this.setAnimationProgress(1);
     }
+    this.animation?.complete();
+    this.onStop?.();
+  }
+
+  async finishAnimationInOneFrame(): Promise<void> {
+    if (this.animation === null) {
+      throw new Error("Queue is empty");
+    }
+    const animationDuration = await this.peekAnimationDuration();
+    const now = animationDuration + this.animation.getAnimationBegin() + this.firstTick;
+    this.timeoutController.triggerNextTimeoutSync(now);
     this.animation?.complete();
     this.onStop?.();
   }

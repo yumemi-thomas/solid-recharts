@@ -8,8 +8,10 @@
  * `return null` → `<Show>`.
  */
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { Show, omit } from "solid-js";
+import { createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { useShapeFill } from "../fill/fillDefinitions";
 import { Coordinate } from "../util/types";
 import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
 import { roundTemplateLiteral } from "../util/round";
@@ -86,24 +88,51 @@ const getRanglePath = (
 };
 
 interface PolygonOwnProps {
+  /**
+   * The fill of the polygon. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * Set the `color` of the fill object: there is no theme color to fall back to.
+   *
+   * @since 3.11
+   * @example <Polygon fill={{ color: "blue", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
   class?: string;
   /**
    * The coordinates of all the vertexes of the polygon, like an array of objects with x and y coordinates.
    */
   points?: ReadonlyArray<Coordinate>;
+  /**
+   * An optional second set of coordinates. When provided, Polygon fills the
+   * area enclosed between `points` and `baseLinePoints` similar to a data
+   * line and its baseline. If `stroke` is set (and isn't `"none"`), the
+   * outline of `points` and of `baseLinePoints` are also each stroked
+   * separately. Used e.g. by Radar in "range" mode to draw a min/max band.
+   */
   baseLinePoints?: ReadonlyArray<Coordinate>;
+  /**
+   * Whether to connect the curve across null points.
+   */
   connectNulls?: boolean;
 }
 
 export type PolygonProps = Omit<
   CamelSvgProps<JSX.PolygonSVGAttributes<SVGPolygonElement>>,
-  "points" | "class"
+  "points" | "class" | "fill"
 > &
   PolygonOwnProps;
 
+/**
+ * Renders a polygon shape from an array of x/y coordinates, closing the
+ * outline into a filled shape by default. If the given points contain a
+ * gap (an invalid or missing coordinate) and `connectNulls` is not set,
+ * the outline is split into separate, unclosed subpaths around that gap
+ * instead of forming a single closed shape.
+ */
 export const Polygon = (props: PolygonProps): JSX.Element => {
   const rest = omit(props, "class", "points", "baseLinePoints", "connectNulls");
-  const others = (): Record<string, unknown> => ({ ...rest });
+  const shapeFill = useShapeFill(() => props.fill);
+  const others = (): Record<string, unknown> => ({ ...rest, fill: shapeFill.paint() });
   const layerClass = (): Array<string | undefined> => ["recharts-polygon", props.class];
 
   // Narrow `points` to a non-empty array via keyed Show (no non-null assertion).
@@ -115,53 +144,58 @@ export const Polygon = (props: PolygonProps): JSX.Element => {
       : undefined;
 
   return (
-    <Show when={validPoints()} keyed>
-      {(points) => (
-        <Show
-          when={validBase()}
-          keyed
-          fallback={(() => {
-            const singlePath = getSinglePolygonPath(points, props.connectNulls);
-            return (
-              <path
-                {...svgPropertiesAndEvents(others())}
-                fill={singlePath.slice(-1) === "Z" ? props.fill : "none"}
-                class={layerClass()}
-                d={singlePath}
-              />
-            );
-          })()}
-        >
-          {(baseLinePoints) => {
-            const hasStroke = props.stroke && props.stroke !== "none";
-            const rangePath = getRanglePath(points, baseLinePoints, props.connectNulls);
-            return (
-              <g class={layerClass()}>
+    <>
+      {shapeFill.renderDefinition()}
+      <Show when={validPoints()} keyed>
+        {(points) => (
+          <Show
+            when={validBase()}
+            keyed
+            fallback={(() => {
+              const singlePath = getSinglePolygonPath(points, props.connectNulls);
+              return (
                 <path
                   {...svgPropertiesAndEvents(others())}
-                  fill={rangePath.slice(-1) === "Z" ? props.fill : "none"}
-                  stroke="none"
-                  d={rangePath}
+                  fill={singlePath.slice(-1) === "Z" ? shapeFill.paint() : "none"}
+                  class={layerClass()}
+                  d={singlePath}
                 />
-                <Show when={hasStroke}>
+              );
+            })()}
+          >
+            {(baseLinePoints) => {
+              const hasStroke = (): boolean => Boolean(props.stroke) && props.stroke !== "none";
+              const rangePath = createMemo(() =>
+                getRanglePath(points, baseLinePoints, props.connectNulls),
+              );
+              return (
+                <g class={layerClass()}>
                   <path
                     {...svgPropertiesAndEvents(others())}
-                    fill="none"
-                    d={getSinglePolygonPath(points, props.connectNulls)}
+                    fill={rangePath().slice(-1) === "Z" ? shapeFill.paint() : "none"}
+                    stroke="none"
+                    d={rangePath()}
                   />
-                </Show>
-                <Show when={hasStroke}>
-                  <path
-                    {...svgPropertiesAndEvents(others())}
-                    fill="none"
-                    d={getSinglePolygonPath(baseLinePoints, props.connectNulls)}
-                  />
-                </Show>
-              </g>
-            );
-          }}
-        </Show>
-      )}
-    </Show>
+                  <Show when={hasStroke()}>
+                    <path
+                      {...svgPropertiesAndEvents(others())}
+                      fill="none"
+                      d={getSinglePolygonPath(points, props.connectNulls)}
+                    />
+                  </Show>
+                  <Show when={hasStroke()}>
+                    <path
+                      {...svgPropertiesAndEvents(others())}
+                      fill="none"
+                      d={getSinglePolygonPath(baseLinePoints, props.connectNulls)}
+                    />
+                  </Show>
+                </g>
+              );
+            }}
+          </Show>
+        )}
+      </Show>
+    </>
   );
 };

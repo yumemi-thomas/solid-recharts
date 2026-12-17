@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Pie, PieChart } from "../../../src";
+import { getRelativeCoordinate, Pie, PieChart, type PieSectorDataItem } from "../../../src";
 import { render } from "@solidjs/testing-library";
 
 type ExampleDataPoint = {
@@ -67,12 +67,46 @@ describe("Pie with strong typing", () => {
   });
 });
 
-/*
- * PERMANENT-N/A — vendored `Pie event handlers > getRelativeCoordinate` case.
- * It asserts the handler `event` type is accepted by `getRelativeCoordinate`.
- * In recharts the handler `e` is a React SyntheticEvent whose `currentTarget` is
- * non-null (matching getRelativeCoordinate's `MousePointer`/`TouchPointer`). The
- * Solid port wires native DOM events, whose `currentTarget` is `EventTarget | null`
- * and so is NOT assignable to those pointer types without an unsafe cast (forbidden
- * in src). The event models differ, so there is no faithful Solid equivalent.
- */
+describe("Pie event handlers", () => {
+  it("should allow calling getRelativeCoordinate with the type provided by Recharts event handler", () => {
+    render(() => (
+      <PieChart>
+        <Pie
+          onClick={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseDown={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseUp={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseMove={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseLeave={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseOver={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseOut={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onMouseEnter={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onTouchStart={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onTouchMove={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+          onTouchEnd={(_data: PieSectorDataItem, _i: number, e) => {
+            getRelativeCoordinate(e);
+          }}
+        />
+      </PieChart>
+    ));
+  });
+});

@@ -2,6 +2,7 @@ import { scaleBand, scaleLinear, scalePoint } from "d3-scale";
 import {
   type AxisPropsNeededForTicksGenerator,
   getBandSizeOfAxis,
+  getCateCoordinateOfBar,
   getDomainOfStackGroups,
   getTooltipNameProp,
   getTicksOfAxis,
@@ -18,7 +19,7 @@ import { rechartsScaleFactory } from "../../../src/util/scale/RechartsScale";
 import type { CustomScaleDefinition } from "../../../src/util/scale/CustomScaleDefinition";
 
 /*
- * Ported from recharts 3.8.1 test/util/ChartUtils.spec.tsx.
+ * Ported from recharts 3.8.1 test/util/ChartUtils.spec.tsx, synced with 3.11.3.
  */
 
 describe("getTicksForAxis", () => {
@@ -201,6 +202,16 @@ describe("getValueByDataKey", () => {
     const fn: DataKey<typeof data> = (entry) => entry.a;
     expect(getValueByDataKey(data, fn)).toBe(1);
     expect(getValueByDataKey(data, fn, 9)).toBe(1);
+  });
+
+  it("should return the default for an undefined function result", () => {
+    const getter = (entry: typeof data): unknown => entry.u;
+    expect(getValueByDataKey(data, getter, 9)).toBe(9);
+    expect(getValueByDataKey(data, getter)).toBeUndefined();
+  });
+
+  it.each([0, false, "", null, NaN])("should preserve a defined function result of %s", (value) => {
+    expect(getValueByDataKey(data, () => value, 9)).toBe(value);
   });
 
   it("should return data from object root", () => {
@@ -397,6 +408,16 @@ describe("getDomainOfStackGroups", () => {
 
     expect(getDomainOfStackGroups(stackData, 0, 1)).toEqual([0, 0]);
   });
+
+  it("does not overflow the call stack for a series with many points", () => {
+    const pointCount = 200_000;
+    const series = Array.from({ length: pointCount }, (_, i) => [i, i + 1]);
+    stackData = {
+      a: { stackedData: [series] },
+    };
+
+    expect(getDomainOfStackGroups(stackData, 0, pointCount - 1)).toEqual([0, pointCount]);
+  });
 });
 
 describe("MIN_VALUE_REG ", () => {
@@ -554,4 +575,37 @@ describe("getTooltipNameProp", () => {
   it("should return undefined when both name and dataKey are undefined", () => {
     expect(getTooltipNameProp(undefined, undefined)).toBeUndefined();
   });
+});
+
+describe("getCateCoordinateOfBar", () => {
+  const axis: BaseAxisWithScale = {
+    allowDataOverflow: false,
+    allowDuplicatedCategory: true,
+    dataKey: "name",
+    domain: undefined,
+    id: defaultAxisId,
+    includeHidden: false,
+    name: undefined,
+    reversed: false,
+    unit: undefined,
+    type: "category",
+    scale: rechartsScaleFactory<string>(scaleBand().domain(["A", "C"]).range([0, 100])),
+  };
+  const ticks: ReadonlyArray<TickItem> = [
+    { coordinate: 0, index: 0, value: "A" },
+    { coordinate: 50, index: 1, value: "C" },
+  ];
+
+  it.each([
+    { entry: { name: "A", uv: 10 }, index: 0, expected: 5 },
+    { entry: { uv: 20 }, index: 1, expected: null },
+    { entry: { name: "C", uv: 30 }, index: 2, expected: 55 },
+  ])(
+    "should put the row at index $index on the tick of its own category",
+    ({ entry, index, expected }) => {
+      expect(getCateCoordinateOfBar({ axis, ticks, offset: 5, bandSize: 50, entry, index })).toBe(
+        expected,
+      );
+    },
+  );
 });

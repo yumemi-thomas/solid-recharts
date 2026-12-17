@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/component/DefaultTooltipContent.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/component/DefaultTooltipContent.tsx.
 //
 // The type half seeded the tooltip slice/selectors early; the component lands now.
 // Deviations: `Payload` does NOT extend `Omit<SVGProps<SVGElement>, 'name'>`
@@ -6,13 +6,17 @@
 // prop and wins over the prop-level one, per v3.9.1); `any` → `unknown`,
 // `ReactNode` → `Element`, `CSSProperties` → `JSX.CSSProperties`; `className` →
 // `class`, `clsx(...)` → `class={[...]}` array form (no clsx dep); `React.isValid-
-// Element` check dropped (Solid renders an Element or a string uniformly).
-import { For, Show, createMemo, merge } from "solid-js";
+// Element` check adapted for Solid renderer values.
+import { For, Show, createMemo } from "solid-js";
 import type { Element } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isNullish, isNumOrStr } from "../util/DataUtils";
+import { sortBy } from "../util/collectionUtils";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { DataKey, TooltipType } from "../util/types";
 import type { TooltipPayload, TooltipPayloadEntry } from "../state/tooltipSlice";
+import type { RechartsTheme, TextStyles } from "../theme/RechartsTheme";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
 
 export type ValueType = number | string | ReadonlyArray<number | string>;
 export type NameType = number | string;
@@ -65,15 +69,17 @@ export interface Props<TValue extends ValueType = ValueType, TName extends NameT
   contentStyle?: JSX.CSSProperties;
   itemStyle?: JSX.CSSProperties;
   labelStyle?: JSX.CSSProperties;
-  labelFormatter?: (label: Element, payload: ReadonlyArray<Payload<TValue, TName>>) => Element;
-  label?: Element;
+  labelFormatter?: (
+    label: Element | Date,
+    payload: ReadonlyArray<Payload<TValue, TName>>,
+  ) => Element;
+  label?: Element | Date;
   payload?: ReadonlyArray<Payload<TValue, TName>>;
   itemSorter?: TooltipItemSorter<TValue, TName>;
   accessibilityLayer?: boolean;
 }
 
-export const defaultDefaultTooltipContentProps = {
-  separator: " : ",
+const legacyTooltipStyles = {
   // Deviation: recharts uses React CSSProperties (numbers auto-px); csstype (Solid
   // JSX.CSSProperties) requires explicit string lengths, so px values are spelled out.
   contentStyle: {
@@ -89,61 +95,38 @@ export const defaultDefaultTooltipContentProps = {
     "padding-bottom": "4px",
     color: "#000",
   },
-  labelStyle: {},
+  labelStyle: {
+    margin: 0,
+  },
+} as const satisfies NonNullable<RechartsTheme["tooltip"]>;
+
+export const defaultDefaultTooltipContentProps = {
+  separator: " : ",
   accessibilityLayer: false,
 } as const satisfies Partial<Props>;
 
-// Deviation: recharts calls es-toolkit `sortBy(array, itemSorter)` with a
-// `@ts-expect-error` (the string/function iteratee union doesn't type-check). The
-// port inlines an equivalent stable ascending sort (undefined keys sort last, as
-// lodash/es-toolkit do) with a typed key extractor — no cast, no suppressed error.
-function sortKeyOf(
-  item: TooltipPayloadEntry,
-  itemSorter: TooltipItemSorter,
-): number | string | undefined {
-  // Deviation: the payload can contain null/undefined entries (recharts'
-  // es-toolkit `sortBy` tolerates them; the render map guards `!entry`). Mirror
-  // that here so the key extractor doesn't dereference a nullish entry.
-  if (item == null) {
-    return undefined;
-  }
-  if (typeof itemSorter === "function") {
-    return itemSorter(item);
-  }
-  if (itemSorter === "value") {
-    return isNumOrStr(item.value) ? item.value : undefined;
-  }
-  if (itemSorter === "name") {
-    return item.name;
-  }
-  const dataKey = item.dataKey;
-  return typeof dataKey === "function" ? undefined : dataKey;
-}
-
-function compareSortKeys(a: number | string | undefined, b: number | string | undefined): number {
-  if (a === b) {
-    return 0;
-  }
-  if (a === undefined) {
-    return 1;
-  }
-  if (b === undefined) {
-    return -1;
-  }
-  return a < b ? -1 : 1;
-}
-
-function lodashLikeSortBy(
+// recharts calls es-toolkit `compat/sortBy(array, itemSorter)` (DefaultTooltipContent.tsx:7,108-117)
+// with a `@ts-expect-error`; the port's `sortBy` has the same semantics (nullish entries and criteria
+// sort last) and types the string/function iteratee union.
+function sortTooltipPayload(
   array: TooltipPayload,
   itemSorter: TooltipItemSorter | undefined,
 ): TooltipPayload {
   if (itemSorter == null) {
     return array;
   }
-  return array
-    .map((item, index) => ({ item, index, key: sortKeyOf(item, itemSorter) }))
-    .sort((a, b) => compareSortKeys(a.key, b.key) || a.index - b.index)
-    .map((entry) => entry.item);
+  return sortBy(array, [itemSorter]);
+}
+
+function isTextLabel(value: unknown): boolean {
+  if (Array.isArray(value)) return value.every(isTextLabel);
+  return (
+    value == null ||
+    value instanceof Date ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
 }
 
 /**
@@ -151,24 +134,42 @@ function lodashLikeSortBy(
  * `content` prop to customize.
  */
 export const DefaultTooltipContent = (props: Props): JSX.Element => {
-  const merged = merge(defaultDefaultTooltipContentProps, props);
+  const merged = resolveDefaultProps(props, defaultDefaultTooltipContentProps);
+
+  const theme = useRechartsTheme();
+  // A theme without tooltip styles leaves the tooltip unstyled; the legacy styles are for charts without a theme.
+  const themeStyles = createMemo(
+    (): {
+      typography: TextStyles | undefined;
+      tooltip: RechartsTheme["tooltip"];
+    } => {
+      const activeTheme = theme();
+      return activeTheme == null
+        ? { typography: undefined, tooltip: legacyTooltipStyles }
+        : { typography: activeTheme.typography, tooltip: activeTheme.tooltip };
+    },
+  );
 
   const sortedPayload = createMemo<TooltipPayload>(() => {
     const payload = props.payload;
     if (payload && payload.length) {
-      return lodashLikeSortBy(payload, props.itemSorter);
+      return sortTooltipPayload(payload, props.itemSorter);
     }
     return [];
   });
 
   const finalLabel = createMemo<Element>(() => {
     const label = props.label;
-    const hasLabel = !isNullish(label);
+    if (isNullish(label)) return "";
     const payload = props.payload;
-    if (hasLabel && props.labelFormatter && payload != null) {
-      return props.labelFormatter(label, payload);
-    }
-    return hasLabel ? label : "";
+    const result =
+      props.labelFormatter && payload != null ? props.labelFormatter(label, payload) : label;
+    // Recharts stringifies the result after formatting. Keep renderer-owned
+    // elements (including arrays containing JSX) intact.
+    if (result == null || typeof result === "boolean" || result instanceof Date)
+      return String(result);
+    if (Array.isArray(result) && result.every(isTextLabel)) return result.join(",");
+    return result;
   });
 
   // A child component (not an inline render fn) so the reactive prop reads happen
@@ -180,7 +181,7 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
       if (!entry || entry.type === "none") {
         return null;
       }
-      const finalFormatter: Formatter = entry.formatter ?? props.formatter ?? defaultFormatter;
+      const finalFormatter: Formatter = entry.formatter || props.formatter || defaultFormatter;
       const formatted = finalFormatter(
         entry.value,
         entry.name,
@@ -197,33 +198,45 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
       return null;
     });
 
+    // Each entry is a new object on every move: read its parts through memos, so that only the parts that
+    // changed update.
+    const hasEntry = createMemo(() => formattedEntry() != null);
+    const name = createMemo(() => formattedEntry()?.name);
+    const value = createMemo(() => formattedEntry()?.value);
+    const color = createMemo(() => itemProps.entry.color);
+    const unit = createMemo(() => itemProps.entry.unit);
+
     const itemStyle = (): JSX.CSSProperties => ({
-      ...defaultDefaultTooltipContentProps.itemStyle,
-      color: itemProps.entry.color ?? defaultDefaultTooltipContentProps.itemStyle.color,
+      ...themeStyles().typography,
+      ...themeStyles().tooltip?.itemStyle,
+      ...(color() ? { color: color() } : {}),
       ...props.itemStyle,
     });
 
     return (
-      <Show when={formattedEntry()}>
-        {(fe) => (
-          <li class="recharts-tooltip-item" style={itemStyle()}>
-            <Show when={isNumOrStr(fe().name)}>
-              <span class="recharts-tooltip-item-name">{fe().name}</span>
-              <span class="recharts-tooltip-item-separator">{merged.separator}</span>
-            </Show>
-            <span class="recharts-tooltip-item-value">{fe().value}</span>
-            <span class="recharts-tooltip-item-unit">{itemProps.entry.unit ?? ""}</span>
-          </li>
-        )}
+      <Show when={hasEntry()}>
+        <li class="recharts-tooltip-item" style={itemStyle()}>
+          <Show when={isNumOrStr(name())}>
+            <span class="recharts-tooltip-item-name">{name()}</span>
+            <span class="recharts-tooltip-item-separator">{merged.separator}</span>
+          </Show>
+          <span class="recharts-tooltip-item-value">{value()}</span>
+          <span class="recharts-tooltip-item-unit">{unit() || ""}</span>
+        </li>
       </Show>
     );
   };
 
   const finalStyle = (): JSX.CSSProperties => ({
-    ...defaultDefaultTooltipContentProps.contentStyle,
+    ...themeStyles().typography,
+    ...themeStyles().tooltip?.contentStyle,
     ...props.contentStyle,
   });
-  const finalLabelStyle = (): JSX.CSSProperties => ({ margin: 0, ...props.labelStyle });
+  const finalLabelStyle = (): JSX.CSSProperties => ({
+    ...themeStyles().typography,
+    ...themeStyles().tooltip?.labelStyle,
+    ...props.labelStyle,
+  });
 
   return (
     <div
@@ -236,9 +249,11 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
         {finalLabel()}
       </p>
       <Show when={sortedPayload().length > 0}>
-        <ul class="recharts-tooltip-item-list" style={{ padding: 0, margin: 0 }}>
-          <For each={sortedPayload()}>
-            {(entry, i) => <TooltipItem entry={entry} index={i()} />}
+        <ul class="recharts-tooltip-item-list" style={{ padding: "0px", margin: "0px" }}>
+          {/* Keyed by index, as recharts keys the items `tooltip-item-${i}`: each move builds new
+              entries, and the items keep their nodes. */}
+          <For each={sortedPayload()} keyed={false}>
+            {(entry, i) => <TooltipItem entry={entry()} index={i} />}
           </For>
         </ul>
       </Show>

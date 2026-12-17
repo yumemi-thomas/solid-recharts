@@ -1,8 +1,9 @@
 // Ported from recharts 3.8.1 src/state/selectors/areaSelectors.ts (commit 7a23854).
-// Solid-native plain selectors (no reselect). Stacked areas are wired:
+// Memoized by their inputs like upstream (ADR-0002). Stacked areas are wired:
 // `selectGraphicalItemStackedData` reads this area's stack series off the numeric
 // axis' stack groups, and computeArea turns it into a per-point baseLine.
 import { RechartsRootState } from "../store";
+import { createSelector } from "../createSelector";
 import { selectStackGroups, selectUnfilteredCartesianItems } from "./axisSelectors";
 import { getBandSizeOfAxis, isCategoricalAxis } from "../../util/ChartUtils";
 import type { DataKey } from "../../util/types";
@@ -74,92 +75,109 @@ const selectAreaStackGroups = (
 
 // This area's stack series as plain [start, end] tuples (or undefined when the
 // area isn't stacked), matching recharts' selectGraphicalItemStackedData.
-export const selectGraphicalItemStackedData = (
+export const selectGraphicalItemStackedData: (
   state: RechartsRootState,
   id: GraphicalItemId,
   isPanorama: boolean,
-): ReadonlyArray<StackDataPoint> | undefined => {
-  const found = combineStackedData(
-    selectAreaStackGroups(state, id, isPanorama),
-    selectSynchronisedAreaSettings(state, id),
-  );
-  if (found == null) {
-    return undefined;
-  }
-  return found.map((item): StackDataPoint => [item[0], item[1]]);
-};
+) => ReadonlyArray<StackDataPoint> | undefined = createSelector(
+  [selectAreaStackGroups, selectSynchronisedAreaSettings],
+  (stackGroups, areaSettings) =>
+    combineStackedData(stackGroups, areaSettings)?.map((item): StackDataPoint => [
+      item[0],
+      item[1],
+    ]),
+);
 
-const selectStackDataKeys = (
+const selectStackDataKeys: (
   state: RechartsRootState,
   id: GraphicalItemId,
   isPanorama: boolean,
-): ReadonlyArray<DataKey<unknown>> | undefined => {
-  const areaSettings = selectSynchronisedAreaSettings(state, id);
-  const stackGroups = selectAreaStackGroups(state, id, isPanorama);
-  if (areaSettings?.stackId == null || stackGroups == null) {
-    return undefined;
-  }
-  return stackGroups[areaSettings.stackId]?.graphicalItems
-    .map((item) => item.dataKey)
-    .filter(isNotNil);
-};
+) => ReadonlyArray<DataKey<unknown>> | undefined = createSelector(
+  [selectSynchronisedAreaSettings, selectAreaStackGroups],
+  (areaSettings, stackGroups) => {
+    if (areaSettings?.stackId == null || stackGroups == null) {
+      return undefined;
+    }
+    return stackGroups[areaSettings.stackId]?.graphicalItems
+      .map((item) => item.dataKey)
+      .filter(isNotNil);
+  },
+);
 
-export const selectArea = (
+export const selectArea: (
   state: RechartsRootState,
   id: GraphicalItemId,
   isPanorama: boolean,
-): ComputedArea | undefined => {
-  const layout = selectChartLayout(state);
-  const xAxis = selectAxisWithScaleForGraphicalItem(state, "xAxis", id, isPanorama);
-  const yAxis = selectAxisWithScaleForGraphicalItem(state, "yAxis", id, isPanorama);
-  const xAxisTicks = selectTicksForGraphicalItem(state, "xAxis", id, isPanorama);
-  const yAxisTicks = selectTicksForGraphicalItem(state, "yAxis", id, isPanorama);
-  const { chartData, dataStartIndex, dataEndIndex } =
-    selectChartDataWithIndexesIfNotInPanoramaPosition3(state, id, isPanorama);
-  const bandSize = selectBandSize(state, id, isPanorama);
-  const areaSettings = selectSynchronisedAreaSettings(state, id);
-  const chartBaseValue = selectChartBaseValue(state);
-  const stackedData = selectGraphicalItemStackedData(state, id, isPanorama);
-  const stackDataKeys = selectStackDataKeys(state, id, isPanorama);
-
-  if (
-    areaSettings == null ||
-    (layout !== "horizontal" && layout !== "vertical") ||
-    xAxis == null ||
-    yAxis == null ||
-    xAxisTicks == null ||
-    yAxisTicks == null ||
-    xAxisTicks.length === 0 ||
-    yAxisTicks.length === 0 ||
-    bandSize == null
-  ) {
-    return undefined;
-  }
-
-  const { data } = areaSettings;
-  let displayedData: ChartData | undefined;
-  if (data && data.length > 0) {
-    displayedData = data;
-  } else {
-    displayedData = chartData?.slice(dataStartIndex, dataEndIndex + 1);
-  }
-
-  if (displayedData == null) {
-    return undefined;
-  }
-
-  return computeArea({
+) => ComputedArea | undefined = createSelector(
+  [
+    selectChartLayout,
+    (state: RechartsRootState, id: GraphicalItemId, isPanorama: boolean) =>
+      selectAxisWithScaleForGraphicalItem(state, "xAxis", id, isPanorama),
+    (state: RechartsRootState, id: GraphicalItemId, isPanorama: boolean) =>
+      selectAxisWithScaleForGraphicalItem(state, "yAxis", id, isPanorama),
+    (state: RechartsRootState, id: GraphicalItemId, isPanorama: boolean) =>
+      selectTicksForGraphicalItem(state, "xAxis", id, isPanorama),
+    (state: RechartsRootState, id: GraphicalItemId, isPanorama: boolean) =>
+      selectTicksForGraphicalItem(state, "yAxis", id, isPanorama),
+    selectChartDataWithIndexesIfNotInPanoramaPosition3,
+    selectBandSize,
+    selectSynchronisedAreaSettings,
+    selectChartBaseValue,
+    selectGraphicalItemStackedData,
+    selectStackDataKeys,
+  ],
+  (
     layout,
     xAxis,
     yAxis,
     xAxisTicks,
     yAxisTicks,
-    areaSettings,
-    displayedData,
-    stackedData,
-    dataStartIndex,
-    chartBaseValue,
+    { chartData, dataStartIndex, dataEndIndex },
     bandSize,
+    areaSettings,
+    chartBaseValue,
+    stackedData,
     stackDataKeys,
-  });
-};
+  ) => {
+    if (
+      areaSettings == null ||
+      (layout !== "horizontal" && layout !== "vertical") ||
+      xAxis == null ||
+      yAxis == null ||
+      xAxisTicks == null ||
+      yAxisTicks == null ||
+      xAxisTicks.length === 0 ||
+      yAxisTicks.length === 0 ||
+      bandSize == null
+    ) {
+      return undefined;
+    }
+
+    const { data } = areaSettings;
+    let displayedData: ChartData | undefined;
+    if (data && data.length > 0) {
+      displayedData = data;
+    } else {
+      displayedData = chartData?.slice(dataStartIndex, dataEndIndex + 1);
+    }
+
+    if (displayedData == null) {
+      return undefined;
+    }
+
+    return computeArea({
+      layout,
+      xAxis,
+      yAxis,
+      xAxisTicks,
+      yAxisTicks,
+      areaSettings,
+      displayedData,
+      stackedData,
+      dataStartIndex,
+      chartBaseValue,
+      bandSize,
+      stackDataKeys,
+    });
+  },
+);

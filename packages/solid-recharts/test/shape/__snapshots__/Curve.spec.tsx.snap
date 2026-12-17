@@ -10,7 +10,6 @@ exports[`<Curve /> > all points defined > Not render when points is empty 1`] = 
   >
     <title />
     <desc />
-    
   </svg>
 </div>
 `;

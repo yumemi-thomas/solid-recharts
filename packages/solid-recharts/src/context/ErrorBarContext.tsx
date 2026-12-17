@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/context/ErrorBarContext.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/context/ErrorBarContext.tsx.
 //
 // The graphical item provides its data + a point formatter + axis ids via this
 // context; ErrorBar consumes it to draw whiskers, and ReportErrorBarSettings
@@ -6,7 +6,7 @@
 //
 // Solid deviations: context value carries an `Accessor` (Solid context is fixed
 // at provide-time; the accessor keeps `data` reactive). useEffect add/replace +
-// cleanup remove → createEffect + onCleanup. useGraphicalItemId provides the id.
+// cleanup remove → a registration (state/registry.ts). useGraphicalItemId provides the id.
 import { createContext, useContext } from "solid-js";
 import type { Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -15,7 +15,6 @@ import type { ErrorBarDataPointFormatter } from "../cartesian/ErrorBar";
 import type { ErrorBarsSettings } from "../state/errorBarSlice";
 import { useAppStore } from "../state/hooks";
 import { useGraphicalItemId } from "./RegisterGraphicalItemId";
-import { registerInStore } from "../state/registerInStore";
 
 export interface ErrorBarContextValue {
   data: ReadonlyArray<unknown> | undefined;
@@ -23,6 +22,11 @@ export interface ErrorBarContextValue {
   yAxisId: AxisId;
   dataPointFormatter: ErrorBarDataPointFormatter;
   errorBarOffset: number;
+  /**
+   * The clip path of the parent graphical item, or undefined if the item is not clipped.
+   * ErrorBar renders in its own zIndex layer so it does not inherit the clip path from the item's DOM.
+   */
+  clipPath: string | undefined;
 }
 
 const initialContextState: ErrorBarContextValue = {
@@ -31,6 +35,7 @@ const initialContextState: ErrorBarContextValue = {
   yAxisId: 0,
   dataPointFormatter: () => ({ x: 0, y: 0, value: 0 }),
   errorBarOffset: 0,
+  clipPath: undefined,
 };
 
 const ErrorBarContext = createContext<Accessor<ErrorBarContextValue>>(() => initialContextState);
@@ -44,6 +49,7 @@ export function SetErrorBarContext(
     yAxisId: props.yAxisId,
     dataPointFormatter: props.dataPointFormatter,
     errorBarOffset: props.errorBarOffset,
+    clipPath: props.clipPath,
   });
   return <ErrorBarContext value={value}>{props.children}</ErrorBarContext>;
 }
@@ -59,17 +65,10 @@ export function ReportErrorBarSettings(props: ErrorBarsSettings): JSX.Element {
   const graphicalItemId = useGraphicalItemId();
 
   if (store != null && graphicalItemId != null) {
-    registerInStore<ErrorBarsSettings>(
-      () => ({ dataKey: props.dataKey, direction: props.direction }),
-      {
-        add: (next) =>
-          store.actions.errorBars.addErrorBar({ itemId: graphicalItemId, errorBar: next }),
-        replace: (prev, next) =>
-          store.actions.errorBars.replaceErrorBar({ itemId: graphicalItemId, prev, next }),
-        remove: (prev) =>
-          store.actions.errorBars.removeErrorBar({ itemId: graphicalItemId, errorBar: prev }),
-      },
-    );
+    store.actions.errorBars.registerErrorBar(() => ({
+      itemId: graphicalItemId,
+      errorBar: { dataKey: props.dataKey, direction: props.direction },
+    }));
   }
 
   return null;

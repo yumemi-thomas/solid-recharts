@@ -7,8 +7,9 @@
 // The polar geometry props (cx/cy/innerRadius/outerRadius/startAngle/endAngle)
 // pass through to CategoricalChart exactly as in the reference — svgPropertiesNoEvents
 // forwards cx/cy onto the root <svg> (faithful) and drops the rest.
-import { createMemo, omit } from "solid-js";
+import { createMemo, merge, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { allShapes } from "../component/Cursor";
 import { ChartOptions } from "../state/optionsSlice";
 import { RechartsStoreProvider } from "../state/RechartsStoreProvider";
 import { ChartDataContextProvider } from "../context/chartDataContext";
@@ -38,11 +39,20 @@ export interface PolarChartOptions {
   ref?: SVGSVGElement | ((el: SVGSVGElement) => void);
 }
 
-export const PolarChart = (props: PolarChartOptions): JSX.Element => {
+// Custom charts have no fixed chart name. Keep the full shape set on this
+// entry point so built-in charts can still bundle just their own shapes.
+export const PolarChart = (props: PolarChartOptions): JSX.Element => (
+  <PolarChartImpl {...props} cursorShapes={allShapes} />
+);
+
+export const PolarChartImpl = (
+  props: PolarChartOptions & Pick<ChartOptions, "cursorShapes">,
+): JSX.Element => {
   const cp = (): PolarChartProps => props.categoricalChartProps;
 
   const options = (): ChartOptions => ({
     chartName: props.chartName,
+    cursorShapes: props.cursorShapes,
     defaultTooltipEventType: props.defaultTooltipEventType,
     validateTooltipEventTypes: props.validateTooltipEventTypes,
     tooltipPayloadSearcher: props.tooltipPayloadSearcher,
@@ -69,7 +79,19 @@ export const PolarChart = (props: PolarChartOptions): JSX.Element => {
 
   // Spread WITHOUT children (see the note at the JSX below): `omit` keeps the
   // children getter lazy.
-  const chartProps = createMemo(() => omit(cp(), "children"));
+  // recharts resolves the polar defaults before CategoricalChart, so the root <svg> also carries the
+  // default cx/cy ("50%") (PolarChart.tsx:72-115).
+  // Without `layout`, which goes to the store only, as in recharts (PolarChart.tsx:74, 115).
+  const chartProps = createMemo(() =>
+    merge(omit(cp(), "children", "layout"), {
+      get cx() {
+        return cp().cx ?? "50%";
+      },
+      get cy() {
+        return cp().cy ?? "50%";
+      },
+    }),
+  );
 
   const polar = (): PolarOptionsPayload => ({
     cx: cp().cx ?? "50%",

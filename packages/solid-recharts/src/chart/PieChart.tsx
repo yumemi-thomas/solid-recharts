@@ -1,14 +1,15 @@
 // Ported from recharts 3.8.1 src/chart/PieChart.tsx (commit 7a23854).
 // `forwardRef` → `ref` prop; the user-facing convenience wrapper over PolarChart.
-// `resolveDefaultProps` → Solid `merge` (lazy proxy — does NOT eagerly evaluate
-// the `children` getter, unlike an object spread). PieChart-specific defaults
+// `resolveDefaultProps` is a lazy view (it does not evaluate the `children` getter)
+// where an explicit `undefined` reads as the default. PieChart-specific defaults
 // (layout "centric", startAngle 0, endAngle 360) win over PolarChart's polar
 // defaults. `ref` is omitted from categoricalChartProps and passed separately,
 // mirroring the reference's forwardRef split.
-import { merge, omit } from "solid-js";
+import { omit } from "solid-js";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { PolarChart } from "./PolarChart";
+import { PolarChartImpl } from "./PolarChart";
 import { PolarChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["item"];
@@ -26,10 +27,10 @@ export interface PieChartProps<DataPointType = unknown> extends PolarChartProps<
 export function PieChart<DataPointType = unknown>(
   props: PieChartProps<DataPointType>,
 ): JSX.Element {
-  const categoricalChartProps = merge(defaultPieChartProps, omit(props, "ref"));
+  const categoricalChartProps = resolveDefaultProps(omit(props, "ref"), defaultPieChartProps);
 
   return (
-    <PolarChart
+    <PolarChartImpl
       chartName="PieChart"
       defaultTooltipEventType="item"
       validateTooltipEventTypes={allowedTooltipTypes}

@@ -1,8 +1,9 @@
 // Ported from recharts 3.8.1 src/chart/ComposedChart.tsx (commit 7a23854).
 // `forwardRef` → `ref` prop; thin user-facing wrapper over CartesianChart.
+import { axisCursorShapes } from "../component/Cursor";
 import type { JSX } from "@solidjs/web";
 import { arrayTooltipSearcher } from "../state/optionsSlice";
-import { CartesianChart } from "./CartesianChart";
+import { CartesianChartImpl } from "./CartesianChart";
 import { CartesianChartProps, TooltipEventType } from "../util/types";
 
 const allowedTooltipTypes: ReadonlyArray<TooltipEventType> = ["axis"];
@@ -17,7 +18,8 @@ export function ComposedChart<DataPointType = unknown>(
   props: ComposedChartProps<DataPointType>,
 ): JSX.Element {
   return (
-    <CartesianChart
+    <CartesianChartImpl
+      cursorShapes={axisCursorShapes}
       chartName="ComposedChart"
       defaultTooltipEventType="axis"
       validateTooltipEventTypes={allowedTooltipTypes}

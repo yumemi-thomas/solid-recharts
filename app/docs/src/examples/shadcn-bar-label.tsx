@@ -68,7 +68,7 @@ export default function ShadcnBarLabel() {
               content={(contentProps) => <ChartTooltipContent {...contentProps} hideLabel />}
             />
             <Bar dataKey="desktop" fill="var(--color-desktop)" radius={8}>
-              <LabelList position="top" offset={12} class="fill-foreground" fontSize={12} />
+              <LabelList position="top" offset={12} class="fill-foreground!" fontSize={12} />
             </Bar>
           </BarChart>
         </ChartContainer>

@@ -6,17 +6,16 @@
 // Kept byte-identical so importers match the reference path (`./ChartUtils`).
 import { sortBy } from "./collectionUtils";
 import { get } from "./objectPath";
+import type { Series, SeriesPoint } from "d3-shape";
 import {
-  type Series,
-  type SeriesPoint,
   stack as shapeStack,
   stackOffsetExpand,
   stackOffsetNone,
   stackOffsetSilhouette,
   stackOffsetWiggle,
   stackOrderNone,
-} from "d3-shape";
-import { isNan, isNotNil, isNullish, isNumber, isNumOrStr, mathSign } from "./DataUtils";
+} from "../vendor/d3-shape";
+import { isNan, isNotNil, isNullish, isNumber, isNumOrStr } from "./DataUtils";
 import { getSliced } from "./getSliced";
 import { isWellBehavedNumber } from "./isWellBehavedNumber";
 import { isOutsidePosition } from "../cartesian/getCartesianPosition";
@@ -59,10 +58,6 @@ export function getNormalizedStackId(
   return publicStackId == null ? undefined : String(publicStackId);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === "object";
-}
-
 export type BarPositionPosition = {
   /** Offset, always measured from the zero position (not between bars). */
   offset: number;
@@ -97,7 +92,8 @@ export function getValueByDataKey<DataPointType, DataValueType>(
   }
 
   if (typeof dataKey === "function") {
-    return dataKey(obj);
+    const value = dataKey(obj);
+    return value === undefined ? defaultValue : value;
   }
 
   return defaultValue;
@@ -160,7 +156,7 @@ export const getTicksOfAxis = (
     const first = range[0];
     const second = range[1];
     if (first != null && second != null) {
-      offset = mathSign(first - second) * 2 * offset;
+      offset = first > second ? 2 * offset : 0;
     }
   }
 
@@ -295,6 +291,25 @@ function findTickByValue(ticks: ReadonlyArray<TickItem>, value: unknown): TickIt
   return map.get(value);
 }
 
+// The category domain skips rows without a valid category, so the tick at a row's index can belong
+// to another row.
+function getCateTickOfEntry<T>(
+  dataKey: DataKey<T> | undefined,
+  ticks: ReadonlyArray<TickItem> | undefined,
+  entry: T,
+  index: number,
+): TickItem | undefined {
+  const tickAtIndex = ticks?.[index];
+  if (isNullish(dataKey)) {
+    return tickAtIndex;
+  }
+  const category: unknown = getValueByDataKey(entry, dataKey);
+  if (tickAtIndex?.value === category) {
+    return tickAtIndex;
+  }
+  return ticks && findTickByValue(ticks, category);
+}
+
 export function getCateCoordinateOfLine<T>({
   axis,
   ticks,
@@ -316,30 +331,8 @@ export function getCateCoordinateOfLine<T>({
   dataKey?: DataKey<T>;
 }): number | null {
   if (axis.type === "category") {
-    // find coordinate of category axis by the value of category.
-    // Deviation: the reference reads `entry[axis.dataKey]` directly (with two
-    // `@ts-expect-error` comments noting it should arguably use getValueByDataKey).
-    // We keep the same direct-access behavior, narrowing the key to a string/number
-    // and the entry to a record (no `any`). `entry` is unconstrained so this also
-    // accepts the row-erased `unknown` data points that computeLinePoints passes.
-    const axisDataKey = axis.dataKey;
-    if (
-      !axis.allowDuplicatedCategory &&
-      (typeof axisDataKey === "string" || typeof axisDataKey === "number") &&
-      isRecord(entry)
-    ) {
-      const key: string | number = axisDataKey;
-      const cellValue = entry[key];
-      if (!isNullish(cellValue)) {
-        const matchedTick = ticks ? findTickByValue(ticks, cellValue) : undefined;
-
-        if (matchedTick) {
-          return matchedTick.coordinate + bandSize / 2;
-        }
-      }
-    }
-
-    return ticks?.[index] ? ticks[index].coordinate + bandSize / 2 : null;
+    const tick = getCateTickOfEntry(axis.dataKey, ticks, entry, index);
+    return tick ? tick.coordinate + bandSize / 2 : null;
   }
 
   const value = getValueByDataKey(entry, !isNullish(dataKey) ? dataKey : axis.dataKey);
@@ -367,7 +360,7 @@ export const getCateCoordinateOfBar = ({
   index: number;
 }): number | null => {
   if (axis.type === "category") {
-    const tick = ticks[index];
+    const tick = getCateTickOfEntry(axis.dataKey, ticks, entry, index);
     return tick ? tick.coordinate + offset : null;
   }
   // getValueByDataKey does not validate the output type.
@@ -449,6 +442,19 @@ export const getBandSizeOfAxis = (
     return bandSize === Infinity ? 0 : bandSize;
   }
 
+  const onlyTick = ticks?.length === 1 ? ticks[0] : undefined;
+  if (isBar && axis?.scale != null && onlyTick != null) {
+    // A single tick gives no gap to measure. Bars are centered on their tick, so the widest band
+    // that stays inside the axis is twice the distance from the tick to the nearer axis edge.
+    const [rangeStart = 0, rangeEnd = 0] = axis.scale.range();
+    const tick = onlyTick.coordinate;
+    const band = 2 * Math.min(Math.abs(tick - rangeStart), Math.abs(rangeEnd - tick));
+    // A tick sitting on the axis edge leaves no room, so fall through to the default below.
+    if (band > 0) {
+      return band;
+    }
+  }
+
   return isBar ? undefined : 0;
 };
 
@@ -473,8 +479,10 @@ export function getTooltipEntry({
   // not stringified — keep numeric names numeric.
   name: string | number | undefined;
 }): TooltipPayloadEntry {
+  // `ignoreDataEntryColors` only steers the color selection, so it does not belong in the payload
+  const { ignoreDataEntryColors: _, ...settings } = tooltipEntrySettings;
   return {
-    ...tooltipEntrySettings,
+    ...settings,
     dataKey,
     payload,
     value: value ?? undefined,

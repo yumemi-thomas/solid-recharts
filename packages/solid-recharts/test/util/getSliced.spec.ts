@@ -1,45 +1,46 @@
-import { describe, it, expect } from "vitest";
+// Ported from recharts 3.11.3 test/util/getSliced.spec.ts. The last two cases are the port's own.
+import { describe, expect, it } from "vitest";
 import { getSliced } from "../../src/util/getSliced";
 
-/*
- * Original unit spec for this port's `src/util/getSliced.ts`. recharts has no
- * dedicated test (it is exercised indirectly via combineTooltipPayload /
- * getDomainOfStackGroups); these assertions pin the documented contract:
- * non-array input is returned unchanged, a [0, 0] window is treated as "no slice"
- * (full array), and otherwise the result is `arr.slice(startIndex, endIndex + 1)`
- * (inclusive end).
- */
-
 describe("getSliced", () => {
-  it("returns a non-array input unchanged", () => {
-    const notArray = { length: 3 } as never;
-    expect(getSliced(notArray, 1, 2)).toBe(notArray);
+  const array = ["a", "b", "c", "d"];
+
+  it("should return the elements between the two indexes, inclusive on both ends", () => {
+    expect(getSliced(array, 1, 2)).toEqual(["b", "c"]);
   });
 
-  it("returns the full array when startIndex + endIndex === 0", () => {
-    const arr = [1, 2, 3, 4, 5];
-    expect(getSliced(arr, 0, 0)).toBe(arr);
+  it("should return a single element when the two indexes are equal", () => {
+    expect(getSliced(array, 2, 2)).toEqual(["c"]);
   });
 
-  it("slices inclusively of endIndex", () => {
-    const arr = [1, 2, 3, 4, 5];
-    expect(getSliced(arr, 1, 3)).toEqual([2, 3, 4]);
+  it("should return the first element only when both indexes are zero", () => {
+    expect(getSliced(array, 0, 0)).toEqual(["a"]);
   });
 
-  it("includes the first element when startIndex is 0 and endIndex is non-zero", () => {
-    const arr = ["a", "b", "c", "d"];
-    expect(getSliced(arr, 0, 2)).toEqual(["a", "b", "c"]);
+  it("should return the whole array when the range covers it", () => {
+    expect(getSliced(array, 0, array.length - 1)).toEqual(array);
   });
 
-  it("returns a new array (does not mutate the input)", () => {
-    const arr = [1, 2, 3, 4, 5];
-    const result = getSliced(arr, 1, 3);
-    expect(result).not.toBe(arr);
-    expect(arr).toEqual([1, 2, 3, 4, 5]);
+  it("should return the whole array when the end index is Infinity", () => {
+    expect(getSliced(array, 0, Infinity)).toEqual(array);
   });
 
-  it("clamps to the array bounds when endIndex exceeds the length", () => {
-    const arr = [1, 2, 3];
-    expect(getSliced(arr, 1, 10)).toEqual([2, 3]);
+  it("should return an empty array when the end index is before the start index", () => {
+    expect(getSliced(array, 2, 1)).toEqual([]);
+  });
+
+  it("should return the input as-is when it is not an array", () => {
+    const notAnArray = { length: 2 } as unknown as ReadonlyArray<string>;
+    expect(getSliced(notAnArray, 0, 1)).toBe(notAnArray);
+  });
+
+  it("should not mutate the input", () => {
+    const result = getSliced(array, 1, 3);
+    expect(result).not.toBe(array);
+    expect(array).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("should clamp to the array bounds when the end index exceeds the length", () => {
+    expect(getSliced(array, 1, 10)).toEqual(["b", "c", "d"]);
   });
 });

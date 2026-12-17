@@ -1,22 +1,14 @@
-// Ported from recharts 3.8.1 src/cartesian/ReferenceLine.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/ReferenceLine.tsx.
 //
 // Draws a horizontal/vertical/diagonal line at a DATA coordinate, mapped to
 // pixels through the cartesian scale spine (selectAxisScale → RechartsScale).
 //
-// Solid deviations (documented):
-//  - resolveDefaultProps → `merge`; useEffect add/remove → createEffect + onCleanup
-//    (the same effect-dispatch registration idiom Line/Bar/Area/SetTooltipEntrySettings use).
-//  - The registered settings carry a generated `id` (proxy-safe removal — see
-//    referenceElementsSlice); recharts matches by object reference.
-//  - `clsx` → single `class` string (Layer takes one string).
-//  - The `label` prop IS wired (CartesianLabelFromLabelProp), and the line renders
-//    inside <ZIndexLayer zIndex={merged.zIndex ?? DefaultZIndexes.line}>.
-//  - PERMANENT-N/A (by design, NOT deferred): the custom-element `shape` branch
-//    (React.cloneElement — Solid has no element-props introspection; use the
-//    render-function form; the default-`<line>` branch is kept). <Label> CHILDREN
-//    are not rendered (the `label` prop is).
+// Deviations: the registered settings carry a generated `id` (proxy-safe removal, see
+// referenceElementsSlice), and there is no element form of `shape` (a Solid element can't be cloned):
+// use the render function.
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { createMemo, merge, Show } from "solid-js";
+import { createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Layer } from "../container/Layer";
 import {
@@ -38,7 +30,10 @@ import {
 } from "../state/selectors/axisSelectors";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useClipPathId } from "../container/ClipPathProvider";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsKeepCase,
+} from "../util/svgPropertiesAndEvents";
 import { useUniqueId } from "../util/useUniqueId";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { BandPosition, RechartsScale } from "../util/scale/RechartsScale";
@@ -46,7 +41,9 @@ import { CartesianScaleHelper, CartesianScaleHelperImpl } from "../util/scale/Ca
 import type { AxisId } from "../state/cartesianAxisSlice";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
-import { registerInStore } from "../state/registerInStore";
+import { type ColorStyles2D, withFillColor } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 
 /**
  * Single point that defines one end of a segment, in data space.
@@ -62,13 +59,8 @@ type ReferenceCoordinateValue = number | string;
 /** Orientation of the two cartesian axes (xAxis is top/bottom, yAxis is left/right). */
 type AxisOrientation = "top" | "bottom" | "left" | "right";
 
-/**
- * Props of the inner `<line>` shape (after svg filtering + endpoint geometry).
- * NOT wrapped in CamelSvgProps: this is a DOM-READY OUTPUT payload (built from
- * svgPropertiesAndEvents, spread verbatim onto <line> / handed to `shape`
- * functions), so its keys are the real kebab attribute names by design.
- */
-export type LineShapeProps = Partial<JSX.LineSVGAttributes<SVGLineElement>> & {
+/** The custom shape receives component props. Only the default line needs DOM attribute names. */
+export type LineShapeProps = Partial<CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>> & {
   x1?: number;
   y1?: number;
   x2?: number;
@@ -95,7 +87,12 @@ export interface ReferenceLineProps<
   ifOverflow?: IfOverflow;
   /** Custom render function for the line shape. */
   shape?: (props: LineShapeProps) => JSX.Element;
-  /** A single label rendered along the line. @defaultValue false */
+  /**
+   * A single label rendered along the line. An object gives the props of a single Label component,
+   * such as `value` and `position`.
+   * @defaultValue false
+   * @example <ReferenceLine y={20} label={{ value: "Target", position: "insideTop" }} />
+   */
   label?: ImplicitLabelType;
   /** Stacking order within the chart's z-index system. @defaultValue DefaultZIndexes.line */
   zIndex?: number;
@@ -212,6 +209,12 @@ export const getEndPoints = (
     );
   }
   if (segment != null && segment.length === 2) {
+    // don't render the segment if the scale can't compute a result that makes sense
+    const isOffAxis = (value: number | string | undefined, scale: RechartsScale): boolean =>
+      value != null && !isWellBehavedNumber(scale.map(value, { position }));
+    if (segment.some((end) => isOffAxis(end.x, xAxisScale) || isOffAxis(end.y, yAxisScale))) {
+      return null;
+    }
     return getSegmentLineEndPoints(
       segment,
       ifOverflow,
@@ -237,33 +240,21 @@ const renderLine = (
   ) {
     return null;
   }
-  return <line {...lineProps} class="recharts-reference-line-line" />;
+  return <line {...svgPropertiesAndEvents(lineProps)} class="recharts-reference-line-line" />;
 };
 
 function ReportReferenceLine(props: ReferenceLineSettings): JSX.Element {
   const store = useAppStore();
   if (store != null) {
-    registerInStore<ReferenceLineSettings>(
-      () => ({
-        id: props.id,
-        xAxisId: props.xAxisId,
-        yAxisId: props.yAxisId,
-        ifOverflow: props.ifOverflow,
-        x: props.x,
-        y: props.y,
-        segment: props.segment,
-      }),
-      {
-        add: (next) => store.actions.referenceElements.addLine(next),
-        // The referenceElements slice has no replace action; the change is a
-        // remove of the old settings followed by an add of the new (recharts idiom).
-        replace: (prev, next) => {
-          store.actions.referenceElements.removeLine(prev);
-          store.actions.referenceElements.addLine(next);
-        },
-        remove: (prev) => store.actions.referenceElements.removeLine(prev),
-      },
-    );
+    store.actions.referenceElements.registerLine(() => ({
+      id: props.id,
+      xAxisId: props.xAxisId,
+      yAxisId: props.yAxisId,
+      ifOverflow: props.ifOverflow,
+      x: props.x,
+      y: props.y,
+      segment: props.segment,
+    }));
   }
 
   return null;
@@ -273,77 +264,94 @@ const referenceLineDefaultProps = {
   ifOverflow: "discard",
   xAxisId: 0,
   yAxisId: 0,
+  position: "middle",
+  label: false,
+  zIndex: DefaultZIndexes.line,
+} as const satisfies Partial<Props>;
+
+const defaultLegacyReferenceLineThemeProps: ColorStyles2D = {
   fill: "none",
   stroke: "#ccc",
   fillOpacity: 1,
   strokeWidth: 1,
-  position: "middle",
-  label: false,
-} as const satisfies Partial<Props>;
+};
 
 function ReferenceLineImpl(props: Props): JSX.Element {
-  const merged = merge(referenceLineDefaultProps, props);
+  const themeProps = useBackwardsCompatibleTheme<Props>(
+    (theme) => withFillColor(theme.reference),
+    () => props,
+    defaultLegacyReferenceLineThemeProps,
+  );
+  const resolvedProps = createMemo(() =>
+    resolveDefaultProps(themeProps(), referenceLineDefaultProps),
+  );
   const isPanorama = useIsPanorama();
   const clipPathId = useClipPathId();
   const viewBox = useViewBox();
-  const xAxis = useAppSelector((s) => selectXAxisSettings(s, merged.xAxisId));
-  const yAxis = useAppSelector((s) => selectYAxisSettings(s, merged.yAxisId));
-  const xAxisScale = useAppSelector((s) => selectAxisScale(s, "xAxis", merged.xAxisId, isPanorama));
-  const yAxisScale = useAppSelector((s) => selectAxisScale(s, "yAxis", merged.yAxisId, isPanorama));
+  const xAxis = useAppSelector((s) => selectXAxisSettings(s, resolvedProps().xAxisId));
+  const yAxis = useAppSelector((s) => selectYAxisSettings(s, resolvedProps().yAxisId));
+  const xAxisScale = useAppSelector((s) =>
+    selectAxisScale(s, "xAxis", resolvedProps().xAxisId, isPanorama),
+  );
+  const yAxisScale = useAppSelector((s) =>
+    selectAxisScale(s, "yAxis", resolvedProps().yAxisId, isPanorama),
+  );
 
-  const coords = createMemo<{ x1: number; y1: number; x2: number; y2: number } | null>(() => {
-    const vb = viewBox();
-    const xs = xAxisScale();
-    const ys = yAxisScale();
-    const xAxisSettings = xAxis();
-    const yAxisSettings = yAxis();
-    if (
-      clipPathId == null ||
-      vb == null ||
-      xs == null ||
-      ys == null ||
-      xAxisSettings == null ||
-      yAxisSettings == null
-    ) {
-      return null;
-    }
-    const endPoints = getEndPoints(
-      xs,
-      ys,
-      vb,
-      merged.position,
-      xAxisSettings.orientation,
-      yAxisSettings.orientation,
-      {
-        x: merged.x,
-        y: merged.y,
-        segment: merged.segment,
-        ifOverflow: merged.ifOverflow,
-      },
-    );
-    if (!endPoints) {
-      return null;
-    }
-    const point1 = endPoints[0];
-    const point2 = endPoints[1];
-    if (point1 == null || point2 == null) {
-      return null;
-    }
-    return { x1: point1.x, y1: point1.y, x2: point2.x, y2: point2.y };
-  });
+  const coords = createMemo<{ x1: number; y1: number; x2: number; y2: number } | null>(
+    () => {
+      const vb = viewBox();
+      const xs = xAxisScale();
+      const ys = yAxisScale();
+      const xAxisSettings = xAxis();
+      const yAxisSettings = yAxis();
+      if (
+        clipPathId == null ||
+        vb == null ||
+        xs == null ||
+        ys == null ||
+        xAxisSettings == null ||
+        yAxisSettings == null
+      ) {
+        return null;
+      }
+      const endPoints = getEndPoints(
+        xs,
+        ys,
+        vb,
+        resolvedProps().position,
+        xAxisSettings.orientation,
+        yAxisSettings.orientation,
+        {
+          x: resolvedProps().x,
+          y: resolvedProps().y,
+          segment: resolvedProps().segment,
+          ifOverflow: resolvedProps().ifOverflow,
+        },
+      );
+      if (!endPoints) {
+        return null;
+      }
+      const point1 = endPoints[0];
+      const point2 = endPoints[1];
+      if (point1 == null || point2 == null) {
+        return null;
+      }
+      return { x1: point1.x, y1: point1.y, x2: point2.x, y2: point2.y };
+    },
+    { equals: shallowEqual },
+  );
 
-  // The memo returns the line PROPS (or null) — all reactive prop reads (the svg
-  // spread) happen in this tracking scope, so the Show callback has no untracked
-  // reads beyond the (static) shape.
+  // Reads all the reactive props in one tracking scope, so the Show callback has no untracked reads.
   const rendered = createMemo<{ line: LineShapeProps; rect: RectanglePosition } | null>(() => {
     const c = coords();
     if (!c) {
       return null;
     }
-    const clipPath = merged.ifOverflow === "hidden" ? `url(#${clipPathId})` : undefined;
+    const clipPath = resolvedProps().ifOverflow === "hidden" ? `url(#${clipPathId})` : undefined;
+    const ownProps = omit(resolvedProps(), "children", "label", "shape");
     const line: LineShapeProps = {
-      "clip-path": clipPath,
-      ...svgPropertiesAndEvents({ ...merged }),
+      clipPath,
+      ...svgPropertiesAndEventsKeepCase({ ...ownProps }),
       x1: c.x1,
       y1: c.y1,
       x2: c.x2,
@@ -355,9 +363,9 @@ function ReferenceLineImpl(props: Props): JSX.Element {
   return (
     <Show when={rendered()}>
       {(r) => (
-        <ZIndexLayer zIndex={merged.zIndex ?? DefaultZIndexes.line}>
-          <Layer class="recharts-reference-line">
-            {renderLine(merged.shape, r().line)}
+        <ZIndexLayer zIndex={resolvedProps().zIndex}>
+          <Layer class={["recharts-reference-line", props.class]}>
+            {renderLine(props.shape, r().line)}
             <CartesianLabelContextProvider
               x={r().rect.x}
               y={r().rect.y}
@@ -366,7 +374,8 @@ function ReferenceLineImpl(props: Props): JSX.Element {
               upperWidth={r().rect.width}
               lowerWidth={r().rect.width}
             >
-              <CartesianLabelFromLabelProp label={merged.label} />
+              <CartesianLabelFromLabelProp label={resolvedProps().label} />
+              {props.children}
             </CartesianLabelContextProvider>
           </Layer>
         </ZIndexLayer>
@@ -384,18 +393,21 @@ export function ReferenceLine<
   XValueType extends ReferenceCoordinateValue = ReferenceCoordinateValue,
   YValueType extends ReferenceCoordinateValue = ReferenceCoordinateValue,
 >(props: Props<XValueType, YValueType>): JSX.Element {
-  const merged = merge(referenceLineDefaultProps, props);
+  const resolvedProps = resolveDefaultProps<Props, typeof referenceLineDefaultProps>(
+    props,
+    referenceLineDefaultProps,
+  );
   const id = useUniqueId("recharts-reference-line");
   return (
     <>
       <ReportReferenceLine
         id={id}
-        yAxisId={merged.yAxisId}
-        xAxisId={merged.xAxisId}
-        ifOverflow={merged.ifOverflow}
-        x={merged.x}
-        y={merged.y}
-        segment={merged.segment}
+        yAxisId={resolvedProps.yAxisId}
+        xAxisId={resolvedProps.xAxisId}
+        ifOverflow={resolvedProps.ifOverflow}
+        x={resolvedProps.x}
+        y={resolvedProps.y}
+        segment={resolvedProps.segment}
       />
       <ReferenceLineImpl {...props} />
     </>

@@ -1,35 +1,15 @@
-// Ported from recharts 3.9.0 test/cartesian/Funnel.animation.spec.tsx.
-//
-// <Funnel> animates on the v3.9 engine: it wraps the trapezoids in AnimatedItems +
-// AnimationController and interpolates each one's geometry from a collapsed center
-// to its settled box (defaultFunnelAnimateItems in src/cartesian/Funnel.tsx).
-// Animation is driven in tests via AnimationControllerProvider +
-// MockControllerAnimationManager.
-//
-// Ported: isAnimationActive=false (settled, byte-identical) + the initial-animation
-// case + the data-array-change and BOTH hide-during-animation cases (crash-safe +
-// restart-on-reappear re-animation)
-// (Tier-B: the exact intermediate easing frames are coupled to
-// the mock manager's progress→t mapping, so each is anchored to behaviour — the
-// animation re-runs, mid-frames differ from the settled state — plus the
-// byte-identical settled final frame).
-//
-// Re-animation mechanism (no React `key`): the chart's `data`/`dataKey` is driven
-// by a signal swapped via an in-tree <button> click (so the re-render runs inside
-// the render root's owner). A fresh trapezoids reference yields a new useAnimationId
-// memo → a NEW JavascriptAnimate subscribes a NEW manager via the context factory.
-// A manager registry (one per animationId) drives the most-recently-created one.
-import { describe, expect, it, vi } from "vitest";
-import { createSignal, flush } from "solid-js";
-import { createSelectorTestCase } from "../helper/createSelectorTestCase";
-import { render, fireEvent } from "@solidjs/testing-library";
-import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
-import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
-import { Funnel, FunnelChart } from "../../src";
+// Ported from recharts 3.11.3 test/cartesian/Funnel.animation.spec.tsx.
+import { createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createAnimatedTestCase } from "../helper/createAnimatedTestCase";
+import { Funnel, FunnelChart, FunnelTrapezoidItem } from "../../src";
+import { assertNotNull } from "../helper/assertNotNull";
 import { PageData } from "../_data";
+import type { MockAnimationManager } from "../animation/mockControllerAnimationManager";
+import { ShapeAnimationProps } from "../../src/util/types";
 
 const smallerData = PageData.slice(0, 2);
-const biggerData = PageData.slice(3, 6);
 
 function getFunnelPaths(container: Element): ReadonlyArray<SVGPathElement> {
   return Array.from(container.querySelectorAll(".recharts-funnel-trapezoid path"));
@@ -39,38 +19,55 @@ function getFunnelPathStrings(container: Element): ReadonlyArray<string | null> 
   return getFunnelPaths(container).map((path) => path.getAttribute("d"));
 }
 
-// Steps the animation through `steps` progress points, asserting the trapezoid
-// paths change each step and differ from the initial frame; returns the frames.
 async function expectAnimatedFunnelPaths(
   container: Element,
-  manager: MockProgressAnimationManager,
-  steps = 5,
+  animationManager: MockAnimationManager,
+  steps: number = 5,
 ): Promise<ReadonlyArray<ReadonlyArray<string | null>>> {
-  let progress = 0.1;
-  await manager.setAnimationProgress(progress);
-  flush();
-  const stepSize = (1 - progress) / steps;
+  assertNotNull(container);
+  let animationProgress = 0.1;
+  await animationManager.setAnimationProgress(animationProgress);
+  const stepSize = (1 - animationProgress) / steps;
+  const initialPaths = getFunnelPathStrings(container);
 
   const pathsDuringAnimation: Array<ReadonlyArray<string | null>> = [];
-  for (progress += stepSize; progress < 1; progress += stepSize) {
-    await manager.setAnimationProgress(progress);
-    flush();
-    pathsDuringAnimation.push(getFunnelPathStrings(container));
+  for (animationProgress += stepSize; animationProgress < 1; animationProgress += stepSize) {
+    await animationManager.setAnimationProgress(animationProgress);
+    const currentPaths = getFunnelPathStrings(container);
+    pathsDuringAnimation.push(currentPaths);
+
+    initialPaths.forEach((initial, index) => {
+      expect(currentPaths[index]).not.toBe(initial);
+    });
   }
 
-  await manager.completeAnimation();
-  flush();
-  pathsDuringAnimation.push(getFunnelPathStrings(container));
+  await animationManager.completeAnimation();
+  const finalPaths = getFunnelPathStrings(container);
+  finalPaths.forEach((final, index) => {
+    expect(final).not.toBe(initialPaths[index]);
+  });
+
+  pathsDuringAnimation.push(finalPaths);
+
   expect(pathsDuringAnimation).toHaveLength(steps);
+
   return pathsDuringAnimation;
 }
 
 describe("Funnel animation", () => {
+  const onAnimationStart = vi.fn();
+  const onAnimationEnd = vi.fn();
+
+  beforeEach(() => {
+    onAnimationStart.mockClear();
+    onAnimationEnd.mockClear();
+  });
+
   describe("with isAnimationActive=false", () => {
-    const renderTestCase = createSelectorTestCase(({ children }) => (
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
       <FunnelChart width={500} height={300}>
         <Funnel data={smallerData} dataKey="uv" isAnimationActive={false} />
-        {children}
+        {props.children}
       </FunnelChart>
     ));
 
@@ -85,157 +82,349 @@ describe("Funnel animation", () => {
   });
 
   describe("initial animation with simple props", () => {
-    const onAnimationStart = vi.fn();
-    const onAnimationEnd = vi.fn();
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <FunnelChart width={500} height={300}>
+        <Funnel
+          data={smallerData}
+          dataKey="uv"
+          isAnimationActive
+          onAnimationStart={onAnimationStart}
+          onAnimationEnd={onAnimationEnd}
+        />
+        {props.children}
+      </FunnelChart>
+    ));
 
     it("should render paths with animation", async () => {
-      const manager = new MockProgressAnimationManager("funnel-anim");
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <FunnelChart width={500} height={300}>
-            <Funnel
-              data={smallerData}
-              dataKey="uv"
-              isAnimationActive
-              onAnimationStart={onAnimationStart}
-              onAnimationEnd={onAnimationEnd}
-            />
-          </FunnelChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
+      const { container, animationManager } = renderTestCase();
+      const paths = await expectAnimatedFunnelPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 134.1499,43.2178L 365.8502,43.2178L 336.8877,111.7822L 163.1125,111.7822L 134.1499,43.2178 Z",
+          "M 163.1124,188.2178L 336.8876,188.2178L 250,256.7822L 250,256.7822L 163.1124,188.2178 Z",
+        ],
+        [
+          "M 63.905,22.4311L 436.0951,22.4311L 389.5713,132.569L 110.4288,132.569L 63.905,22.4311 Z",
+          "M 110.4287,167.4311L 389.5712,167.4311L 250,277.569L 250,277.569L 110.4287,167.4311 Z",
+        ],
+        [
+          "M 26.9792,11.504L 473.0208,11.504L 417.2656,143.4959L 82.7344,143.4959L 26.9792,11.504 Z",
+          "M 82.7344,156.504L 417.2656,156.504L 250,288.4959L 250,288.4959L 82.7344,156.504 Z",
+        ],
+        [
+          "M 9.7676,6.4108L 490.2324,6.4108L 430.1743,148.5892L 69.8257,148.5892L 9.7676,6.4108 Z",
+          "M 69.8257,151.4108L 430.1743,151.4108L 250,293.5892L 250,293.5892L 69.8257,151.4108 Z",
+        ],
+        [
+          "M 5,5L 495,5L 433.75,150L 66.25,150L 5,5 Z",
+          "M 66.25,150L 433.75,150L 250,295L 250,295L 66.25,150 Z",
+        ],
+      ]);
+    });
 
-      // v3.9 engine: the JavascriptAnimation state machine calls onAnimationStart
-      // synchronously in its constructor (on first render), not lazily when the first
-      // frame ticks — matching recharts 3.9.
-      expect(onAnimationStart).toHaveBeenCalledTimes(1);
+    // https://github.com/recharts/recharts/issues/8229
+    it("should update the same trapezoid elements instead of remounting them on every frame", async () => {
+      const { container, animationManager } = renderTestCase();
 
-      // Tier-B (golden-anchored to behaviour + the byte-identical settled frame):
-      // the exact intermediate easing-frame geometry is coupled to the mock
-      // manager's progress→t mapping (a harness detail), so we assert the animation
-      // runs (frames differ from the settled state) and lands on the settled paths.
-      const paths = await expectAnimatedFunnelPaths(container, manager);
-      const settled = [
-        "M 5,5L 495,5L 433.75,150L 66.25,150L 5,5 Z",
-        "M 66.25,150L 433.75,150L 250,295L 250,295L 66.25,150 Z",
-      ];
-      expect(paths).toHaveLength(5);
-      // Final frame is the settled geometry (byte-identical to isAnimationActive=false).
-      expect(paths[paths.length - 1]).toEqual(settled);
-      // A mid-animation frame is not yet settled (trapezoids still growing).
-      expect(paths[0]).not.toEqual(settled);
-      expect(onAnimationEnd).toHaveBeenCalledTimes(1);
+      await animationManager.setAnimationProgress(0.1);
+      const initialPaths = getFunnelPaths(container);
+      expect(initialPaths).toHaveLength(2);
+
+      for (const progress of [0.3, 0.6, 0.9]) {
+        await animationManager.setAnimationProgress(progress);
+        const currentPaths = getFunnelPaths(container);
+        expect(currentPaths).toHaveLength(initialPaths.length);
+        currentPaths.forEach((path, index) => {
+          expect(path).toBe(initialPaths[index]);
+        });
+      }
+
+      await animationManager.completeAnimation();
+      const finalPaths = getFunnelPaths(container);
+      expect(finalPaths).toHaveLength(initialPaths.length);
+      finalPaths.forEach((path, index) => {
+        expect(path).toBe(initialPaths[index]);
+      });
     });
   });
 
-  // NOT ported: "when changing dataKey prop" re-animation. Swapping the `dataKey`
-  // prop trips a STRICT_READ_UNTRACKED inside <Funnel>: the item-tooltip dispatch
-  // hooks read `merged.dataKey` at the component-body top level
-  // (useMouseEnterItemDispatch/useMouseClickItemDispatch in Funnel.tsx), which only
-  // warns when dataKey actually changes. The data-array-change case below proves the
-  // same re-animation mechanism without touching dataKey. (Fixing the dataKey read
-  // is a Funnel-source dispatch-hook refactor outside this cluster.)
+  describe("shape prop", () => {
+    function CustomShape(props: FunnelTrapezoidItem & ShapeAnimationProps) {
+      return (
+        <path
+          class="custom-funnel-shape"
+          data-t={props.animationElapsedTime}
+          data-is-animating={String(props.isAnimating)}
+          data-is-entrance={String(props.isEntrance)}
+        />
+      );
+    }
+
+    const renderShapeTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => (
+      <FunnelChart width={500} height={300}>
+        <Funnel
+          data={smallerData}
+          dataKey="uv"
+          isAnimationActive
+          animationEasing="linear"
+          shape={CustomShape}
+        />
+        {props.children}
+      </FunnelChart>
+    ));
+
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape", async () => {
+      const { container, animationManager } = renderShapeTestCase();
+
+      await animationManager.setAnimationProgress(0.5);
+      const shapeDuringAnimation = container.querySelector(".custom-funnel-shape");
+      assertNotNull(shapeDuringAnimation);
+      expect(shapeDuringAnimation.getAttribute("data-t")).toBe("0.5");
+      expect(shapeDuringAnimation.getAttribute("data-is-animating")).toBe("true");
+      expect(shapeDuringAnimation.getAttribute("data-is-entrance")).toBe("true");
+
+      await animationManager.completeAnimation();
+      const shapeAfterAnimation = container.querySelector(".custom-funnel-shape");
+      assertNotNull(shapeAfterAnimation);
+      expect(shapeAfterAnimation.getAttribute("data-t")).toBe("1");
+      expect(shapeAfterAnimation.getAttribute("data-is-animating")).toBe("false");
+      expect(shapeAfterAnimation.getAttribute("data-is-entrance")).toBe("false");
+    });
+  });
+
+  describe("when changing dataKey prop", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const changeDataKey = () => setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <FunnelChart width={500} height={300}>
+            <Funnel data={smallerData} dataKey={dataKey()} isAnimationActive />
+            {props.children}
+          </FunnelChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => button.click());
+    }
+
+    it("should animate the trapezoid paths", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      const paths = await expectAnimatedFunnelPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 59.9698,5L 440.0301,5L 462.7125,150L 37.2874,150L 59.9698,5 Z",
+          "M 37.2875,150L 462.7126,150L 250.0001,295L 250.0001,295L 37.2875,150 Z",
+        ],
+        [
+          "M 93.3004,5L 406.6996,5L 480.2738,150L 19.7263,150L 93.3004,5 Z",
+          "M 19.7262,150L 480.2737,150L 250,295L 250,295L 19.7262,150 Z",
+        ],
+        [
+          "M 110.8214,5L 389.1787,5L 489.5053,150L 10.4948,150L 110.8214,5 Z",
+          "M 10.4948,150L 489.5052,150L 250,295L 250,295L 10.4948,150 Z",
+        ],
+        [
+          "M 118.9881,5L 381.0119,5L 493.8081,150L 6.1919,150L 118.9881,5 Z",
+          "M 6.1919,150L 493.8081,150L 250,295L 250,295L 6.1919,150 Z",
+        ],
+        [
+          "M 121.2503,5L 378.7497,5L 495,150L 5,150L 121.2503,5 Z",
+          "M 5,150L 495,150L 250,295L 250,295L 5,150 Z",
+        ],
+      ]);
+    });
+  });
+
+  describe("when the Funnel has a key prop to force re-animation", () => {
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const changeDataKey = () => setDataKey((prev) => (prev === "uv" ? "pv" : "uv"));
+      return (
+        <div>
+          <button type="button" onClick={changeDataKey}>
+            Change dataKey
+          </button>
+          <FunnelChart width={500} height={300}>
+            <Show when={dataKey()} keyed>
+              {(keyeddataKey) => (
+                <Funnel data={smallerData} dataKey={keyeddataKey} isAnimationActive />
+              )}
+            </Show>
+            {props.children}
+          </FunnelChart>
+        </div>
+      );
+    };
+
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
+
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => button.click());
+    }
+
+    it("should re-run the initial animation from the beginning", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      const paths = await expectAnimatedFunnelPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 189.1197,43.2178L 310.8803,43.2178L 365.8502,111.7822L 134.1498,111.7822L 189.1197,43.2178 Z",
+          "M 134.1499,188.2178L 365.8502,188.2178L 250.0001,256.7822L 250.0001,256.7822L 134.1499,188.2178 Z",
+        ],
+        [
+          "M 152.2054,22.4311L 347.7947,22.4311L 436.0951,132.569L 63.905,132.569L 152.2054,22.4311 Z",
+          "M 63.905,167.4311L 436.0951,167.4311L 250.0001,277.569L 250.0001,277.569L 63.905,167.4311 Z",
+        ],
+        [
+          "M 132.8005,11.504L 367.1994,11.504L 473.0208,143.4959L 26.9791,143.4959L 132.8005,11.504 Z",
+          "M 26.9792,156.504L 473.0208,156.504L 250,288.4959L 250,288.4959L 26.9792,156.504 Z",
+        ],
+        [
+          "M 123.7557,6.4108L 376.2443,6.4108L 490.2324,148.5892L 9.7676,148.5892L 123.7557,6.4108 Z",
+          "M 9.7676,151.4108L 490.2324,151.4108L 250,293.5892L 250,293.5892L 9.7676,151.4108 Z",
+        ],
+        [
+          "M 121.2503,5L 378.7497,5L 495,150L 5,150L 121.2503,5 Z",
+          "M 5,150L 495,150L 250,295L 250,295L 5,150 Z",
+        ],
+      ]);
+    });
+  });
 
   describe("tests that change data array", () => {
-    it("should animate from 2 to 3 trapezoids", async () => {
-      const manager = new MockProgressAnimationManager("funnel-anim");
-      const [data, setData] = createSignal<ReadonlyArray<(typeof PageData)[number]>>(smallerData);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <button
-            type="button"
-            data-testid="swap"
-            onClick={() => setData((prev) => (prev === smallerData ? biggerData : smallerData))}
-          />
+    const data1 = smallerData;
+    const data2 = PageData.slice(3, 6);
+
+    const MyTestCase = (props: { children: JSX.Element }) => {
+      const [data, setData] = createSignal(data1);
+      const changeData = () => setData((prevData) => (prevData === data1 ? data2 : data1));
+      return (
+        <div>
+          <button type="button" onClick={changeData}>
+            Change data
+          </button>
           <FunnelChart width={500} height={300}>
             <Funnel data={data()} dataKey="uv" isAnimationActive />
+            {props.children}
           </FunnelChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      await manager.completeAnimation();
-      flush();
-      expect(getFunnelPaths(container)).toHaveLength(2);
+        </div>
+      );
+    };
 
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="swap"]');
-      if (button == null) {
-        throw new Error("Missing swap button");
-      }
-      fireEvent.click(button);
-      flush();
+    const renderTestCase = createAnimatedTestCase(MyTestCase);
 
-      // Swapping the data reference yields a new animationId → the keyed Show remounts
-      // the driver → the SAME manager's factory starts a fresh animation handle.
-      const frames = await expectAnimatedFunnelPaths(container, manager);
-      const settled = frames[frames.length - 1];
-      // Now 3 trapezoids, all animated to their settled geometry.
-      expect(settled).toHaveLength(3);
-      expect(frames[0]).not.toEqual(settled);
-      expect(getFunnelPaths(container)).toHaveLength(3);
+    async function prime(container: HTMLElement, animationManager: MockAnimationManager) {
+      await animationManager.completeAnimation();
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => button.click());
+    }
+
+    it("should animate from 2 to 3 trapezoids", async () => {
+      const { container, animationManager } = renderTestCase();
+      await prime(container, animationManager);
+      expect(await expectAnimatedFunnelPaths(container, animationManager)).toEqual([
+        [
+          "M 37.5047,5L 462.4953,5L 462.7126,127.1452L 37.2874,127.1452L 37.5047,5 Z",
+          "M 37.2875,127.1452L 462.7126,127.1452L 328.7615,249.2904L 171.2387,249.2904L 37.2875,127.1452 Z",
+          "M 171.2386,223.8119L 328.7614,223.8119L 250,269.5215L 250,269.5215L 171.2386,223.8119 Z",
+        ],
+        [
+          "M 57.2137,5L 442.7863,5L 480.2738,113.2874L 19.7263,113.2874L 57.2137,5 Z",
+          "M 19.7262,113.2874L 480.2737,113.2874L 376.5178,221.5748L 123.4821,221.5748L 19.7262,113.2874 Z",
+          "M 123.4822,209.954L 376.5179,209.954L 250.0001,283.3793L 250.0001,283.3793L 123.4822,209.954 Z",
+        ],
+        [
+          "M 67.5742,5L 432.4258,5L 489.5052,106.0027L 10.4948,106.0027L 67.5742,5 Z",
+          "M 10.4948,106.0027L 489.5052,106.0027L 401.6221,207.0054L 98.378,207.0054L 10.4948,106.0027 Z",
+          "M 98.3779,202.6694L 401.622,202.6694L 250,290.664L 250,290.664L 98.3779,202.6694 Z",
+        ],
+        [
+          "M 72.4033,5L 427.5966,5L 493.8081,102.6072L 6.1918,102.6072L 72.4033,5 Z",
+          "M 6.1919,102.6072L 493.8081,102.6072L 413.3235,200.2144L 86.6765,200.2144L 6.1919,102.6072 Z",
+          "M 86.6765,199.2739L 413.3234,199.2739L 250,294.0595L 250,294.0595L 86.6765,199.2739 Z",
+        ],
+        [
+          "M 73.741,5L 426.259,5L 495,101.6667L 5,101.6667L 73.741,5 Z",
+          "M 5,101.6667L 495,101.6667L 416.5647,198.3333L 83.4353,198.3333L 5,101.6667 Z",
+          "M 83.4353,198.3333L 416.5647,198.3333L 250,295L 250,295L 83.4353,198.3333 Z",
+        ],
+      ]);
     });
   });
 
   describe("when the funnel element hides during the animation", () => {
-    it("should not crash when the funnel hides during the animation", async () => {
-      const manager = new MockProgressAnimationManager("funnel-anim-hide");
-      const [visible, setVisible] = createSignal(true);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <button type="button" data-testid="toggle" onClick={() => setVisible((p) => !p)} />
+    const renderTestCase = createAnimatedTestCase((props: { children: JSX.Element }) => {
+      const [isVisible, setIsVisible] = createSignal(true);
+      const toggleVisibility = () => setIsVisible((prev) => !prev);
+      return (
+        <div>
+          <button type="button" onClick={toggleVisibility}>
+            Toggle visibility
+          </button>
           <FunnelChart width={500} height={300}>
-            <Funnel data={smallerData} dataKey="uv" isAnimationActive hide={!visible()} />
+            <Funnel data={smallerData} dataKey="uv" isAnimationActive hide={!isVisible()} />
+            {props.children}
           </FunnelChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      await manager.setAnimationProgress(0.3);
-      flush();
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="toggle"]');
-      if (button == null) {
-        throw new Error("Missing toggle button");
-      }
-      fireEvent.click(button);
-      flush();
-      // Hidden mid-animation: no trapezoids render and no diagnostic fires.
+        </div>
+      );
+    });
+
+    it("should not crash when the funnel hides during the animation", async () => {
+      const { container, animationManager } = renderTestCase();
+      await animationManager.setAnimationProgress(0.3);
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => button.click());
       expect(getFunnelPaths(container)).toHaveLength(0);
     });
 
     it("should restart the animation from the beginning when the funnel appears again", async () => {
-      const manager = new MockProgressAnimationManager("funnel-anim-hide");
-      const [visible, setVisible] = createSignal(true);
-      const { container } = render(() => (
-        <AnimationControllerProvider value={manager.factory}>
-          <button type="button" data-testid="toggle" onClick={() => setVisible((p) => !p)} />
-          <FunnelChart width={500} height={300}>
-            <Funnel data={smallerData} dataKey="uv" isAnimationActive hide={!visible()} />
-          </FunnelChart>
-        </AnimationControllerProvider>
-      ));
-      flush();
-      await manager.setAnimationProgress(0.3);
-      flush();
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="toggle"]');
-      if (button == null) {
-        throw new Error("Missing toggle button");
-      }
-      // Hide mid-animation, then show again → a fresh trapezoids reference yields a
-      // new animationId, so the SAME manager's factory re-subscribes and re-runs.
-      fireEvent.click(button);
-      flush();
+      const { container, animationManager } = renderTestCase();
+      await animationManager.setAnimationProgress(0.3);
+      const button = container.querySelector("button");
+      assertNotNull(button);
+      act(() => button.click());
       expect(getFunnelPaths(container)).toHaveLength(0);
-      fireEvent.click(button);
-      flush();
-
-      // Tier-B (behaviour + byte-identical settled frame): the re-shown funnel
-      // animates again from a collapsed state to its settled geometry.
-      const frames = await expectAnimatedFunnelPaths(container, manager);
-      const settled = [
-        "M 5,5L 495,5L 433.75,150L 66.25,150L 5,5 Z",
-        "M 66.25,150L 433.75,150L 250,295L 250,295L 66.25,150 Z",
-      ];
-      expect(frames).toHaveLength(5);
-      expect(frames[frames.length - 1]).toEqual(settled);
-      expect(frames[0]).not.toEqual(settled);
+      act(() => button.click());
+      const paths = await expectAnimatedFunnelPaths(container, animationManager);
+      expect(paths).toEqual([
+        [
+          "M 134.1499,43.2178L 365.8502,43.2178L 336.8877,111.7822L 163.1125,111.7822L 134.1499,43.2178 Z",
+          "M 163.1124,188.2178L 336.8876,188.2178L 250,256.7822L 250,256.7822L 163.1124,188.2178 Z",
+        ],
+        [
+          "M 63.905,22.4311L 436.0951,22.4311L 389.5713,132.569L 110.4288,132.569L 63.905,22.4311 Z",
+          "M 110.4287,167.4311L 389.5712,167.4311L 250,277.569L 250,277.569L 110.4287,167.4311 Z",
+        ],
+        [
+          "M 26.9792,11.504L 473.0208,11.504L 417.2656,143.4959L 82.7344,143.4959L 26.9792,11.504 Z",
+          "M 82.7344,156.504L 417.2656,156.504L 250,288.4959L 250,288.4959L 82.7344,156.504 Z",
+        ],
+        [
+          "M 9.7676,6.4108L 490.2324,6.4108L 430.1743,148.5892L 69.8257,148.5892L 9.7676,6.4108 Z",
+          "M 69.8257,151.4108L 430.1743,151.4108L 250,293.5892L 250,293.5892L 69.8257,151.4108 Z",
+        ],
+        [
+          "M 5,5L 495,5L 433.75,150L 66.25,150L 5,5 Z",
+          "M 66.25,150L 433.75,150L 250,295L 250,295L 66.25,150 Z",
+        ],
+      ]);
     });
   });
 });
