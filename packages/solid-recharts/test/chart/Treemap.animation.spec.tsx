@@ -23,7 +23,7 @@ describe("Treemap animation", () => {
     layers.forEach((l) => {
       const style = l.getAttribute("style") ?? "";
       // Settled at the identity transform, no transition.
-      expect(style).toContain("translate(0px, 0px)");
+      expect(style).toContain("translate(0px)");
       expect(style).not.toContain("transition");
     });
     // Geometry is unaffected by the animation wrapper.

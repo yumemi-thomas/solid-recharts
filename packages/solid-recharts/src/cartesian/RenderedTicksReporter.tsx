@@ -11,7 +11,6 @@ import type { JSX } from "@solidjs/web";
 import { useAppStore } from "../state/hooks";
 import type { AxisId } from "../state/cartesianAxisSlice";
 import type { CartesianTickItem, TickItem } from "../util/types";
-import { unregisterCleanup } from "../state/unregisterOnCleanup";
 
 // recharts compares the reported ticks with es-toolkit `isEqual` (deep): the four tick
 // fields are flat, except that a time-scale tick value may be a Date, compared by time.
@@ -76,10 +75,9 @@ export function RenderedTicksReporter(props: {
   // unmount (src/cartesian/CartesianAxis.tsx:348-360, commit ccdd02a #7565).
   createEffect(
     () => ({ axisType: props.axisType, axisId: props.axisId }),
-    (axis) =>
-      unregisterCleanup(() => {
-        store?.actions.renderedTicks.removeRenderedTicks(axis);
-      }),
+    (axis) => () => {
+      store?.actions.renderedTicks.removeRenderedTicks(axis);
+    },
   );
 
   return null;

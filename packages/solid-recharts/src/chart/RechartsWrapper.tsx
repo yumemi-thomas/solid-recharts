@@ -121,7 +121,6 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
     }
     setMeasuredWidth(roundedWidth);
     setMeasuredHeight(roundedHeight);
-    flush();
   };
 
   const measureOnce = (el: HTMLDivElement): void => {
@@ -142,6 +141,7 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
       }
       const { width: nextWidth, height: nextHeight } = entry.contentRect;
       setContainerSize(nextWidth, nextHeight);
+      flush();
     });
     resizeObserver.observe(el);
   };

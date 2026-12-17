@@ -27,9 +27,16 @@ describe("toOpaqueArray", () => {
     expect(opaque).toHaveLength(2);
   });
 
-  it("keeps the identity of an array that is already frozen", () => {
+  it("keeps the identity of an array that is already opaque", () => {
+    const opaque = toOpaqueArray([{ x: 1 }]);
+    expect(toOpaqueArray(opaque)).toBe(opaque);
+  });
+
+  it("copies a frozen array: the store would still wrap it", () => {
     const frozen = Object.freeze([{ x: 1 }]);
-    expect(toOpaqueArray(frozen)).toBe(frozen);
+    const opaque = toOpaqueArray(frozen);
+    expect(opaque).not.toBe(frozen);
+    expect(toOpaqueArray(opaque)).toBe(opaque);
   });
 
   it("keeps the rows themselves (no deep copy)", () => {

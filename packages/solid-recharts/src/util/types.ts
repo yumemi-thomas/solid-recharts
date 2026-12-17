@@ -464,20 +464,19 @@ export type TypedDataKey<
   ? string | number | DataKeyFunction<DataPointType, DataValueType>
   : string extends keyof DataPointType
     ? string | number | DataKeyFunction<DataPointType, DataValueType>
-    :
-        | {
-            [K in keyof DataPointType]: DataPointType[K] extends DataValueType
-              ? K extends string | number
-                ? K
-                : never
-              : never;
-          }[keyof DataPointType]
-        | (DataPointType extends ReadonlyArray<infer E>
-            ? E extends DataValueType
-              ? `${number}`
+    : | {
+          [K in keyof DataPointType]: DataPointType[K] extends DataValueType
+            ? K extends string | number
+              ? K
               : never
-            : never)
-        | DataKeyFunction<DataPointType, DataValueType>;
+            : never;
+        }[keyof DataPointType]
+      | (DataPointType extends ReadonlyArray<infer E>
+          ? E extends DataValueType
+            ? `${number}`
+            : never
+          : never)
+      | DataKeyFunction<DataPointType, DataValueType>;
 
 export type DataKey<DataPointType = unknown, DataValueType = unknown> = TypedDataKey<
   DataPointType,

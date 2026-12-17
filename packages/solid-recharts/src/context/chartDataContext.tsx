@@ -10,7 +10,6 @@ import type { JSX } from "@solidjs/web";
 import { ChartData } from "../state/chartDataSlice";
 import { trackData } from "../state/opaque";
 import { useAppSelector, useAppStore } from "../state/hooks";
-import { unregisterCleanup } from "../state/unregisterOnCleanup";
 import { RechartsRootState } from "../state/store";
 import { useIsPanorama } from "./PanoramaContext";
 
@@ -33,9 +32,9 @@ export const ChartDataContextProvider = (props: {
         return undefined;
       }
       store?.actions.chartData.setChartData(chartData);
-      return unregisterCleanup(() => {
+      return () => {
         store?.actions.chartData.setChartData(undefined);
-      });
+      };
     },
   );
 
@@ -49,9 +48,9 @@ export const SetComputedData = (props: { computedData: unknown }): JSX.Element =
     () => props.computedData,
     (computedData) => {
       store?.actions.chartData.setComputedData(computedData);
-      return unregisterCleanup(() => {
+      return () => {
         store?.actions.chartData.setChartData(undefined);
-      });
+      };
     },
   );
 

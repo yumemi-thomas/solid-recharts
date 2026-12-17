@@ -114,7 +114,7 @@ function readElementOffset(node: HTMLElement): ElementOffset {
 export function useElementOffset(
   extraDependencies: ReadonlyArray<unknown> = [],
 ): [Accessor<ElementOffset>, SetElementOffset] {
-  void extraDependencies; // parity with the recharts signature; no effect in the Solid port (see module note)
+  extraDependencies; // parity with the recharts signature; no effect in the Solid port (see module note)
 
   const initialOffset: ElementOffset = { height: 0, left: 0, top: 0, width: 0 };
   const [lastBoundingBox, setLastBoundingBox] = createSignal<ElementOffset>(initialOffset);

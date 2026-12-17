@@ -18,7 +18,7 @@
     "d3-shape": "^3.2.0"
   },
   "devDependencies": {
-    "@solidjs/diagnostics": "2.0.0-rc.19",
+    "@solidjs/diagnostics": "^2.0.5",
     "@solidjs/testing-library": "^1.0.0-rc.2",
     "@types/d3-scale": "^4.0.9",
     "@types/d3-shape": "^3.2.0",
@@ -26,7 +26,7 @@
     "vitest-axe": "^0.1.0"
   },
   "peerDependencies": {
-    "@solidjs/web": "^2.0.0-rc.19",
-    "solid-js": "^2.0.0-rc.19"
+    "@solidjs/web": "^2.0.0",
+    "solid-js": "^2.0.0"
   }
 }

@@ -7,8 +7,8 @@
 // apply phase adds-or-replaces — this shape is what keeps the reactive reads out
 // of the apply body, avoiding STRICT_READ_UNTRACKED), reference-based add/replace
 // tracking through a `let prev`, and an `unregisterOnCleanup` removal (which runs
-// the store write owner-free via `runWithOwner(null)`, avoiding
-// SIGNAL_WRITE_IN_OWNED_SCOPE on subtree disposal).
+// the store write from a cleanup returned by `onSettled`, avoiding
+// REACTIVE_WRITE_IN_OWNED_SCOPE on subtree disposal).
 //
 // This module owns that shell so every caller states only what genuinely varies:
 // how to compute its settings, and the three store actions. Both Solid
