@@ -6,6 +6,7 @@
 // (no React ref), so the trailing `expect.any(Object)` ref is dropped.
 // The number of calls is not compared: it counts React renders.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "@solidjs/testing-library";
 import type { Mock } from "vitest";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
 import { PageData } from "../../_data";
@@ -171,5 +172,41 @@ describe("Tooltip.content", () => {
       useTranslate3d: false,
       wrapperStyle: {},
     });
+  });
+});
+
+it("forwards the supplied class names to the default tooltip and its label", () => {
+  const { container } = render(() => (
+    <AreaChart {...commonChartProps} data={PageData}>
+      <Area dataKey="uv" isAnimationActive={false} />
+      <Tooltip defaultIndex={0} wrapperClass="outer" labelClass="heading" />
+    </AreaChart>
+  ));
+  expect(container.querySelector(".recharts-default-tooltip")).toHaveClass("outer");
+  expect(container.querySelector(".recharts-tooltip-label")).toHaveClass("heading");
+});
+
+it("passes explicitly configured tooltip options to custom content", () => {
+  const portal = document.createElement("div");
+  const spy: Mock<(props: TooltipContentProps) => null> = vi.fn(() => null);
+  render(() => (
+    <AreaChart {...commonChartProps} data={PageData}>
+      <Area dataKey="uv" isAnimationActive={false} />
+      <Tooltip
+        defaultIndex={0}
+        shared
+        portal={portal}
+        wrapperClass="outer"
+        labelClass="heading"
+        content={spy}
+      />
+    </AreaChart>
+  ));
+  expect(spy.mock.lastCall?.[0]).toMatchObject({
+    defaultIndex: 0,
+    shared: true,
+    portal,
+    wrapperClass: "outer",
+    labelClass: "heading",
   });
 });

@@ -51,6 +51,8 @@ import {
   LineChart,
   Pie,
   PieChart,
+  RadialBar,
+  RadialBarChart,
   Sankey,
   Scatter,
   ScatterChart,
@@ -449,4 +451,71 @@ describe(`one changed label on an axis that shows ${LARGE} ticks`, () => {
     );
     assertBudgetFile(artifact, budgets);
   });
+});
+
+describe("moving between active shapes on large charts", () => {
+  const data = makeData(LARGE, 0);
+  it.each(["radial-bar-chart", "bar-chart"])(
+    "%s updates the previous and next shape",
+    async (kind) => {
+      mockGetBoundingClientRect({ width: 400, height: 400 });
+      const radial = kind === "radial-bar-chart";
+      const { container } = render(() =>
+        radial ? (
+          <RadialBarChart width={400} height={400} data={data} innerRadius={10} outerRadius={180}>
+            <Tooltip />
+            <RadialBar dataKey="uv" isAnimationActive={false} activeShape={{ fill: "red" }} />
+          </RadialBarChart>
+        ) : (
+          <BarChart width={400} height={400} data={data}>
+            <XAxis dataKey="name" />
+            <YAxis />
+            <Tooltip />
+            <Bar dataKey="uv" isAnimationActive={false} background />
+          </BarChart>
+        ),
+      );
+      flush();
+      const wrapper = container.querySelector(".recharts-wrapper");
+      if (wrapper == null) throw new Error("chart wrapper not rendered");
+      const selector = radial
+        ? ".recharts-active-shape path"
+        : ".recharts-active-bar .recharts-bar-background-rectangle";
+      hover(wrapper, FIRST_POINT_X);
+      const first = container.querySelector(selector);
+      expect(first).toBeInTheDocument();
+      const { artifact } = await captureArtifact(() => hover(wrapper, SECOND_POINT_X), {
+        scenario: radial
+          ? "radial-bar-chart/mouse-move-large"
+          : "bar-chart/mouse-move-large-background",
+      });
+      expect(container.querySelectorAll(selector)).toHaveLength(1);
+      expect(container.querySelector(selector)).not.toBe(first);
+      assertBudgetFile(artifact, budgets);
+    },
+  );
+});
+
+it("line-chart/resize stays within its budget", async () => {
+  mockGetBoundingClientRect({ width: 400, height: 400 });
+  const data = makeData(100, 0);
+  const [width, setWidth] = createSignal(400);
+  const { container } = render(() => (
+    <LineChart width={width()} height={400} data={data}>
+      <XAxis dataKey="name" />
+      <YAxis />
+      <Tooltip />
+      <Line dataKey="uv" dot={false} isAnimationActive={false} />
+    </LineChart>
+  ));
+  flush();
+  const { artifact } = await captureArtifact(
+    () => {
+      setWidth(600);
+      flush();
+    },
+    { scenario: "line-chart/resize" },
+  );
+  expect(container.querySelector(".recharts-surface")).toHaveAttribute("width", "600");
+  assertBudgetFile(artifact, budgets);
 });

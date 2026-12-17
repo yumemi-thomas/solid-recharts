@@ -476,6 +476,10 @@ function BarBackground(props: {
   barProps: Omit<BarProps, "data" | "dataKey">;
 }): JSX.Element {
   const activeIndex = useAppSelector(selectActiveTooltipIndex);
+  const selected = createProjection<Record<string, boolean>>(() => {
+    const index = activeIndex();
+    return index == null ? {} : { [index]: true };
+  }, {});
   const backgroundProps = createMemo(
     () => svgPropertiesNoEventsFromUnknownKeepCase(props.background) ?? {},
   );
@@ -538,7 +542,7 @@ function BarBackground(props: {
         {(barRectangleProps) => (
           <BarRectangle
             {...barRectangleProps}
-            isActive={String(barRectangleProps.originalDataIndex) === activeIndex()}
+            isActive={selected[barRectangleProps.originalDataIndex] === true}
           />
         )}
       </For>

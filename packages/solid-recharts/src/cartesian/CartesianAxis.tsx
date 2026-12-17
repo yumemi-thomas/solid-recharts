@@ -352,33 +352,38 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
     return { x: props.x, y: props.y, width: props.width, height: props.height };
   };
 
-  const finalTicks = createMemo(
-    () =>
-      getTicks(
-        {
-          angle: props.angle,
-          interval: props.interval,
-          minTickGap: props.minTickGap,
-          orientation: props.orientation,
-          tick: props.tick,
-          tickFormatter: props.tickFormatter,
-          ticks: props.ticks ?? noTicks,
-          unit: isNullish(props.unit) ? undefined : String(props.unit),
-          viewBox: viewBox(),
-        },
-        font().fontSize,
-        font().letterSpacing,
-      ),
-    // Measuring the font computes the ticks again, mostly to the same ticks: keep the array then.
-    { equals: shallowEqualItems },
-  );
+  const eventHandlers = createMemo(() => pickEventHandlers(props));
+  // A custom tick or event handler can distinguish two equal entries by identity.
+  const exposesEntry = () =>
+    typeof props.tick === "function" || Object.keys(eventHandlers()).length > 0;
+  const finalTicks = createMemo<ReadonlyArray<CartesianTickItem>>((previous) => {
+    const ticks = getTicks(
+      {
+        angle: props.angle,
+        interval: props.interval,
+        minTickGap: props.minTickGap,
+        orientation: props.orientation,
+        tick: props.tick,
+        tickFormatter: props.tickFormatter,
+        ticks: props.ticks ?? noTicks,
+        unit: isNullish(props.unit) ? undefined : String(props.unit),
+        viewBox: viewBox(),
+      },
+      font().fontSize,
+      font().letterSpacing,
+    );
+    return exposesEntry() === false && previous != null && shallowEqualItems(previous, ticks)
+      ? previous
+      : ticks;
+  });
 
   const tickWidth = createMemo(() => props.width);
   const tickHeight = createMemo(() => props.height);
   const visibleCount = createMemo(() => finalTicks().length);
   // A tick that did not move keeps its object, so that only the ticks that changed render again.
-  const positionedTicks = createMemo<ReadonlyArray<PositionedTick>>((previous) =>
-    finalTicks().map((entry, i) => {
+  const positionedTicks = createMemo<ReadonlyArray<PositionedTick>>((previous) => {
+    const compareByIdentity = exposesEntry();
+    return finalTicks().map((entry, i) => {
       const current = {
         entry,
         ...getTickLineCoord(
@@ -395,13 +400,13 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
       };
       const prev = previous?.[i];
       return prev != null &&
-        shallowEqual(entry, prev.entry) &&
+        (compareByIdentity ? entry === prev.entry : shallowEqual(entry, prev.entry)) &&
         shallowEqual(current.tick, prev.tick) &&
         shallowEqual(current.line, prev.line)
         ? prev
         : current;
-    }),
-  );
+    });
+  });
 
   const textAnchor = (): TextAnchor =>
     isValidTextAnchor(props.textAnchor)
@@ -451,9 +456,6 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
       class: `${axisClass} recharts-cartesian-axis-tick-value`,
     };
   };
-
-  // One memo for all ticks: reading the handlers also tracks them.
-  const eventHandlers = createMemo(() => pickEventHandlers(props));
 
   const isVisible = createMemo(() => !props.hide && props.width > 0 && props.height > 0);
 

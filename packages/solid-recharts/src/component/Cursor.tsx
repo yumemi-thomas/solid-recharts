@@ -99,7 +99,7 @@ const legacyCursorStyle: ColorStyles2D = {
 
 type CursorShape =
   | { kind: "rect"; rect: RectanglePosition }
-  | { kind: "curve"; points: ReadonlyArray<Coordinate> }
+  | { kind: "curve"; points: ReadonlyArray<Coordinate> | undefined }
   | { kind: "cross"; coordinate: Coordinate }
   | {
       kind: "sector";
@@ -160,10 +160,9 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
       };
     }
     const points = getCursorPoints(props.layout, coordinate, props.offset);
-    if (!Array.isArray(points)) {
-      return null;
-    }
-    return { kind: "curve", points };
+    // A polar chart can receive a cartesian coordinate through sync. Custom cursors
+    // still receive the payload and index even when the default curve has no points.
+    return { kind: "curve", points: Array.isArray(points) ? points : undefined };
   });
 
   // One accessor per shape kind so each <Show> child reads it INSIDE the returned JSX

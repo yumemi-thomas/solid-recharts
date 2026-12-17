@@ -22,6 +22,7 @@ import {
   Radar,
   RadarChart,
   Treemap,
+  Tooltip,
 } from "../src";
 
 const tree = [
@@ -269,4 +270,34 @@ describe("parity with recharts 3.11.3", () => {
       }),
     );
   });
+});
+
+it("preserves the original Date label of a time axis for tooltip content and formatters", () => {
+  const start = new Date("2019-07-04T00:00:00Z");
+  const end = new Date("2019-07-05T00:00:00Z");
+  const data = [
+    { x: start, y: 15 },
+    { x: end, y: 22 },
+  ];
+  const [custom, setCustom] = createSignal(true);
+  const labelFormatter = vi.fn((label: unknown) =>
+    label instanceof Date ? label.toISOString() : "missing",
+  );
+  const { container } = render(() => (
+    <LineChart width={400} height={300} data={data}>
+      <XAxis dataKey="x" domain={[start.getTime(), end.getTime()]} scale="time" type="number" />
+      <Line dataKey="y" isAnimationActive={false} />
+      <Tooltip
+        defaultIndex={0}
+        labelFormatter={labelFormatter}
+        content={custom() ? (p) => <span class="custom">{String(p.label)}</span> : undefined}
+      />
+    </LineChart>
+  ));
+  flush();
+  expect.soft(container.querySelector(".custom")).toHaveTextContent(String(start));
+  setCustom(false);
+  flush();
+  expect(container.querySelector(".recharts-tooltip-label")).toHaveTextContent(start.toISOString());
+  expect(labelFormatter.mock.lastCall?.[0]).toBe(start);
 });

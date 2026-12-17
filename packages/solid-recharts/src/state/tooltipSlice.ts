@@ -85,7 +85,7 @@ export type TooltipInteractionState = {
 };
 
 export type TooltipSyncState = TooltipInteractionState & {
-  label: string | undefined;
+  label: string | Date | undefined;
   sourceViewBox: CartesianViewBoxRequired | undefined;
 };
 

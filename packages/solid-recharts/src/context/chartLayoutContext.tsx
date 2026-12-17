@@ -50,12 +50,14 @@ export function cartesianViewBoxToTrapezoid(
 export const useViewBox = (): Accessor<CartesianViewBoxRequired | undefined> => {
   const panorama = useIsPanorama();
   const rootViewBox = useAppSelector(selectChartViewBox);
+  // Only a Brush panorama uses the brush dimensions and padding.
+  if (panorama === false) return rootViewBox;
   const brushDimensions = useAppSelector(selectBrushDimensions);
   const brushSettings = useAppSelector(selectBrushSettings);
   return () => {
     const padding = brushSettings()?.padding;
     const dims = brushDimensions();
-    if (!panorama || !dims || !padding) {
+    if (dims == null || padding == null) {
       return rootViewBox();
     }
     return {

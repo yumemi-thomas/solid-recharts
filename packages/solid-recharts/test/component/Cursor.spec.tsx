@@ -4,9 +4,10 @@
 // pass `zIndex={0}` to opt out of the default z-index portal (exactly as the
 // reference spec does — no portal targets exist outside a real chart surface).
 // A custom cursor is a function here, because Solid cannot clone an element.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createEffect, createSignal, flush } from "solid-js";
-import { render, screen } from "@solidjs/testing-library";
+import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
+import { fireEvent, render, screen } from "@solidjs/testing-library";
 import {
   Cursor,
   CursorInternal,
@@ -14,7 +15,7 @@ import {
   type CursorProps,
   type CustomCursorProps,
 } from "../../src/component/Cursor";
-import { Line, LineChart, Tooltip } from "../../src";
+import { Line, LineChart, Radar, RadarChart, Tooltip } from "../../src";
 import { DefaultZIndexes } from "../../src/zIndex/DefaultZIndexes";
 import { PageData } from "../_data";
 import { showTooltip } from "./Tooltip/tooltipTestHelpers";
@@ -258,4 +259,34 @@ describe("Cursor", () => {
       expect(portal.querySelector(".recharts-tooltip-cursor")).not.toBeNull();
     });
   });
+});
+
+it("renders a custom polar cursor for a synced cartesian coordinate without line points", () => {
+  const data = [{ y: 3 }, { y: 7 }, { y: 9 }];
+  mockGetBoundingClientRect({ width: 400, height: 300 });
+  const { container } = render(() => (
+    <>
+      <RadarChart width={400} height={300} data={data} syncId="cursor">
+        <Radar dataKey="y" isAnimationActive={false} />
+        <Tooltip
+          cursor={(p) => (
+            <text class="synced">
+              {String(p.payloadIndex)}-{String(p.points?.length)}
+            </text>
+          )}
+        />
+      </RadarChart>
+      <LineChart width={400} height={300} data={data} syncId="cursor">
+        <Line dataKey="y" isAnimationActive={false} />
+        <Tooltip />
+      </LineChart>
+    </>
+  ));
+  const source = container.querySelectorAll(".recharts-wrapper")[1];
+  assertNotNull(source);
+  fireEvent.mouseMove(source, { clientX: 190, clientY: 140 });
+  vi.runOnlyPendingTimers();
+  flush();
+  expect(container.querySelector(".recharts-tooltip-wrapper")).toHaveTextContent("y : 7");
+  expect(container.querySelector(".synced")).toHaveTextContent("1-undefined");
 });

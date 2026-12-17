@@ -115,12 +115,12 @@ function useTooltipSyncEventsListener(
     box: viewBox(),
   });
 
-  createEffect(listenerInputs, (subscribedInputs) => {
-    const { mySyncId, myEventEmitter } = subscribedInputs;
-    if (mySyncId == null) {
-      // Not synchronised with any other chart — nothing to listen for.
-      return;
-    }
+  // A chart outside a sync group has no listener and needs no tooltip ticks.
+  const subscriptionInputs = () =>
+    selectSyncId(store.state) == null ? undefined : listenerInputs();
+  createEffect(subscriptionInputs, (subscribedInputs) => {
+    if (subscribedInputs == null) return;
+    const { myEventEmitter } = subscribedInputs;
 
     const listener = (incomingSyncId: SyncId, payload: TooltipSyncState, emitter: symbol): void => {
       if (myEventEmitter === emitter) {
@@ -383,8 +383,9 @@ export function useTooltipChartSynchronisation(
       // Build the *plain* (snapshotted) payload in the COMPUTE phase, where store
       // reads track and STRICT_READ_UNTRACKED doesn't apply. The apply phase then
       // only emits — it never reads store proxies (which would warn).
-      const eventEmitterSymbol = selectEventEmitter(store.state);
       const syncId = selectSyncId(store.state);
+      if (syncId == null) return undefined;
+      const eventEmitterSymbol = selectEventEmitter(store.state);
       const tooltipState = store.state.tooltip.syncInteraction;
       // sourceViewBox (not `active`) flags that we're currently RECEIVING sync.
       const isReceivingSynchronisation = tooltipState.sourceViewBox != null;
@@ -418,13 +419,21 @@ export function useTooltipChartSynchronisation(
         defaultIndexSources,
       };
     },
-    ({ eventEmitterSymbol, syncId, isReceivingSynchronisation, payload, defaultIndexSources }) => {
-      if (syncId !== lastSyncId) {
+    (current) => {
+      if (current?.syncId !== lastSyncId) {
         // Charts of another syncId have not seen the last event.
         deactivateElsewhere();
-        lastSyncId = syncId;
+        lastSyncId = current?.syncId;
         lastEmitted = undefined;
       }
+      if (current == null) return;
+      const {
+        eventEmitterSymbol,
+        syncId,
+        isReceivingSynchronisation,
+        payload,
+        defaultIndexSources,
+      } = current;
       if (isReceivingSynchronisation) {
         // Receiving sync — don't echo events back out. The other chart has replaced the tooltip
         // that this one sent, so once receiving ends the same tooltip is news again.
@@ -432,10 +441,6 @@ export function useTooltipChartSynchronisation(
           activeElsewhere = undefined;
           lastEmitted = undefined;
         }
-        return;
-      }
-      if (syncId == null) {
-        // Not synchronised.
         return;
       }
       if (eventEmitterSymbol == null) {

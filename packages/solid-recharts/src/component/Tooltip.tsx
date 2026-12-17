@@ -26,6 +26,7 @@ import { useAccessibilityLayer } from "../context/accessibilityContext";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { useElementSize } from "../util/useElementSize";
 import { useTooltipPortal } from "../context/tooltipPortalContext";
+import type { ActiveLabel } from "../synchronisation/types";
 import { TooltipTrigger } from "../chart/types";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { TooltipIndex, TooltipPayload, TooltipPayloadEntry } from "../state/tooltipSlice";
@@ -43,7 +44,7 @@ export type TooltipContentProps<
   TValue extends ValueType = ValueType,
   TName extends NameType = NameType,
 > = TooltipProps<TValue, TName> & {
-  label?: string | number;
+  label?: ActiveLabel;
   payload: TooltipPayload;
   coordinate: Coordinate | undefined;
   active: boolean;
@@ -193,7 +194,7 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
   );
 
   const finalIsActive = (): boolean => merged.active ?? activeState()?.isActive ?? false;
-  const finalLabel = (): string | number | undefined =>
+  const finalLabel = (): ActiveLabel =>
     tooltipEventType() === "axis" ? labelFromState() : undefined;
 
   // Emit cross-chart tooltip sync events when this chart's active tooltip
@@ -271,6 +272,7 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
             contentStyle: merged.contentStyle,
             coordinate: coordinate(),
             cursor: merged.cursor,
+            defaultIndex: merged.defaultIndex,
             filterNull: merged.filterNull,
             formatter: merged.formatter,
             includeHidden: merged.includeHidden,
@@ -278,16 +280,20 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
             itemSorter: merged.itemSorter,
             itemStyle: merged.itemStyle,
             label: finalLabel(),
+            labelClass: merged.labelClass,
             labelStyle: merged.labelStyle,
             labelFormatter: merged.labelFormatter,
             offset: merged.offset,
             payload: finalPayload(),
             payloadUniqBy: merged.payloadUniqBy,
+            portal: merged.portal,
             position: merged.position,
             reverseDirection: merged.reverseDirection,
             separator: merged.separator,
+            shared: merged.shared,
             trigger: merged.trigger,
             useTranslate3d: merged.useTranslate3d,
+            wrapperClass: merged.wrapperClass,
             wrapperStyle: merged.wrapperStyle,
           });
           return (

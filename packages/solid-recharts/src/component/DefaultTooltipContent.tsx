@@ -68,8 +68,11 @@ export interface Props<TValue extends ValueType = ValueType, TName extends NameT
   contentStyle?: JSX.CSSProperties;
   itemStyle?: JSX.CSSProperties;
   labelStyle?: JSX.CSSProperties;
-  labelFormatter?: (label: Element, payload: ReadonlyArray<Payload<TValue, TName>>) => Element;
-  label?: Element;
+  labelFormatter?: (
+    label: Element | Date,
+    payload: ReadonlyArray<Payload<TValue, TName>>,
+  ) => Element;
+  label?: Element | Date;
   payload?: ReadonlyArray<Payload<TValue, TName>>;
   itemSorter?: TooltipItemSorter<TValue, TName>;
   accessibilityLayer?: boolean;
@@ -190,7 +193,7 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
     if (hasLabel && props.labelFormatter && payload != null) {
       return props.labelFormatter(label, payload);
     }
-    return hasLabel ? label : "";
+    return label instanceof Date ? String(label) : hasLabel ? label : "";
   });
 
   // A child component (not an inline render fn) so the reactive prop reads happen

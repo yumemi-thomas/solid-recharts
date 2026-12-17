@@ -1,9 +1,9 @@
 // Port of recharts 3.11.3 test/cartesian/CartesianAxis.spec.tsx. Custom ticks and labels use the
 // function form, because a Solid element cannot be cloned to get the computed position.
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { scaleLinear } from "d3-scale";
-import { render } from "@solidjs/testing-library";
+import { fireEvent, render } from "@solidjs/testing-library";
 import { CartesianAxis, Surface } from "../../src";
 import type { CartesianTickContentProps, TickItem } from "../../src/util/types";
 import type { LabelContentType } from "../../src/component/Label";
@@ -423,3 +423,34 @@ describe("<CartesianAxis />", () => {
     });
   });
 });
+
+it.each([false, true])(
+  "uses replacement tick objects for custom ticks and events (neighbor changed: %s)",
+  (changed) => {
+    const first = { value: 10, coordinate: 50, index: 0, offset: 0 };
+    const replacement = { ...first };
+    const neighbor = { value: 20, coordinate: 150, index: 1, offset: 0 };
+    const [ticks, setTicks] = createSignal([first, neighbor]);
+    const clicked = vi.fn();
+    const { container } = render(() => (
+      <Surface width={300} height={100}>
+        <CartesianAxis
+          width={300}
+          height={40}
+          interval={0}
+          ticks={ticks()}
+          onClick={clicked}
+          tick={(p) => <text>{p.payload === replacement ? "new" : "old"}</text>}
+        />
+      </Surface>
+    ));
+    expect(container.querySelector("text")).toHaveTextContent("old");
+    setTicks([replacement, changed ? { ...neighbor, value: 25 } : neighbor]);
+    flush();
+    const label = container.querySelector("text");
+    if (label == null) throw new Error("missing tick");
+    fireEvent.click(label);
+    expect.soft(label).toHaveTextContent("new");
+    expect(clicked.mock.lastCall?.[0]).toBe(replacement);
+  },
+);

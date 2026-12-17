@@ -21,9 +21,7 @@ export const combineActiveLabel = (
   activeIndex: TooltipIndex,
 ): ActiveLabel => {
   const value = combineActiveTickValue(tooltipTicks, activeIndex);
-  // Deviation: recharts types `TickItem.value` as `any` and returns it directly;
-  // the port types it `unknown`, so narrow to the declared ActiveLabel shape.
-  // A Date-valued tick (date axis) yields `undefined` here; categorical
-  // (string/number) labels are unaffected.
-  return typeof value === "string" || typeof value === "number" ? value : undefined;
+  return typeof value === "string" || typeof value === "number" || value instanceof Date
+    ? value
+    : undefined;
 };
