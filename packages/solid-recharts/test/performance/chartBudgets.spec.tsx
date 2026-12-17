@@ -31,6 +31,9 @@
 //    the many scopes that read the rows subscribe to the array, not to each row. The
 //    exception is a bar chart: 1000 conditionally rendered rows exceed the runtime's
 //    2000-source backstop (`HUGE_FAN_IN`; a `<Show>` per row costs 2-4 sources).
+//  - an axis that shows every tick (`interval={0}`) updates in the same number of re-runs
+//    for 5 and 50 points: new data gives new tick objects with the same values, and the
+//    axis keeps the ticks it drew.
 import { describe, expect, it, vi } from "vitest";
 import { createSignal, flush, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -309,4 +312,30 @@ describe(`${LARGE}-point charts`, () => {
     ));
     assertBudgetFile(artifact, budgets);
   });
+});
+
+describe("an axis that shows every tick", () => {
+  it.each(SIZES)(
+    "line-chart/data-update-dense-axis stays within its budget (%i points)",
+    async (size) => {
+      mockGetBoundingClientRect({ width: 400, height: 400 });
+      const [data, setData] = createSignal(makeData(size, 0));
+      render(() => (
+        <LineChart width={400} height={400} data={data()}>
+          <XAxis dataKey="name" interval={0} />
+          <YAxis />
+          <Line dataKey="uv" isAnimationActive={false} />
+        </LineChart>
+      ));
+      flush();
+      const { artifact } = await captureArtifact(
+        () => {
+          setData(makeData(size, 1));
+          flush();
+        },
+        { scenario: "line-chart/data-update-dense-axis" },
+      );
+      assertBudgetFile(artifact, budgets);
+    },
+  );
 });

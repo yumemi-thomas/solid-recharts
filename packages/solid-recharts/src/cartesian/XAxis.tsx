@@ -10,6 +10,7 @@
 // plus `onCleanup` for removal. Defaults are resolved field-by-field to match
 // recharts' `resolveDefaultProps`: explicit `undefined` falls back to defaults.
 import { type ItemEventHandlers } from "../util/adaptEventsOfChild";
+import { shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
 import { createEffect, createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -272,14 +273,26 @@ export function XAxis<DataPointType = unknown, DataValueType = unknown>(
   const ticks = useAppSelector((state) => selectTicksOfAxis(state, "xAxis", xAxisId(), isPanorama));
   // The store settings win over the props: when two axes share an ID, both draw what the chart uses.
   const settings = useAppSelector((state) => selectXAxisSettingsNoDefaults(state, xAxisId()));
-  const axisRender = createMemo(() => {
-    const p = position();
-    const s = size();
-    if (p == null || s == null || settings() == null) {
-      return null;
-    }
-    return { position: p, size: s, ticks: ticks() ?? [] };
-  });
+  const axisRender = createMemo(
+    () => {
+      const p = position();
+      const s = size();
+      if (p == null || s == null || settings() == null) {
+        return null;
+      }
+      return { position: p, size: s, ticks: ticks() ?? [] };
+    },
+    {
+      // New data gives new tick objects, mostly with the same values: the axis keeps what it drew then.
+      equals: (a, b) =>
+        a === b ||
+        (a != null &&
+          b != null &&
+          shallowEqual(a.position, b.position) &&
+          shallowEqual(a.size, b.size) &&
+          shallowEqualItems(a.ticks, b.ticks)),
+    },
+  );
 
   const tickLabels = createAxisElementRef<SVGGElement>();
   const axisLabel = createAxisElementRef<SVGTextElement>();

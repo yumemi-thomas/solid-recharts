@@ -4,6 +4,7 @@
 // via createEffect + defaults resolved like recharts' resolveDefaultProps); the
 // visual `<CartesianAxis>` IS rendered at the bottom of this file.
 import { type ItemEventHandlers } from "../util/adaptEventsOfChild";
+import { shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
 import { createEffect, createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -271,14 +272,26 @@ export function YAxis<DataPointType = unknown, DataValueType = unknown>(
   const ticks = useAppSelector((state) => selectTicksOfAxis(state, "yAxis", yAxisId(), isPanorama));
   // The store settings win over the props: when two axes share an ID, both draw what the chart uses.
   const settings = useAppSelector((state) => selectYAxisSettingsNoDefaults(state, yAxisId()));
-  const axisRender = createMemo(() => {
-    const p = position();
-    const s = size();
-    if (p == null || s == null || settings() == null) {
-      return null;
-    }
-    return { position: p, size: s, ticks: ticks() ?? [] };
-  });
+  const axisRender = createMemo(
+    () => {
+      const p = position();
+      const s = size();
+      if (p == null || s == null || settings() == null) {
+        return null;
+      }
+      return { position: p, size: s, ticks: ticks() ?? [] };
+    },
+    {
+      // New data gives new tick objects, mostly with the same values: the axis keeps what it drew then.
+      equals: (a, b) =>
+        a === b ||
+        (a != null &&
+          b != null &&
+          shallowEqual(a.position, b.position) &&
+          shallowEqual(a.size, b.size) &&
+          shallowEqualItems(a.ticks, b.ticks)),
+    },
+  );
 
   const tickLabels = createAxisElementRef<SVGGElement>();
   const axisLabel = createAxisElementRef<SVGTextElement>();

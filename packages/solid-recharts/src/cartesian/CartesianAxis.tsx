@@ -10,6 +10,7 @@
 //  - Element-form `tick` and `label` are not supported: Solid can't clone an element with new props.
 //    Use the function form.
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
+import { shallowEqualItems } from "../util/ShallowEqual";
 import { createEffect, createMemo, createSignal, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { getTicks } from "./getTicks";
@@ -346,22 +347,25 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
     return { x: props.x, y: props.y, width: props.width, height: props.height };
   };
 
-  const finalTicks = createMemo(() =>
-    getTicks(
-      {
-        angle: props.angle,
-        interval: props.interval,
-        minTickGap: props.minTickGap,
-        orientation: props.orientation,
-        tick: props.tick,
-        tickFormatter: props.tickFormatter,
-        ticks: props.ticks ?? noTicks,
-        unit: isNullish(props.unit) ? undefined : String(props.unit),
-        viewBox: viewBox(),
-      },
-      font().fontSize,
-      font().letterSpacing,
-    ),
+  const finalTicks = createMemo(
+    () =>
+      getTicks(
+        {
+          angle: props.angle,
+          interval: props.interval,
+          minTickGap: props.minTickGap,
+          orientation: props.orientation,
+          tick: props.tick,
+          tickFormatter: props.tickFormatter,
+          ticks: props.ticks ?? noTicks,
+          unit: isNullish(props.unit) ? undefined : String(props.unit),
+          viewBox: viewBox(),
+        },
+        font().fontSize,
+        font().letterSpacing,
+      ),
+    // Measuring the font computes the ticks again, mostly to the same ticks: keep the array then.
+    { equals: shallowEqualItems },
   );
 
   const positionedTicks = createMemo<ReadonlyArray<PositionedTick>>(() =>

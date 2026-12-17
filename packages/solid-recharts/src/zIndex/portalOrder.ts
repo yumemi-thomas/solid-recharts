@@ -1,4 +1,4 @@
-import { createSignal, untrack } from "solid-js";
+import { createRoot, createSignal, untrack } from "solid-js";
 
 // Not in recharts: React places the content of portals in the order it commits them, and Solid in the order
 // its effects run. In one commit React puts a nested layer before the layer around it, and siblings in tree
@@ -82,7 +82,8 @@ function moveBefore(element: Node, first: Node, last: Node, anchor: Node | null)
  * The update in progress. Written when its layers are first put in order: a write is visible from the next flush,
  * so for the rest of this update the token still reads as its own, and the next update reads a new one.
  */
-const [updateToken, setUpdateToken] = createSignal(0);
+// Client-only: the server renders no portals.
+const [updateToken, setUpdateToken] = createRoot(() => createSignal(0));
 let advancedFrom: number | undefined;
 
 /** Layers whose content is not in order yet, with the update that created them. */

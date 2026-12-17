@@ -223,11 +223,11 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
   const clipPathId = useClipPathId();
   const isZoomed = useAppSelector(selectIsZoomed);
 
-  // recharts portals the cursor at a shape-dependent default z-index (the band
-  // rectangle below bars, the line/cross/sector above the series) unless the
-  // caller provides an explicit zIndex.
+  // recharts portals the cursor of a BarChart (its band rectangle) below the bars, and every other cursor
+  // above the series, unless the caller provides an explicit zIndex (Cursor.tsx:116-139). It depends on the
+  // chart only, not on where the cursor is.
   const preferredZIndex = (): number =>
-    cursorShape()?.kind === "rect" ? DefaultZIndexes.cursorRectangle : DefaultZIndexes.cursorLine;
+    props.chartName === "BarChart" ? DefaultZIndexes.cursorRectangle : DefaultZIndexes.cursorLine;
 
   const customCursorProps = (): CustomCursorProps => {
     const shape = cursorShape();

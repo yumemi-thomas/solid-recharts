@@ -1,6 +1,6 @@
 // Ported from recharts 3.11.3 src/zIndex/ZIndexPortal.tsx.
 // Solid deviations: `useLayoutEffect` → two-arg `createEffect`; `className` → `class`.
-import { createEffect, createMemo, createSignal, For, onSettled } from "solid-js";
+import { createEffect, createMemo, For } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { selectAllRegisteredZIndexes } from "./zIndexSelectors";
@@ -8,41 +8,27 @@ import { selectAllRegisteredZIndexes } from "./zIndexSelectors";
 function ZIndexSvgPortal(props: { zIndex: number; isPanorama: boolean }): JSX.Element {
   const store = useAppStore();
   const zIndexActions = store?.actions.zIndex;
-  const [gRef, setGRef] = createSignal<SVGGElement | undefined>();
+  let element: SVGGElement | undefined;
 
+  // One registration with its cleanup, as recharts' layout effect (ZIndexPortal.tsx:10-18).
   createEffect(
-    () => ({
-      zIndex: props.zIndex,
-      isPanorama: props.isPanorama,
-      element: gRef(),
-    }),
-    ({ zIndex, isPanorama, element }) => {
-      const actions = zIndexActions;
-      if (element != null && actions != null) {
-        actions.registerZIndexPortalElement({
-          zIndex,
-          element,
-          isPanorama,
-        });
+    () => ({ zIndex: props.zIndex, isPanorama: props.isPanorama }),
+    ({ zIndex, isPanorama }) => {
+      if (element != null) {
+        zIndexActions?.registerZIndexPortalElement({ zIndex, element, isPanorama });
       }
+      return () => {
+        zIndexActions?.unregisterZIndexPortalElement({ zIndex, isPanorama });
+      };
     },
   );
-
-  onSettled(() => {
-    const zIndex = props.zIndex;
-    const isPanorama = props.isPanorama;
-    return () => {
-      zIndexActions?.unregisterZIndexPortalElement({
-        zIndex,
-        isPanorama,
-      });
-    };
-  });
 
   // Focus listeners on a portal container make <g> tabbable in Chromium without tabindex={-1}
   return (
     <g
-      ref={setGRef}
+      ref={(el) => {
+        element = el;
+      }}
       tabindex={-1}
       style={{ outline: "none" }}
       class={`recharts-zIndex-layer_${props.zIndex}`}

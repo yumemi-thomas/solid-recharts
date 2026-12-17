@@ -41,3 +41,22 @@ export function shallowEqual(objA: unknown, objB: unknown): boolean {
 
   return true;
 }
+
+/**
+ * Not in react-redux: two arrays of the same length whose items are shallowly equal, for a memo whose value is
+ * a new array (of ticks, say) each time it is computed.
+ */
+export function shallowEqualItems(a: ReadonlyArray<unknown>, b: ReadonlyArray<unknown>): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (!shallowEqual(a[i], b[i])) {
+      return false;
+    }
+  }
+  return true;
+}
