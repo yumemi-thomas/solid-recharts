@@ -2,7 +2,7 @@
 //
 // Solid deviations: registration goes through `registerInStore`; a custom `tick` is a function, not an element.
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createProjection, For, Show } from "solid-js";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { JSX } from "@solidjs/web";
 import { pickSvgProps } from "../util/pickSvgProps";
@@ -17,7 +17,7 @@ import { useAppSelector, useAppStore } from "../state/hooks";
 import { Layer } from "../container/Layer";
 import { Dot, type DotProps } from "../shape/Dot";
 import { Polygon, type PolygonProps } from "../shape/Polygon";
-import { Text, TextAnchor, TextVerticalAnchor } from "../component/Text";
+import { Text, TextAnchor, type Props as TextProps, TextVerticalAnchor } from "../component/Text";
 import {
   AxisDomain,
   AxisDomainTypeInput,
@@ -272,18 +272,27 @@ const AngleAxisTick = (props: { row: AngleTickRow }): JSX.Element => (
     {typeof props.row.tick === "function" ? (
       props.row.tick(props.row.tickProps)
     ) : props.row.tick === false ? null : (
-      <Text
-        {...props.row.tickProps}
-        {...props.row.customTickProps}
-        class="recharts-polar-angle-axis-tick-value"
-        x={props.row.tickProps.x}
-        y={props.row.tickProps.y}
-      >
-        {props.row.value}
-      </Text>
+      <AngleAxisTickText row={props.row} />
     )}
   </g>
 );
+
+/** What the default tick `<Text>` gets: recharts' `<Text {...tickProps}>`, where `tickProps` holds `customTickProps` (PolarAngleAxis.tsx:417, 437-450). */
+const getTickTextProps = (row: AngleTickRow): TextProps => ({
+  ...row.tickProps,
+  ...row.customTickProps,
+  class: "recharts-polar-angle-axis-tick-value",
+  x: row.tickProps.x,
+  y: row.tickProps.y,
+  children: row.value,
+});
+
+const AngleAxisTickText = (props: { row: AngleTickRow }): JSX.Element => {
+  // A new row comes with each render, as recharts renders a new `<Text>`. The projection keeps one property per
+  // prop of the Text, so a resize, which moves the tick, updates the position and not the words or the style.
+  const text = createProjection<TextProps>(() => getTickTextProps(props.row), {});
+  return <Text {...text} />;
+};
 
 export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>(
   props: PolarAngleAxisProps<DataPointType, DataValueType>,

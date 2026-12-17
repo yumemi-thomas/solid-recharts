@@ -14,7 +14,10 @@ import { shallowEqual } from "../util/ShallowEqual";
 import { Global } from "../util/Global";
 import { getStringSize } from "../util/DOMUtils";
 import { reduceCSSCalc } from "../util/ReduceCSSCalc";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import {
+  svgPropertiesAndEvents,
+  svgPropertiesAndEventsOfProps,
+} from "../util/svgPropertiesAndEvents";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
 import { useId } from "../util/useId";
 import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
@@ -937,7 +940,7 @@ const createText = (props: Props) => {
   const textAttributes = createMemo<Record<string, unknown>>(
     () => ({
       transform: transform(),
-      ...svgPropertiesAndEvents({ ...restProps }),
+      ...svgPropertiesAndEventsOfProps(restProps),
       /*
        * The halo comes last so it takes over an explicit stroke prop.
        * Overlapping labels are not specially handled: where two labels overlap, a halo can cover its neighbor's text.
