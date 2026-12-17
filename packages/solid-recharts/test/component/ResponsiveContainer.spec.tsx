@@ -307,6 +307,26 @@ describe("<ResponsiveContainer />", () => {
     });
   });
 
+  // recharts spreads `style` into the wrapper's style (ResponsiveContainer.tsx:200), and React keeps
+  // unitless properties unitless; only the dimension props get `px`.
+  it("keeps unitless numeric style values unitless", () => {
+    const { container } = render(() => (
+      <ResponsiveContainer
+        style={{ opacity: 0.5, "z-index": 2, "line-height": "1.5" }}
+        height={100}
+      >
+        <DimensionSpy />
+      </ResponsiveContainer>
+    ));
+    const el = container.querySelector<HTMLElement>(".recharts-responsive-container");
+    expect([el?.style.opacity, el?.style.zIndex, el?.style.lineHeight]).toEqual([
+      "0.5",
+      "2",
+      "1.5",
+    ]);
+    expect(el?.style.height).toBe("100px");
+  });
+
   it("should have a min-width of 200px when minWidth is 200", () => {
     const onResize = vi.fn();
 

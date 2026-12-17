@@ -106,13 +106,17 @@ function styleObjectToString(style: JSX.CSSProperties | undefined): string {
   if (style == null) {
     return "";
   }
-  return Object.entries(style)
-    .filter(
-      (entry): entry is [string, string | number] =>
-        typeof entry[1] === "string" || typeof entry[1] === "number",
-    )
-    .map(([key, value]) => `${kebabCaseStyleName(key)}: ${cssValue(value)}`)
-    .join("; ");
+  return (
+    Object.entries(style)
+      .filter(
+        (entry): entry is [string, string | number] =>
+          typeof entry[1] === "string" || typeof entry[1] === "number",
+      )
+      // A Solid style value is written as given, as React keeps a unitless property unitless
+      // (recharts spreads `style` into the div's style). Only the dimension props get `px`.
+      .map(([key, value]) => `${kebabCaseStyleName(key)}: ${value}`)
+      .join("; ")
+  );
 }
 
 function styleEntry(key: string, value: string | number | undefined): string | undefined {
