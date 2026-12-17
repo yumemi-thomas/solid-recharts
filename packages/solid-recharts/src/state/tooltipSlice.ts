@@ -189,26 +189,29 @@ export function createTooltipSlice(
     return isSynchronised() ? { ...current, ...patch } : patched(current, patch);
   }
 
-  const [state, setState] = createStore<TooltipState>({
-    itemInteraction: {
-      click: { ...initialState.itemInteraction.click },
-      hover: { ...initialState.itemInteraction.hover },
+  const [state, setState] = createStore<TooltipState>(
+    {
+      itemInteraction: {
+        click: { ...initialState.itemInteraction.click },
+        hover: { ...initialState.itemInteraction.hover },
+      },
+      axisInteraction: {
+        click: { ...initialState.axisInteraction.click },
+        hover: { ...initialState.axisInteraction.hover },
+      },
+      keyboardInteraction: { ...initialState.keyboardInteraction },
+      syncInteraction: { ...initialState.syncInteraction },
+      tooltipItemPayloads: [...initialState.tooltipItemPayloads],
+      settings: { ...initialState.settings },
     },
-    axisInteraction: {
-      click: { ...initialState.axisInteraction.click },
-      hover: { ...initialState.axisInteraction.hover },
-    },
-    keyboardInteraction: { ...initialState.keyboardInteraction },
-    syncInteraction: { ...initialState.syncInteraction },
-    tooltipItemPayloads: [...initialState.tooltipItemPayloads],
-    settings: { ...initialState.settings },
-  });
+    { shallow: true },
+  );
 
-  // Deviation: recharts matches `prev` by reference (`indexOf`), but a Solid store
-  // proxies stored objects so the raw `prev` never `===` the proxied element. The
-  // collection matches by `settings.graphicalItemId` instead — the same proxy-safe
-  // identity strategy as graphicalItemsSlice. Each graphical item registers exactly
-  // one entry, so the id is unique.
+  // Deviation: recharts matches `prev` by reference (`indexOf`). An entry is stored as a
+  // copy when its data is made opaque (below), so the raw `prev` is not always the stored
+  // element. The collection matches by `settings.graphicalItemId` instead, as
+  // graphicalItemsSlice does. Each graphical item registers exactly one entry, so the id
+  // is unique.
   const entries = createCollectionActions<TooltipPayloadConfiguration>(
     (updater) =>
       setState((s) => {

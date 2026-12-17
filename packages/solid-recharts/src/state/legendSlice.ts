@@ -67,11 +67,14 @@ export interface LegendSlice {
 }
 
 export function createLegendSlice(initialState: LegendState = initialLegendState): LegendSlice {
-  const [state, setState] = createStore<LegendState>({
-    settings: { ...initialState.settings },
-    size: { ...initialState.size },
-    payload: [...initialState.payload],
-  });
+  const [state, setState] = createStore<LegendState>(
+    {
+      settings: { ...initialState.settings },
+      size: { ...initialState.size },
+      payload: [...initialState.payload],
+    },
+    { shallow: true },
+  );
 
   const payload = createCollectionActions<LegendPayloadEntry>(
     (updater) =>

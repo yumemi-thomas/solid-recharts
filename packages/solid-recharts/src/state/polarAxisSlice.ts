@@ -2,7 +2,7 @@
 // FULL SOLID-NATIVE REWRITE (no Redux/immer): createStore + draft-first actions.
 // Polar charts are a deferred vertical; this slice is wired into the store so the
 // polar axis registration path is ready when Radar/RadialBar/Pie land.
-import { createStore } from "solid-js";
+import { createStore, markRaw } from "solid-js";
 import { AxisId, BaseCartesianAxis, TicksSettings } from "./cartesianAxisSlice";
 
 export type RadiusAxisSettings = BaseCartesianAxis & TicksSettings;
@@ -41,7 +41,7 @@ export function createPolarAxisSlice(
   const actions: PolarAxisActions = {
     addRadiusAxis(axis) {
       setState((s) => {
-        s.radiusAxis[axis.id] = axis;
+        s.radiusAxis[axis.id] = markRaw(axis);
       });
     },
     removeRadiusAxis(axis) {
@@ -51,7 +51,7 @@ export function createPolarAxisSlice(
     },
     addAngleAxis(axis) {
       setState((s) => {
-        s.angleAxis[axis.id] = axis;
+        s.angleAxis[axis.id] = markRaw(axis);
       });
     },
     removeAngleAxis(axis) {

@@ -76,11 +76,14 @@ export interface ReferenceElementsSlice {
 export function createReferenceElementsSlice(
   initialState: ReferenceElementState = initialReferenceElementState,
 ): ReferenceElementsSlice {
-  const [state, setState] = createStore<ReferenceElementState>({
-    dots: [...initialState.dots],
-    areas: [...initialState.areas],
-    lines: [...initialState.lines],
-  });
+  const [state, setState] = createStore<ReferenceElementState>(
+    {
+      dots: [...initialState.dots],
+      areas: [...initialState.areas],
+      lines: [...initialState.lines],
+    },
+    { shallow: true },
+  );
 
   // State arrays are typed ReadonlyArray (immutable external API); the collection
   // actions reassign the whole array rather than mutate in place (see ADR-0002).

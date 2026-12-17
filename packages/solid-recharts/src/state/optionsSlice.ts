@@ -50,7 +50,7 @@ export interface OptionsSlice {
 }
 
 export function createOptionsSlice(initialState: ChartOptions = initialOptionsState): OptionsSlice {
-  const [state, setState] = createStore<ChartOptions>({ ...initialState });
+  const [state, setState] = createStore<ChartOptions>({ ...initialState }, { shallow: true });
 
   const actions: OptionsActions = {
     createEventEmitter() {

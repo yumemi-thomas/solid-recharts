@@ -4,9 +4,12 @@
 // (a nullable top-level value). Solid's `createStore` requires an object, so the
 // nullable value is wrapped in a `{ current }` store; `store.ts` re-exposes it as
 // a reactive `polarOptions` getter so `state.polarOptions` stays `… | null`.
-// The reducer mutates fields in place when already set (preserving identity),
-// matching the reference.
+// The immer reducer (recharts src/state/polarOptionsSlice.ts:17-27) assigns the six
+// fields on the draft, which yields a new object when one of them changed and the
+// same object when none did: `patched` is that write. The options are replaced as a
+// whole, so the store is shallow.
 import { createStore } from "solid-js";
+import { patched } from "./patched";
 
 export type PolarChartOptions = {
   cx: number | string;
@@ -30,7 +33,10 @@ export interface PolarOptionsSlice {
 }
 
 export function createPolarOptionsSlice(initialState: PolarChartState = null): PolarOptionsSlice {
-  const [state, setState] = createStore<{ current: PolarChartState }>({ current: initialState });
+  const [state, setState] = createStore<{ current: PolarChartState }>(
+    { current: initialState },
+    { shallow: true },
+  );
 
   const actions: PolarOptionsActions = {
     updatePolarOptions(payload) {
@@ -40,12 +46,14 @@ export function createPolarOptionsSlice(initialState: PolarChartState = null): P
           s.current = payload;
           return;
         }
-        prev.startAngle = payload.startAngle;
-        prev.endAngle = payload.endAngle;
-        prev.cx = payload.cx;
-        prev.cy = payload.cy;
-        prev.innerRadius = payload.innerRadius;
-        prev.outerRadius = payload.outerRadius;
+        s.current = patched(prev, {
+          startAngle: payload.startAngle,
+          endAngle: payload.endAngle,
+          cx: payload.cx,
+          cy: payload.cy,
+          innerRadius: payload.innerRadius,
+          outerRadius: payload.outerRadius,
+        });
       });
     },
   };

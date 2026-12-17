@@ -35,10 +35,13 @@ export interface BrushSlice {
 }
 
 export function createBrushSlice(initialState: BrushSettings = initialBrushState): BrushSlice {
-  const [state, setState] = createStore<BrushSettings>({
-    ...initialState,
-    padding: { ...initialState.padding },
-  });
+  const [state, setState] = createStore<BrushSettings>(
+    {
+      ...initialState,
+      padding: { ...initialState.padding },
+    },
+    { shallow: true },
+  );
 
   const actions: BrushActions = {
     // The reducer replaces the whole settings object (or resets to initial when

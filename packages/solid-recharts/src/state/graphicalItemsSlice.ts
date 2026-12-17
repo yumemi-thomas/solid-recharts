@@ -9,7 +9,9 @@
 // stores wrap stored objects in proxies, so a read no longer `===` the raw object
 // the caller passed — reference matching can't work. We match by the required
 // unique `id` instead, which is the items' real identity and gives identical
-// ordering/replacement semantics.
+// ordering/replacement semantics. (The slice is now a shallow store, which keeps the
+// stored records as-is, but an item is stored as a copy with opaque `data`, so the id
+// match stays.)
 import { createStore } from "solid-js";
 import { createCollectionActions } from "./createCollectionActions";
 import { toOpaqueArray } from "./opaque";
@@ -109,10 +111,13 @@ export interface GraphicalItemsSlice {
 export function createGraphicalItemsSlice(
   initialState: GraphicalItemsState = initialGraphicalItemsState,
 ): GraphicalItemsSlice {
-  const [state, setState] = createStore<GraphicalItemsState>({
-    cartesianItems: [...initialState.cartesianItems],
-    polarItems: [...initialState.polarItems],
-  });
+  const [state, setState] = createStore<GraphicalItemsState>(
+    {
+      cartesianItems: [...initialState.cartesianItems],
+      polarItems: [...initialState.polarItems],
+    },
+    { shallow: true },
+  );
 
   // State arrays are typed ReadonlyArray (immutable external API); the collection
   // actions reassign the whole array rather than mutate in place (see ADR-0002).

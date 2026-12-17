@@ -46,7 +46,10 @@ export interface RootPropsSlice {
 export function createRootPropsSlice(
   initialState: UpdatableChartOptions = initialRootPropsState,
 ): RootPropsSlice {
-  const [state, setState] = createStore<UpdatableChartOptions>({ ...initialState });
+  const [state, setState] = createStore<UpdatableChartOptions>(
+    { ...initialState },
+    { shallow: true },
+  );
 
   const actions: RootPropsActions = {
     updateOptions(payload) {

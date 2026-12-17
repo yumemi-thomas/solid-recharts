@@ -43,7 +43,10 @@ export interface ZoomSlice {
 }
 
 export function createZoomSlice(initialState: ZoomState = initialZoomState): ZoomSlice {
-  const [state, setState] = createStore<ZoomState>({ x: initialState.x, y: initialState.y });
+  const [state, setState] = createStore<ZoomState>(
+    { x: initialState.x, y: initialState.y },
+    { shallow: true },
+  );
 
   // A viewport is replaced as a whole and never mutated: FULL_VIEWPORT is shared by every chart.
   const replace = (draft: ZoomState, dimension: ZoomDimension, next: AxisViewport): void => {

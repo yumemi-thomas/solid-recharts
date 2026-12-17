@@ -54,7 +54,7 @@ const sameErrorBar = (a: ErrorBarsSettings, b: ErrorBarsSettings): boolean =>
 export function createErrorBarSlice(
   initialState: ErrorBarsState = initialErrorBarsState,
 ): ErrorBarsSlice {
-  const [state, setState] = createStore<ErrorBarsState>({ ...initialState });
+  const [state, setState] = createStore<ErrorBarsState>({ ...initialState }, { shallow: true });
 
   const actions: ErrorBarsActions = {
     addErrorBar({ itemId, errorBar }) {

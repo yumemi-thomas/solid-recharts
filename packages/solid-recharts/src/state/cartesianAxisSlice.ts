@@ -9,7 +9,7 @@
 // `any`). `castDraft`/immer are unnecessary — Solid's setter takes a mutable
 // draft. The `add/replace/remove` reducers (RTK `prepareAutoBatched`) become
 // plain action functions; batching is handled by Solid's store microtask.
-import { createStore } from "solid-js";
+import { createStore, markRaw } from "solid-js";
 import type {
   AxisDomain,
   AxisInterval,
@@ -209,7 +209,7 @@ export function createCartesianAxisSlice(
     return {
       add: (axis: A) =>
         setState((s) => {
-          pick(s)[axis.id] = axis;
+          pick(s)[axis.id] = markRaw(axis);
         }),
       replace: ({ prev, next }: { prev: A; next: A }) =>
         setState((s) => {
@@ -218,7 +218,7 @@ export function createCartesianAxisSlice(
             if (prev.id !== next.id) {
               delete map[prev.id];
             }
-            map[next.id] = next;
+            map[next.id] = markRaw(next);
           }
         }),
       remove: (axis: A) =>
@@ -259,11 +259,11 @@ export function createCartesianAxisSlice(
             return;
           }
           const newHistory = [...history, width].slice(-3);
-          s.yAxis[id] = {
+          s.yAxis[id] = markRaw({
             ...axis,
             width,
             widthHistory: newHistory,
-          };
+          });
         }
       });
     },
@@ -281,11 +281,11 @@ export function createCartesianAxisSlice(
           ) {
             return;
           }
-          s.xAxis[id] = {
+          s.xAxis[id] = markRaw({
             ...axis,
             height,
             heightHistory: [...history, height].slice(-3),
-          };
+          });
         }
       });
     },

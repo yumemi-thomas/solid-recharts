@@ -36,10 +36,13 @@ export interface ChartLayoutSlice {
 export function createChartLayoutSlice(
   initialState: ChartLayoutState = initialChartLayoutState,
 ): ChartLayoutSlice {
-  const [state, setState] = createStore<ChartLayoutState>({
-    ...initialState,
-    margin: { ...initialState.margin },
-  });
+  const [state, setState] = createStore<ChartLayoutState>(
+    {
+      ...initialState,
+      margin: { ...initialState.margin },
+    },
+    { shallow: true },
+  );
 
   const actions: ChartLayoutActions = {
     setLayout(layoutType) {

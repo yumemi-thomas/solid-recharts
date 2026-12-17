@@ -100,7 +100,7 @@ export interface ChartDataSlice {
 export function createChartDataSlice(
   initialState: ChartDataState = initialChartDataState,
 ): ChartDataSlice {
-  const [state, setState] = createStore<ChartDataState>({ ...initialState });
+  const [state, setState] = createStore<ChartDataState>({ ...initialState }, { shallow: true });
 
   const actions: ChartDataActions = {
     setChartData(chartData) {

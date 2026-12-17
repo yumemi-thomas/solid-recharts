@@ -34,7 +34,7 @@ export interface ZoomSettingsSlice {
 export function createZoomSettingsSlice(
   initialState: ZoomSettingsState = initialZoomSettingsState,
 ): ZoomSettingsSlice {
-  const [state, setState] = createStore<ZoomSettingsState>({ ...initialState });
+  const [state, setState] = createStore<ZoomSettingsState>({ ...initialState }, { shallow: true });
 
   const actions: ZoomSettingsActions = {
     setZoomLimits(next) {

@@ -22,7 +22,7 @@ export interface EventSettingsSlice {
 export function createEventSettingsSlice(
   initialState: EventSettingsState = initialEventSettingsState,
 ): EventSettingsSlice {
-  const [state, setState] = createStore<EventSettingsState>({ ...initialState });
+  const [state, setState] = createStore<EventSettingsState>({ ...initialState }, { shallow: true });
 
   const actions: EventSettingsActions = {
     setEventSettings(payload) {
