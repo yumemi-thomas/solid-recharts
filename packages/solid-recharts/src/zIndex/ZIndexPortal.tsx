@@ -15,7 +15,7 @@ function ZIndexSvgPortal(props: { zIndex: number; isPanorama: boolean }): JSX.El
     () => ({ zIndex: props.zIndex, isPanorama: props.isPanorama }),
     ({ zIndex, isPanorama }) => {
       if (element != null) {
-        zIndexActions?.registerZIndexPortalElement({ zIndex, element, isPanorama });
+        zIndexActions?.attachZIndexPortalElement({ zIndex, element, isPanorama });
       }
       return () => {
         zIndexActions?.unregisterZIndexPortalElement({ zIndex, isPanorama });

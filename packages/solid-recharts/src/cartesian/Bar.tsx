@@ -1245,29 +1245,29 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
                             )}
                           />
                           <LabelListFromLabelProp label={merged.label} />
+                          {/* The children (ErrorBar, LabelList) are inside the rectangles' layer, after the
+                              labels, as in recharts (Bar.tsx:1110-1112): they mount once there are
+                              rectangles, and an ErrorBar then extends the domain. */}
+                          <RegisterGraphicalItemId type="bar" id={id}>
+                            {() => (
+                              <SetErrorBarContext
+                                xAxisId={merged.xAxisId}
+                                yAxisId={merged.yAxisId}
+                                data={rects()}
+                                dataPointFormatter={barErrorBarFormatter}
+                                errorBarOffset={errorBarOffset()}
+                                clipPath={barClipPath()}
+                              >
+                                {props.children}
+                              </SetErrorBarContext>
+                            )}
+                          </RegisterGraphicalItemId>
                         </Layer>
                       </Layer>
                     );
                   }}
                 </Show>
               </ZIndexLayer>
-              {/* Children (<ErrorBar>, <LabelList>) mount once, outside of the Show above: mounting an
-                  ErrorBar again for new rectangles would register it again, change the domain, and
-                  compute new rectangles in a loop. */}
-              <RegisterGraphicalItemId type="bar" id={id}>
-                {() => (
-                  <SetErrorBarContext
-                    xAxisId={merged.xAxisId}
-                    yAxisId={merged.yAxisId}
-                    data={rectangles() ?? []}
-                    dataPointFormatter={barErrorBarFormatter}
-                    errorBarOffset={errorBarOffset()}
-                    clipPath={barClipPath()}
-                  >
-                    {props.children}
-                  </SetErrorBarContext>
-                )}
-              </RegisterGraphicalItemId>
             </CartesianLabelListContextProvider>
           </SetLabelListClipArea>
         </DataLabelColorsContextProvider>

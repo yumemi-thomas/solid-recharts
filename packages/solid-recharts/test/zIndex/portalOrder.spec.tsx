@@ -1,12 +1,15 @@
 // Not a recharts spec. Layers that share a zIndex keep the order React commits them in; the expected orders
 // were captured from recharts 3.11.3 on React 19 in Chromium, rendering the same charts.
 import { describe, expect, it } from "vitest";
-import { createSignal, flush } from "solid-js";
+import { createSignal, flush, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { ZIndexLayer } from "../../src/zIndex/ZIndexLayer";
 import { render } from "@solidjs/testing-library";
 import {
   Area,
   AreaChart,
   Bar,
+  BarChart,
   ComposedChart,
   ErrorBar,
   LabelList,
@@ -16,6 +19,7 @@ import {
   YAxis,
 } from "../../src";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
+import { addPendingRange, heldBatchCount, placePendingRanges } from "../../src/zIndex/portalOrder";
 
 const data = [
   { name: "A", uv: 4, pv: 2, e: 1 },
@@ -203,5 +207,94 @@ describe("order of layers that share a zIndex", () => {
     flush();
     const errorBars = container.querySelector(".recharts-errorBars");
     expect(errorBars?.parentElement?.getAttribute("class")).toBe("recharts-layer recharts-line");
+  });
+  it("renders a Bar's ErrorBar with zIndex 0 inside the rectangles, and removes it with the hidden Bar", () => {
+    mockGetBoundingClientRect({ width: 300, height: 200 });
+    const [hide, setHide] = createSignal(false);
+    const { container } = render(() => (
+      <BarChart width={300} height={200} data={data}>
+        <Bar dataKey="uv" hide={hide()} isAnimationActive={false}>
+          <ErrorBar dataKey="e" zIndex={0} isAnimationActive={false} />
+        </Bar>
+      </BarChart>
+    ));
+    flush();
+    const errorBars = (): Element | null => container.querySelector(".recharts-errorBars");
+    expect(errorBars()?.parentElement?.getAttribute("class")).toBe(
+      "recharts-layer recharts-bar-rectangles",
+    );
+    setHide(true);
+    flush();
+    expect(errorBars()).toBeNull();
+  });
+
+  it("puts a Bar's ErrorBar and labels in their layers as recharts does", () => {
+    mockGetBoundingClientRect({ width: 300, height: 200 });
+    const { container } = render(() => (
+      <BarChart width={300} height={200} data={data}>
+        <XAxis dataKey="name" />
+        <Bar dataKey="uv" label isAnimationActive={false}>
+          <ErrorBar dataKey="e" isAnimationActive={false} />
+        </Bar>
+      </BarChart>
+    ));
+    flush();
+    expect(layerOrder(container)).toEqual([
+      "300: layer.bar",
+      "400: layer.errorBars",
+      "500: layer.cartesian-axis",
+      "2000: cartesian-axis-tick-labels.xAxis-tick-labels | layer.label-list",
+    ]);
+  });
+  it("removes the layer of a custom zIndex whose only user goes away in the update that mounts it", () => {
+    mockGetBoundingClientRect({ width: 300, height: 200 });
+    const [show, setShow] = createSignal(true);
+    const HideOnSettle = (): JSX.Element => {
+      onSettled(() => {
+        setShow(false);
+      });
+      return undefined;
+    };
+    const { container } = render(() => (
+      <LineChart width={300} height={200} data={data}>
+        <Show when={show()}>
+          <ZIndexLayer zIndex={777}>
+            <g class="custom" />
+          </ZIndexLayer>
+        </Show>
+        <HideOnSettle />
+      </LineChart>
+    ));
+    flush();
+    flush();
+    expect(container.querySelector(".recharts-zIndex-layer_777")).toBeNull();
+  });
+
+  it("forgets an update once its last waiting layer is disposed", () => {
+    const portal = document.createElement("div");
+    const startMarker = document.createTextNode("");
+    const first = document.createTextNode("");
+    const last = document.createTextNode("");
+    const endMarker = document.createTextNode("");
+    portal.append(startMarker, first, last, endMarker);
+    const placedTree = document.createComment("placed");
+    const waitingTree = document.createComment("waiting");
+    document.createElement("div").append(placedTree, waitingTree);
+    const placed = { tree: placedTree, first, last, parent: undefined };
+    const waiting = {
+      tree: waitingTree,
+      first: document.createTextNode(""),
+      last: document.createTextNode(""),
+      parent: undefined,
+    };
+    const dropPlaced = addPendingRange(placed);
+    const dropWaiting = addPendingRange(waiting);
+    placePendingRanges();
+    expect(heldBatchCount()).toBe(1);
+    dropWaiting();
+    expect(heldBatchCount()).toBe(0);
+    dropPlaced();
+    expect(startMarker.parentNode).toBe(portal);
+    expect(endMarker.parentNode).toBe(portal);
   });
 });

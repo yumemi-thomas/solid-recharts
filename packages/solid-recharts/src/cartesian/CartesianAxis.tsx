@@ -422,14 +422,8 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
       name: props.name,
       orientation: props.orientation,
       index,
-      payload: {
-        coordinate: entry.coordinate,
-        value: entry.value,
-        index: entry.index,
-        offset: entry.offset,
-        tickCoord: entry.tickCoord ?? entry.coordinate,
-        isShow: entry.isShow ?? true,
-      },
+      // The tick as getTicks returns it, as recharts passes it (CartesianAxis.tsx:496).
+      payload: entry,
       visibleTicksCount: finalTicks().length,
       tickFormatter: props.tickFormatter,
       padding: props.padding ?? defaultPadding(),

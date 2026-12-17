@@ -142,11 +142,16 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
   const [measuredSize, setMeasuredElement] = useElementSize({
     box: "content-box",
     get initialSize() {
-      const style = wrapperStyle();
+      // recharts starts a responsive chart at the number in its merged style (RechartsWrapper.tsx:127-134):
+      // the style wins over the props, which win over the theme, and a string length starts at 0.
       return props.responsive
         ? {
-            width: getNumberOrZero(styleDimension(style.width)),
-            height: getNumberOrZero(styleDimension(style.height)),
+            width: getNumberOrZero(
+              props.style?.width ?? width() ?? themeDimension(theme()?.chart?.width),
+            ),
+            height: getNumberOrZero(
+              props.style?.height ?? height() ?? themeDimension(theme()?.chart?.height),
+            ),
           }
         : { width: getNumberOrZero(divWidth()), height: getNumberOrZero(divHeight()) };
     },

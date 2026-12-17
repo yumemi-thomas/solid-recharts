@@ -13,6 +13,9 @@ import {
   Legend,
   Line,
   LineChart,
+  RechartsThemeProvider,
+  XAxis,
+  lightTheme,
   Pie,
   PieChart,
   PolarAngleAxis,
@@ -63,6 +66,59 @@ describe("parity with recharts 3.11.3", () => {
     flush();
     expect(travellers()).toEqual(["5", "390"]);
     expect(linePoints()).toBe(4);
+  });
+
+  it("passes a custom tick the tick as recharts computes it, without added fields", () => {
+    // recharts 3.11.3 in Chromium, interval={0}: the payload has coordinate, index, offset and value only.
+    const keys = new Set<string>();
+    render(() => (
+      <LineChart
+        width={300}
+        height={200}
+        data={[
+          { name: "A", uv: 1 },
+          { name: "B", uv: 2 },
+        ]}
+      >
+        <XAxis
+          dataKey="name"
+          interval={0}
+          tick={(tickProps) => {
+            keys.add(Object.keys(tickProps.payload).sort().join(","));
+            return <g />;
+          }}
+        />
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    expect([...keys]).toEqual(["coordinate,index,offset,value"]);
+  });
+
+  it("starts a responsive chart at its numeric size, or its theme size, without ResizeObserver", () => {
+    // recharts: ResponsiveDiv's initial size is the number in the merged style (RechartsWrapper.tsx:127-134).
+    expect(typeof globalThis.ResizeObserver).toBe("undefined");
+    const svgSize = (container: Element): Array<string | null | undefined> => {
+      const svg = container.querySelector("svg.recharts-surface");
+      return [svg?.getAttribute("width"), svg?.getAttribute("height")];
+    };
+    const fromProps = render(() => (
+      <LineChart responsive width={400} height={300} data={[{ uv: 1 }, { uv: 2 }]}>
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    const fromTheme = render(() => (
+      <RechartsThemeProvider
+        value={{ ...lightTheme, chart: { ...lightTheme.chart, width: "500px", height: "200px" } }}
+      >
+        <LineChart responsive data={[{ uv: 1 }, { uv: 2 }]}>
+          <Line dataKey="uv" isAnimationActive={false} />
+        </LineChart>
+      </RechartsThemeProvider>
+    ));
+    flush();
+    expect(svgSize(fromProps.container)).toEqual(["400", "300"]);
+    expect(svgSize(fromTheme.container)).toEqual(["500", "200"]);
   });
 
   it("measures a style width given in px from the DOM, as recharts does with any string length", () => {

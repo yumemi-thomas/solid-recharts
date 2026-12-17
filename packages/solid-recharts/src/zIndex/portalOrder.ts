@@ -94,9 +94,19 @@ const batches = new Map<number, Map<Node, PlacedRange[]>>();
 
 /** Adds a layer created in this update. Returns a function that drops it, for a layer disposed before it settles. */
 export function addPendingRange(range: PortalRange): () => void {
-  pendingRanges.set(range, untrack(updateToken));
+  const created = untrack(updateToken);
+  pendingRanges.set(range, created);
   return () => {
-    pendingRanges.delete(range);
+    if (!pendingRanges.delete(range)) {
+      return;
+    }
+    // The update's batch is done when its last waiting layer goes away.
+    for (const other of pendingRanges.values()) {
+      if (other === created) {
+        return;
+      }
+    }
+    batches.delete(created);
   };
 }
 
@@ -165,4 +175,9 @@ export function placePendingRanges(): void {
       batches.delete(created);
     }
   }
+}
+
+/** How many updates still have layers held in order, for tests. */
+export function heldBatchCount(): number {
+  return batches.size;
 }
