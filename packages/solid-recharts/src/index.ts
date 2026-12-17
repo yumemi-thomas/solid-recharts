@@ -112,7 +112,7 @@ export type {
   TickOrientation,
 } from "./polar/PolarRadiusAxis";
 export { Radar } from "./polar/Radar";
-export type { RadarProps } from "./polar/Radar";
+export type { RadarProps, InternalRadarProps } from "./polar/Radar";
 export { PolarGrid } from "./polar/PolarGrid";
 export type { PolarGridProps } from "./polar/PolarGrid";
 export { RadialBar } from "./polar/RadialBar";
@@ -133,6 +133,8 @@ export { ErrorBar } from "./cartesian/ErrorBar";
 export type { ErrorBarProps, ErrorBarDirection } from "./cartesian/ErrorBar";
 export { Tooltip } from "./component/Tooltip";
 export type { TooltipProps } from "./component/Tooltip";
+export { Customized } from "./component/Customized";
+export type { CustomizedProps } from "./component/Customized";
 export { Cursor } from "./component/Cursor";
 export type { CursorProps, CursorDefinition } from "./component/Cursor";
 export { Text } from "./component/Text";

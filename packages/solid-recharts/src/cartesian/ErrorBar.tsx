@@ -250,8 +250,7 @@ function ErrorBarImpl(props: {
                             }
                             isActive={props.isAnimationActive}
                             duration={props.animationDuration}
-                          >
-                            {(style) => (
+                            renderStable={(style) => (
                               <line
                                 x1={c.x1}
                                 y1={c.y1}
@@ -259,12 +258,12 @@ function ErrorBarImpl(props: {
                                 y2={c.y2}
                                 style={{
                                   ...lineStyle,
-                                  transform: style.transform,
-                                  transition: style.transition,
+                                  transform: style().transform,
+                                  transition: style().transition,
                                 }}
                               />
                             )}
-                          </CSSTransitionAnimate>
+                          />
                         );
                       }}
                     </For>

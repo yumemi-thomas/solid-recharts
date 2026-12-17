@@ -877,10 +877,8 @@ describe("<Treemap /> runtime changes", () => {
     ));
     setColorPanel(["crimson", "darkorange"]);
     flush();
-    expect(getTileAttributes(container, 1).map((tile) => tile.fill)).toEqual([
-      "crimson",
-      "darkorange",
-    ]);
+    // As in recharts, an explicit `fill={undefined}` hides the color of the panel too.
+    expect(getTileAttributes(container, 1).map((tile) => tile.fill)).toEqual([null, null]);
     setFill("gold");
     flush();
     expect(getTileAttributes(container, 1).map((tile) => tile.fill)).toEqual(["gold", "gold"]);

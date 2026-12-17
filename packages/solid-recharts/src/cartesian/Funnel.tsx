@@ -226,15 +226,15 @@ export function computeFunnelTrapezoids({
       };
 
       return {
-        // Data/cell fields first (fill/stroke/name); computed geometry wins after,
-        // matching recharts' `omit(entry, ['width'])` (keeps the trapezoid width).
-        ...entry,
         ...trapezoidViewBox,
         name,
         val,
         value: val,
         tooltipPayload,
         tooltipPosition,
+        // A data field wins over the computed one with the same name, except for `width`.
+        ...entry,
+        width: trapezoidViewBox.width,
         payload: entry,
         parentViewBox,
         labelViewBox: trapezoidViewBox,

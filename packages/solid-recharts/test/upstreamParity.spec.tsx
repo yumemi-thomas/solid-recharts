@@ -1,0 +1,132 @@
+// Not a recharts port: behaviors that upstream's own specs do not cover, with expectations
+// captured from recharts 3.11.3 running in Chromium.
+import { describe, expect, it, vi } from "vitest";
+import { flush } from "solid-js";
+import { fireEvent, render } from "@solidjs/testing-library";
+import {
+  Funnel,
+  FunnelChart,
+  Legend,
+  Pie,
+  PieChart,
+  PolarAngleAxis,
+  Radar,
+  RadarChart,
+  Treemap,
+} from "../src";
+
+const tree = [
+  {
+    name: "a",
+    children: [
+      { name: "a1", value: 5 },
+      { name: "a2", value: 3 },
+    ],
+  },
+  { name: "b", children: [{ name: "b1", value: 4 }] },
+];
+
+describe("parity with recharts 3.11.3", () => {
+  it("Treemap calls onClick twice for one click in the nest mode", () => {
+    const names: unknown[] = [];
+    const { container } = render(() => (
+      <Treemap
+        width={300}
+        height={200}
+        data={tree}
+        dataKey="value"
+        type="nest"
+        isAnimationActive={false}
+        onClick={(node) => names.push(node.name)}
+      />
+    ));
+    const tile = container.querySelector(".recharts-treemap-depth-1 .recharts-rectangle");
+    expect(tile).not.toBeNull();
+    if (tile != null) {
+      fireEvent.click(tile);
+    }
+    expect(names).toEqual(["a", "a"]);
+  });
+
+  it("Funnel lets a data field win over the computed geometry", () => {
+    const data = [
+      { name: "A", value: 1, x: 7, height: 9 },
+      { name: "B", value: 2 },
+    ];
+    const { container } = render(() => (
+      <FunnelChart width={300} height={200}>
+        <Funnel data={data} dataKey="value" isAnimationActive={false} />
+      </FunnelChart>
+    ));
+    const paths = [...container.querySelectorAll("path.recharts-trapezoid")];
+    expect(paths.map((path) => path.getAttribute("d"))).toEqual([
+      "M 7,5L 152,5L 224.5,14L -65.5,14L 7,5 Z",
+      "M 5,100L 295,100L 150,195L 150,195L 5,100 Z",
+    ]);
+  });
+
+  it("Pie passes its class on to the sectors", () => {
+    const { container } = render(() => (
+      <PieChart width={300} height={200}>
+        <Pie
+          data={[{ value: 1 }, { value: 2 }]}
+          dataKey="value"
+          class="mine"
+          label
+          isAnimationActive={false}
+        />
+      </PieChart>
+    ));
+    expect([...container.querySelectorAll(".mine")].map((el) => el.getAttribute("class"))).toEqual([
+      "recharts-layer recharts-pie mine",
+      "recharts-sector mine",
+      "recharts-sector mine",
+    ]);
+  });
+
+  it("Radar passes its props to the enter and leave handlers, and to the legend", () => {
+    const onEnter = vi.fn();
+    const onLeave = vi.fn();
+    const legendContent = vi.fn((_props: object) => null);
+    const { container } = render(() => (
+      <RadarChart
+        width={300}
+        height={300}
+        data={[
+          { s: "a", v: 1 },
+          { s: "b", v: 2 },
+          { s: "c", v: 3 },
+        ]}
+      >
+        <PolarAngleAxis dataKey="s" />
+        <Legend content={legendContent} />
+        <Radar
+          dataKey="v"
+          name="R"
+          isAnimationActive={false}
+          onMouseEnter={onEnter}
+          onMouseLeave={onLeave}
+        />
+      </RadarChart>
+    ));
+    flush();
+    const polygon = container.querySelector(".recharts-radar-polygon path");
+    expect(polygon).not.toBeNull();
+    if (polygon != null) {
+      fireEvent.mouseEnter(polygon);
+      fireEvent.mouseLeave(polygon);
+    }
+    for (const handler of [onEnter, onLeave]) {
+      expect(handler).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ dataKey: "v", name: "R", isRange: false }),
+        expect.any(MouseEvent),
+      );
+      expect(handler.mock.calls[0]?.[0].points).toHaveLength(3);
+    }
+    expect(legendContent).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        payload: [expect.objectContaining({ payload: expect.objectContaining({ dataKey: "v" }) })],
+      }),
+    );
+  });
+});

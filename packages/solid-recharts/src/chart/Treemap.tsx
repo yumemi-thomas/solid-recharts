@@ -6,7 +6,6 @@
 // Solid deviations: `RegisterGraphicalItemId` -> `useUniqueId`; the `Array & { area }` row -> `{ items, area }`;
 // the drill-down state is derived from the data, so it resets when the data or the layout props change;
 // the element forms of `content`, `label` and `nestIndexContent` are not supported (no cloneElement);
-// in the nest mode, recharts calls `onClick` twice for one click (its handleClick and its tile both do), here it is called once.
 import { type Accessor, createMemo, createSignal, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Surface } from "../container/Surface";
@@ -434,8 +433,6 @@ export interface TreemapProps extends EventThrottlingProps {
    * Can be a number or a percent string like "100%".
    */
   height?: number | Percent;
-  /** Whether the chart measures its container. */
-  responsive?: boolean;
   /**
    * The source data. Each element should be an object.
    * The properties of each object represent the values of different data dimensions.
@@ -576,7 +573,6 @@ export const treemapDefaultProps = {
   aspectRatio: 0.5 * (1 + Math.sqrt(5)),
   nodeInset: 0,
   nodeGap: 0,
-  responsive: false,
   type: "flat",
   isAnimationActive: "auto",
   isUpdateAnimationActive: "auto",
@@ -1042,6 +1038,8 @@ function TreemapNodeView(props: {
     const shouldFire = firesUserEvents();
     if (chartProps().type === "nest" && node.depth > 0) {
       props.context.onNestClick(node);
+      // As in recharts, the click handler of the nest mode calls the user's `onClick` too, so it runs twice.
+      chartProps().onClick?.(node);
     }
     if (shouldFire) {
       chartProps().onClick?.(node);
@@ -1234,12 +1232,7 @@ const TreemapImpl = (props: { chartProps: ResolvedTreemapProps; id: string }): J
   const graphicalItems = createMemo(() => theme()?.graphicalItems);
   const pageBackground = createMemo(() => getEffectivePageBackground(theme()));
   const chartAttributes = createMemo<Record<string, unknown>>(() => ({
-    // `fill={undefined}` is the same as no `fill`: it must not hide the default styles of the tiles.
-    ...Object.fromEntries(
-      Object.entries(
-        pickSvgPropertiesKeepCase(omit(props.chartProps, "children", "class", "id")),
-      ).filter(([, value]) => value !== undefined),
-    ),
+    ...pickSvgPropertiesKeepCase(omit(props.chartProps, "children", "class", "id")),
     ...(props.chartProps.class == null ? undefined : { class: props.chartProps.class }),
     id: props.id,
   }));
@@ -1442,7 +1435,7 @@ export const Treemap = (outsideProps: TreemapProps): JSX.Element => {
         style={props.style}
         width={props.width}
         height={props.height}
-        responsive={props.responsive}
+        responsive={false}
         dispatchTouchEvents={false}
       >
         <TreemapImpl chartProps={props} id={id} />

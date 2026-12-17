@@ -36,14 +36,12 @@ describe("public exports", () => {
     expect(Object.keys(publicApi).sort()).toEqual(port.values);
   });
 
-  it("exports every value that recharts exports, except the React-only ones", () => {
-    // `Customized` clones elements. Charts render plain components, so it is not ported.
-    expect(without(upstream.values, port.values)).toEqual(["Customized"]);
+  it("exports every value that recharts exports", () => {
+    expect(without(upstream.values, port.values)).toEqual([]);
   });
 
-  it("exports every type that recharts exports, except those without a counterpart", () => {
-    // The mouse handlers of Radar take DOM events only, so there are no internal props to name.
-    expect(without(upstream.types, port.types)).toEqual(["CustomizedProps", "InternalRadarProps"]);
+  it("exports every type that recharts exports", () => {
+    expect(without(upstream.types, port.types)).toEqual([]);
   });
 
   it("adds only the known values on top of recharts", () => {

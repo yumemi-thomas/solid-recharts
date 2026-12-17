@@ -1112,8 +1112,8 @@ describe("<PolarAngleAxis />", () => {
         expectLastCalledWith(spy, [
           {
             // Deviation: recharts auto-ids RadialBar as `radialBar-N`; this port uses
-            // the kebab `recharts-radial-bar-…` prefix (an internal id detail).
-            id: expect.stringMatching(/recharts-radial-bar-/),
+            // the kebab `recharts-radialBar-…` prefix (an internal id detail).
+            id: expect.stringMatching(/recharts-radialBar-/),
             maxBarSize: undefined,
             minAngle: 0,
             minPointSize: 0,
@@ -1301,7 +1301,7 @@ describe("<PolarAngleAxis />", () => {
         const { spy } = renderTestCase((state) => selectPolarItemsSettings(state, "angleAxis", 0));
         expectLastCalledWith(spy, [
           {
-            id: expect.stringMatching(/recharts-radial-bar-/),
+            id: expect.stringMatching(/recharts-radialBar-/),
             maxBarSize: undefined,
             minAngle: 0,
             minPointSize: 0,
@@ -1407,7 +1407,7 @@ describe("<PolarAngleAxis />", () => {
         const { spy } = renderTestCase((state) => selectPolarItemsSettings(state, "angleAxis", 0));
         expectLastCalledWith(spy, [
           {
-            id: expect.stringMatching(/recharts-radial-bar-/),
+            id: expect.stringMatching(/recharts-radialBar-/),
             maxBarSize: undefined,
             minAngle: 0,
             minPointSize: 0,

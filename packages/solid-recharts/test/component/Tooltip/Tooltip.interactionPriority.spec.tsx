@@ -581,16 +581,15 @@ describe("Tooltip interaction priority (current behaviour)", () => {
       });
 
       /*
-       * Deviation: upstream, chart B never sees the defaultIndex of chart A, because A sends it
-       * before B has subscribed (its test asserts spyB false, and no tooltip in B, and calls that
-       * surprising). Here both charts have subscribed by the time A sends, so mount order does not
-       * matter.
+       * Mount order matters: chart A sends its defaultIndex state from an effect during the first commit,
+       * before chart B has subscribed to the sync event, and A does not send it again later.
+       * So chart B never sees chart A's defaultIndex. No issue is known for this yet.
        */
-      it("defaultIndex in the chart that mounts first also reaches the other chart", () => {
+      it("defaultIndex in the chart that mounts first does not reach the other chart", () => {
         const { wrapperA, wrapperB, spyB } = renderDefaultIndexFirst(selectSyncInteractionActive);
         expectTooltipPayload(wrapperA, defaultIndexLabel, defaultIndexContent);
-        expect(spyB).toHaveBeenLastCalledWith(true);
-        expectTooltipPayload(wrapperB, defaultIndexLabel, defaultIndexContent);
+        expect(spyB).toHaveBeenLastCalledWith(false);
+        expectTooltipNotVisible(wrapperB);
       });
 
       it("keyboard navigation in chart A shows up in chart B", () => {

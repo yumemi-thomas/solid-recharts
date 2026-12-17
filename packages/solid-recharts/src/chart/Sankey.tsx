@@ -1227,8 +1227,6 @@ interface SankeyOwnProps extends EventThrottlingProps {
    * @example <Sankey link={{ fill: '#77c878' }} />
    */
   link?: SankeyLinkOptions;
-  /** Whether the chart measures its container. */
-  responsive?: boolean;
   style?: JSX.CSSProperties;
   class?: string;
   children?: JSX.Element;
@@ -1304,7 +1302,6 @@ export const sankeyDefaultProps = {
   nodeWidth: 10,
   sort: true,
   verticalAlign: "justify",
-  responsive: false,
 } as const satisfies Partial<SankeyProps>;
 
 const sankeyOptions: ChartOptions = {
@@ -1691,7 +1688,7 @@ export const Sankey = (outsideProps: SankeyProps): JSX.Element => {
         style={props.style}
         width={props.width}
         height={props.height}
-        responsive={props.responsive}
+        responsive={false}
       >
         <SetTooltipEntrySettings tooltipEntrySettings={tooltipEntrySettings()} />
         <SankeyImpl chartProps={props} id={id} />

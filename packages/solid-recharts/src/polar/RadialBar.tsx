@@ -104,11 +104,7 @@ import {
   selectRadialBarLegendPayload,
   selectRadialBarSectors,
 } from "../state/selectors/radialBarSelectors";
-import {
-  selectActiveTooltipDataKey,
-  selectActiveTooltipGraphicalItemId,
-  selectActiveTooltipIndex,
-} from "../state/selectors/tooltipSelectors";
+import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
 import { RadialBarSettings } from "../state/types/RadialBarSettings";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { ChartData } from "../state/chartDataSlice";
@@ -652,7 +648,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
   const fillObject = createMemo<RechartsFill | undefined>(
     () => splitFill(props.fill).fillObject ?? themeFillObject(),
   );
-  const id = useUniqueId("recharts-radial-bar", () => props.id);
+  const id = useUniqueId("recharts-radialBar", () => props.id);
 
   const settings = (): RadialBarSettings => ({
     id,
@@ -780,12 +776,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
   // Active-sector tracking drives `activeShape` (the hovered sector renders with
   // the activeShape option instead of the regular shape). Matches Pie's pattern.
   const activeIndex = useAppSelector(selectActiveTooltipIndex);
-  const activeDataKey = useAppSelector(selectActiveTooltipDataKey);
-  const activeGraphicalItemId = useAppSelector(selectActiveTooltipGraphicalItemId);
-  const isSectorActive = (index: number): boolean =>
-    String(index) === activeIndex() &&
-    (activeDataKey() == null || merged.dataKey === activeDataKey()) &&
-    (activeGraphicalItemId() == null || activeGraphicalItemId() === id);
+  const isSectorActive = (index: number): boolean => String(index) === activeIndex();
   // recharts: `isActive = Boolean(activeShape && activeIndex === String(i))` — the
   // active-shape wrapper (`.recharts-active-shape`) is gated on `activeShape` being
   // truthy, so a falsy `activeShape={false}` never marks a sector active.

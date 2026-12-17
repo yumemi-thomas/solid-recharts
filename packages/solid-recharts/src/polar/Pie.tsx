@@ -898,6 +898,10 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   const id = useUniqueId("recharts-pie", () => props.id);
   const propsWithoutId = omit(merged, "id", "children");
   const presentationProps = createMemo(() => svgPropertiesNoEventsKeepCase({ ...propsWithoutId }));
+  // As in recharts, the sectors get the class of the Pie, unless their data entry or Cell has its own.
+  const sectorPresentationProps = createMemo(() =>
+    merged.class == null ? presentationProps() : { ...presentationProps(), class: merged.class },
+  );
 
   const theme = useRechartsTheme();
   const graphicalItems = (): ReadonlyArray<ColorGraphicalItemStyle> =>
@@ -939,7 +943,7 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
         outerRadius: merged.outerRadius,
         cornerRadius: merged.cornerRadius,
         maxRadius: merged.maxRadius,
-        presentationProps: presentationProps(),
+        presentationProps: sectorPresentationProps(),
       }),
       {
         add: (next) => store.actions.graphicalItems.addPolarGraphicalItem(next),

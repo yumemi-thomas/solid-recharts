@@ -90,7 +90,7 @@ describe("Radar event handlers", () => {
           onMouseMove={(e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseLeave={(e) => {
+          onMouseLeave={(_props, e) => {
             getRelativeCoordinate(e);
           }}
           onMouseOver={(e) => {
@@ -99,7 +99,7 @@ describe("Radar event handlers", () => {
           onMouseOut={(e) => {
             getRelativeCoordinate(e);
           }}
-          onMouseEnter={(e) => {
+          onMouseEnter={(_props, e) => {
             getRelativeCoordinate(e);
           }}
           onTouchStart={(e) => {

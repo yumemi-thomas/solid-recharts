@@ -22,7 +22,7 @@
 //    and are processed in that same flush's continuation — so it must NOT call
 //    `flush()`: inside an effect callback that is a no-op and trips
 //    FLUSH_IN_EFFECT_CALLBACK.
-import { createEffect, untrack } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import { useAppStore } from "../state/hooks";
 import {
   selectEventEmitter,
@@ -53,6 +53,14 @@ const inactiveSyncState: TooltipSyncState = {
   graphicalItemId: undefined,
 };
 
+/** The order in which the synchronised charts were mounted, by their event emitter symbol. */
+const chartMountOrders = new Map<symbol, number>();
+let mountedCharts = 0;
+const takeMountOrder = (): number => {
+  mountedCharts += 1;
+  return mountedCharts;
+};
+
 /**
  * Listens for tooltip sync events from other charts and writes the appropriate
  * sync interaction state based on this chart's `syncMethod`. Mirrors recharts'
@@ -60,6 +68,10 @@ const inactiveSyncState: TooltipSyncState = {
  */
 function useTooltipSyncEventsListener(store: RechartsStore): void {
   const viewBox = useViewBox();
+  const mountOrder = takeMountOrder();
+  // A write is visible from the next flush, so this differs from the token of the current
+  // subscription for as long as the effects that run together with it.
+  const [settledSubscription, setSettledSubscription] = createSignal<symbol | undefined>(undefined);
 
   createEffect(
     () => {
@@ -88,6 +100,17 @@ function useTooltipSyncEventsListener(store: RechartsStore): void {
         }
         if (mySyncId !== incomingSyncId) {
           // Not for this chart.
+          return;
+        }
+        /*
+         * React runs the cleanups of all effects before it runs the effects, in mount order. So when both
+         * charts change in the same commit, a chart mounted earlier sends its event while this one is
+         * unsubscribed. Solid subscribes first and sends after, so the event has to be ignored here.
+         */
+        if (
+          untrack(settledSubscription) !== subscription &&
+          (chartMountOrders.get(emitter) ?? mountOrder) < mountOrder
+        ) {
           return;
         }
 
@@ -193,11 +216,19 @@ function useTooltipSyncEventsListener(store: RechartsStore): void {
         });
       };
 
+      const subscription = Symbol("tooltip sync subscription");
+      setSettledSubscription(subscription);
+      if (myEventEmitter != null) {
+        chartMountOrders.set(myEventEmitter, mountOrder);
+      }
       syncEventCenter.on(TOOLTIP_SYNC_EVENT, listener);
       // The effect (apply) callback is a leaf scope — return cleanup, don't call
       // onCleanup (which would warn NO_OWNER_CLEANUP). Runs before the next apply.
       return () => {
         syncEventCenter.off(TOOLTIP_SYNC_EVENT, listener);
+        if (myEventEmitter != null) {
+          chartMountOrders.delete(myEventEmitter);
+        }
       };
     },
   );

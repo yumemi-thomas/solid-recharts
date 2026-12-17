@@ -112,6 +112,8 @@ export type AngleAxisForRadar = {
   range: AxisRange;
 };
 
+type RadarMouseEvent = MouseEvent & { currentTarget: SVGPolygonElement; target: Element };
+
 export type RadarComposedData = {
   points: RadarPoint[];
   baseLinePoints: RadarPoint[];
@@ -287,12 +289,10 @@ export interface RadarProps<DataPointType = Record<string, unknown>, DataValueTy
   animationMatchBy?: AnimationMatchByProp<RadarPoint>;
   onAnimationStart?: () => void;
   onAnimationEnd?: () => void;
-  // User pointer handlers, forwarded to the polygon path. recharts' 2-arg
-  // props-first mouse-enter/leave signature is a deferred deviation; these
-  // single-arg (event-only) handlers are wired straight onto the path.
+  // The enter and leave handlers get the Radar props first, the others only get the event.
   onClick?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
-  onMouseEnter?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
-  onMouseLeave?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
+  onMouseEnter?: (props: InternalRadarProps, event: RadarMouseEvent) => void;
+  onMouseLeave?: (props: InternalRadarProps, event: RadarMouseEvent) => void;
   onMouseMove?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
   onMouseOver?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
   onMouseOut?: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent>;
@@ -338,6 +338,10 @@ export const radarDefaultProps = {
   legendType: "rect",
   zIndex: DefaultZIndexes.area,
 } as const satisfies Partial<RadarProps>;
+
+/** The props that the `onMouseEnter` and `onMouseLeave` handlers receive. */
+export type InternalRadarProps = Omit<RadarProps, "children" | "fill"> &
+  RadarComposedData & { fill?: string };
 
 export function Radar<DataPointType = Record<string, unknown>, DataValueType = unknown>(
   props: RadarProps<DataPointType, DataValueType>,
@@ -468,6 +472,22 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
     },
   }));
 
+  // Reading `children` would create them again.
+  const propsWithoutChildren = omit(merged, "children");
+  const getInternalProps = (): InternalRadarProps => ({
+    ...propsWithoutChildren,
+    id,
+    points: radar()?.points ?? [],
+    baseLinePoints: radar()?.baseLinePoints ?? [],
+    isRange: radar()?.isRange ?? false,
+  });
+  const polygonMouseHandlers = {
+    onMouseEnter: (event: RadarMouseEvent): void =>
+      merged.onMouseEnter?.(getInternalProps(), event),
+    onMouseLeave: (event: RadarMouseEvent): void =>
+      merged.onMouseLeave?.(getInternalProps(), event),
+  };
+
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
@@ -478,6 +498,7 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
       color: mainColor(),
       fill: fillObject(),
       value: getTooltipNameProp(merged.name, merged.dataKey),
+      payload: { ...propsWithoutChildren },
     },
   ]);
 
@@ -583,6 +604,7 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
           <Polygon
             {...baseProps()}
             {...eventHandlers()}
+            {...polygonMouseHandlers}
             fill={paint()}
             points={frame().items}
             baseLinePoints={stepBaseLinePoints()}

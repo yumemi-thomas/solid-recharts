@@ -30,7 +30,6 @@ import {
   svgPropertiesNoEvents,
   svgPropertiesNoEventsKeepCase,
 } from "../util/svgPropertiesNoEvents";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 import type { ChartOffsetInternal, TickItem } from "../util/types";
@@ -340,9 +339,6 @@ const defaultLegacyGridThemeProps: ColorStyles2D = {
   stroke: "#ccc",
 };
 
-const getOwnLineAttributes = (option: GridLineType): Record<string, unknown> =>
-  typeof option === "object" && option != null ? svgPropertiesAndEvents({ ...option }) : {};
-
 export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
   const horizontalFills = useFillPaints(
     () => props.horizontalFill,
@@ -630,14 +626,7 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
     typeof option() === "function" ? (
       line.custom
     ) : (
-      <line
-        {...lineAttributes()}
-        {...getOwnLineAttributes(option())}
-        x1={line.x1}
-        y1={line.y1}
-        x2={line.x2}
-        y2={line.y2}
-      />
+      <line {...lineAttributes()} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
     );
 
   return (
