@@ -401,6 +401,26 @@ const getExplicitTextAnchor = (label: Props): TextAnchor | undefined => {
 };
 
 /**
+ * The props that custom `content` receives: the computed x and y, so that custom labels can be
+ * positioned the same way the built-in Text label is, then the props of the label, which win, and the
+ * viewBox (recharts Label.tsx propsWithViewBox). Only x and y are forwarded (not the anchors): a custom
+ * label that spreads its props into a nested Label would otherwise have that Label's own computed
+ * anchors overridden by the inherited ones. https://github.com/recharts/recharts/issues/5067
+ */
+export const getLabelContentProps = (
+  label: ResolvedLabelProps,
+  box: PolarViewBoxRequired | TrapezoidViewBox,
+): Props => {
+  const attrs =
+    isPolarViewBox(box) && isRadialPosition(label.position)
+      ? undefined
+      : getLabelPositionAttributes(box, label);
+  const computedPosition = attrs == null ? {} : { x: attrs.x, y: attrs.y };
+  const ownProps = omit(label, "content");
+  return { ...computedPosition, ...ownProps, viewBox: box };
+};
+
+/**
  * The Text that a label draws for its value: the SVG attributes of the label, and the label of the
  * Text that take over from them. Undefined if the label draws custom `content` or no value.
  */
@@ -531,13 +551,8 @@ export function Label(outerProps: Props): JSX.Element {
 
   /*
    * Custom content render-prop: its args are computed as DATA (the function + the props it
-   * receives); the <Show> below invokes it inline so this memo never returns JSX.
-   * Custom content receives the computed x and y too, so that custom labels
-   * can be positioned the same way the built-in Text label is. Explicitly
-   * passed props win over the computed values. Only x and y are forwarded (not the anchors):
-   * a custom label that spreads its props into a nested Label would otherwise have that
-   * Label's own computed anchors overridden by the inherited ones.
-   * https://github.com/recharts/recharts/issues/5067
+   * receives, see getLabelContentProps); the <Show> below invokes it inline so this memo never
+   * returns JSX.
    */
   const customLabel = createMemo(() => {
     const box = viewBox();
@@ -545,10 +560,7 @@ export function Label(outerProps: Props): JSX.Element {
     if (box == null || typeof content !== "function") {
       return undefined;
     }
-    const attrs = positionAttrs();
-    const computedPosition = attrs == null ? {} : { x: attrs.x, y: attrs.y };
-    const ownProps = omit(props(), "content");
-    return { content, args: { ...computedPosition, ...ownProps, viewBox: box } };
+    return { content, args: getLabelContentProps(props(), box) };
   });
 
   return (

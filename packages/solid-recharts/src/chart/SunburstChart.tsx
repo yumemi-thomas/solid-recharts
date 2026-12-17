@@ -10,11 +10,13 @@ import { scaleLinear } from "d3-scale";
 import { Surface } from "../container/Surface";
 import { Layer } from "../container/Layer";
 import { Sector, type SectorProps } from "../shape/Sector";
-import { Text, type Props as TextProps } from "../component/Text";
-import type { Props as LabelProps } from "../component/Label";
+import type { Props as TextProps } from "../component/Text";
+import type { LabelText, Props as LabelProps } from "../component/Label";
 import {
   type ImplicitLabelListType,
   LabelList,
+  type LabelTextOf,
+  LabelTextProvider,
   type PolarLabelListEntry,
   PolarLabelListContextProvider,
   type Props as LabelListProps,
@@ -285,42 +287,31 @@ function toScaleInput(value: unknown): number {
 }
 
 /**
- * Keep the default labels' Text-only options and baseline while LabelList supplies
- * the sector coordinates, branch label theme, and background layering.
+ * The Text of a default label: the Text-only options and baseline of the chart, while LabelList
+ * supplies the sector coordinates, branch label theme, and background layering (recharts
+ * SunburstChart.tsx:333-364, SunburstLabelContent).
  */
-function SunburstLabelContent(
-  props: LabelProps & { textOptions: TextProps | undefined },
-): JSX.Element {
-  const theme = useRechartsTheme();
-  const rest = omit(
-    props,
-    "textOptions",
-    "value",
-    "fill",
-    "style",
-    "background",
-    "halo",
-    "x",
-    "y",
-    "children",
-  );
-  return (
-    <Text
-      {...props.textOptions}
-      {...svgPropertiesAndEventsKeepCase({ ...rest })}
-      class={props.class}
-      x={props.x}
-      y={props.y}
-      fill={theme() == null ? props.textOptions?.fill : props.fill}
-      style={props.style}
-      alignmentBaseline="middle"
-      textAnchor="middle"
-      background={props.background}
-      halo={props.halo}
-    >
-      {props.value}
-    </Text>
-  );
+function getSunburstLabelText(
+  label: LabelProps,
+  textOptions: TextProps | undefined,
+  isThemed: boolean,
+): LabelText {
+  const rest = omit(label, "value", "fill", "style", "background", "halo", "x", "y", "children");
+  return {
+    attributes: { ...textOptions, ...svgPropertiesAndEventsKeepCase({ ...rest }) },
+    text: {
+      class: label.class,
+      x: label.x,
+      y: label.y,
+      fill: isThemed ? label.fill : textOptions?.fill,
+      style: label.style,
+      alignmentBaseline: "middle",
+      textAnchor: "middle",
+      background: label.background,
+      halo: label.halo,
+      children: label.value,
+    },
+  };
 }
 
 function isLabelListProps(label: ImplicitLabelListType | undefined): label is LabelListProps {
@@ -344,9 +335,10 @@ function getSharedLabelStyle(
 }
 
 function SunburstLabels(props: Pick<SunburstChartProps, "label" | "textOptions">): JSX.Element {
-  const content = (labelProps: LabelProps): JSX.Element => (
-    <SunburstLabelContent {...labelProps} textOptions={props.textOptions} />
-  );
+  const theme = useRechartsTheme();
+  // Called by the LabelList as it builds its labels, which tracks what it reads.
+  const labelTextOf: LabelTextOf = (label) =>
+    getSunburstLabelText(label, props.textOptions, theme() != null);
   const textProps = createMemo<LabelListProps>(() => {
     const {
       ref: _ref,
@@ -371,11 +363,9 @@ function SunburstLabels(props: Pick<SunburstChartProps, "label" | "textOptions">
   return (
     <Switch>
       <Match when={props.label == null || props.label === true}>
-        <LabelList
-          {...textProps()}
-          pointerEvents={textProps().pointerEvents ?? "none"}
-          content={content}
-        />
+        <LabelTextProvider value={labelTextOf}>
+          <LabelList {...textProps()} pointerEvents={textProps().pointerEvents ?? "none"} />
+        </LabelTextProvider>
       </Match>
       <Match when={customContent()}>
         {(custom) => (

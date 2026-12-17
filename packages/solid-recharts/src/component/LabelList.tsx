@@ -15,6 +15,7 @@ import type { Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   defaultLabelProps,
+  getLabelContentProps,
   getLabelText,
   type LabelContentType,
   type LabelFormatter,
@@ -392,6 +393,18 @@ function labelPropsEqual(a: object, b: object): boolean {
 }
 
 /**
+ * Draws each label of a LabelList as a Text built from the props that custom `content` would receive,
+ * or nothing if it returns undefined. A chart whose default labels are such a Text, with options of
+ * its own (SunburstChart), provides it around its LabelList, so that its labels are built in one pass
+ * like the built-in ones, instead of rendering a component for each label.
+ */
+export type LabelTextOf = (contentProps: LabelProps) => LabelText | undefined;
+
+const LabelTextContext = createContext<LabelTextOf | null>(null);
+
+export const LabelTextProvider = LabelTextContext;
+
+/**
  * A label of the list: the props of its Label, and the Text that Label draws unless it has custom
  * `content`. The key is recharts' `label-${index}`; it changes when the text gains or loses its
  * background, which changes its root element.
@@ -436,6 +449,7 @@ export function LabelList(props: Props): JSX.Element {
   const resolveLabelTheme = useDataLabelThemeResolver();
   const theme = useRechartsTheme();
   const dataLabelColors = useDataLabelColors();
+  const textOf = useContext(LabelTextContext);
   const pageBackground = createMemo(() => getEffectivePageBackground(theme()));
   // The items build their label entries anew on each change. An entry equal to the one at the same
   // position before is kept, so the labels whose entry did not change are not updated (F4).
@@ -543,7 +557,9 @@ export function LabelList(props: Props): JSX.Element {
       const box = isPolarViewBox(entry.viewBox)
         ? entry.viewBox
         : cartesianViewBoxToTrapezoid(entry.viewBox);
-      const text = getLabelText(resolveDefaultProps(label, defaultLabelProps), box);
+      const resolved = resolveDefaultProps(label, defaultLabelProps);
+      const text =
+        textOf == null ? getLabelText(resolved, box) : textOf(getLabelContentProps(resolved, box));
       if (text == null || !isTextDrawn({ ...text.attributes, ...text.text })) {
         return;
       }
