@@ -22,6 +22,7 @@ import {
   AxisDomain,
   AxisDomainTypeInput,
   AxisTick,
+  CartesianTickSettings,
   Coordinate,
   DataKey,
   ScaleType,
@@ -42,6 +43,7 @@ import { usePolarChartLayout } from "../context/chartLayoutContext";
 import { getAxisTypeBasedOnLayout } from "../util/getAxisTypeBasedOnLayout";
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
 import { registerInStore } from "../state/registerInStore";
+import { getClassFromUnknown } from "../util/getClassFromUnknown";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 
@@ -113,8 +115,9 @@ export interface PolarAngleAxisProps<DataPointType = unknown, DataValueType = un
    * Tick labels: boolean toggles the default `<Text>`; a function is called per
    * tick with {@link PolarAngleTickContentProps} (recharts' renderTickItem props).
    * ELEMENT form is unsupported (Solid cannot clone-and-inject computed props).
+   * An object supplies props of the tick `<Text>`; its `class` goes on each tick group.
    */
-  tick?: TickProp<PolarAngleTickContentProps>;
+  tick?: CartesianTickSettings | TickProp<PolarAngleTickContentProps>;
   tickCount?: number;
   tickFormatter?: (value: unknown, index: number) => string;
   /** Tick lines: boolean toggles them; an object supplies extra presentation
@@ -285,7 +288,10 @@ const AngleAxisTick = (props: AngleTickProps): JSX.Element => {
   );
   return (
     // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
-    <g class="recharts-layer recharts-polar-angle-axis-tick" {...events()}>
+    <g
+      class={["recharts-layer recharts-polar-angle-axis-tick", getClassFromUnknown(props.tick)]}
+      {...events()}
+    >
       <Show when={props.tickLine}>
         {/* Object-form tickLine: extra presentation props merged AFTER the
             defaults but BEFORE the coords (reference tickLineProps order —

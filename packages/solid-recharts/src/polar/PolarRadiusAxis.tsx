@@ -25,6 +25,7 @@ import {
   AxisDomain,
   AxisDomainTypeInput,
   AxisTick,
+  CartesianTickSettings,
   Coordinate,
   DataKey,
   ScaleType,
@@ -46,6 +47,7 @@ import {
   pickPolarAxisSvgProps,
 } from "./PolarAngleAxis";
 import { registerInStore } from "../state/registerInStore";
+import { getClassFromUnknown } from "../util/getClassFromUnknown";
 
 export type TickOrientation = "left" | "right" | "middle";
 
@@ -76,8 +78,9 @@ export interface PolarRadiusAxisProps<DataPointType = unknown, DataValueType = u
    * Tick labels: boolean toggles the default `<Text>`; a function is called per
    * tick with {@link PolarRadiusTickContentProps} (recharts' renderTickItem props).
    * ELEMENT form is unsupported (Solid cannot clone-and-inject computed props).
+   * An object supplies props of the tick `<Text>`; its `class` goes on each tick group.
    */
-  tick?: TickProp<PolarRadiusTickContentProps>;
+  tick?: CartesianTickSettings | TickProp<PolarRadiusTickContentProps>;
   tickCount?: number;
   tickFormatter?: (value: unknown, index: number) => string;
   /** The axis line: boolean toggles it; an object supplies extra presentation
@@ -210,7 +213,10 @@ const RadiusAxisTick = (props: RadiusTickProps): JSX.Element => {
   );
   return (
     // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
-    <g class="recharts-layer recharts-polar-radius-axis-tick" {...events()}>
+    <g
+      class={["recharts-layer recharts-polar-radius-axis-tick", getClassFromUnknown(props.tick)]}
+      {...events()}
+    >
       {/* Function-form tick: call with recharts' tick-content props. Ternary (not
         <Show>) so the constant branch doesn't trip STRICT_READ. ELEMENT-form is
         unsupported (Solid can't clone-and-inject computed props into an evaluated

@@ -54,6 +54,7 @@ import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import type { Styles1D, TextStyles } from "../theme/RechartsTheme";
 import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
 import { RenderedTicksReporter } from "./RenderedTicksReporter";
+import { getClassFromUnknown } from "../util/getClassFromUnknown";
 
 /** The orientation of the axis in correspondence to the chart */
 export type Orientation = XAxisOrientation | YAxisOrientation;
@@ -267,14 +268,6 @@ const getAxisLineCoord = (
 };
 
 /** The `class` of an option that can also be a boolean or a function. */
-const getOptionClass = (option: unknown): string | undefined =>
-  typeof option === "object" &&
-  option != null &&
-  "class" in option &&
-  typeof option.class === "string"
-    ? option.class
-    : undefined;
-
 type Stringifiable = { toString(): string };
 
 export const isStringifiable = (value: unknown): value is Stringifiable =>
@@ -483,7 +476,7 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
                 props.orientation,
                 props.mirror,
               )}
-              class={["recharts-cartesian-axis-line", getOptionClass(props.axisLine)]}
+              class={["recharts-cartesian-axis-line", getClassFromUnknown(props.axisLine)]}
             />
           </Show>
           <g class={`recharts-cartesian-axis-ticks recharts-${props.axisType}-ticks`}>
@@ -522,7 +515,7 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
                             {...getTickProps(item(), index)}
                             class={[
                               "recharts-cartesian-axis-tick-value",
-                              getOptionClass(props.tick),
+                              getClassFromUnknown(props.tick),
                             ]}
                           >
                             {getTickText(item().entry.value, index)}
@@ -544,7 +537,7 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
                           {...item().line}
                           class={[
                             "recharts-cartesian-axis-tick-line",
-                            getOptionClass(props.tickLine),
+                            getClassFromUnknown(props.tickLine),
                           ]}
                         />
                       </Show>

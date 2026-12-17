@@ -77,4 +77,19 @@ describe("<PolarAngleAxis /> in RadarChart", () => {
 
     expect(container.querySelectorAll(".recharts-polar-angle-axis-tick")).toHaveLength(4);
   });
+
+  // recharts puts clsx('recharts-polar-angle-axis-tick', getClassNameFromUnknown(tick)) on each
+  // tick group (PolarAngleAxis.tsx:455).
+  it("adds the class of a tick settings object to each tick group", () => {
+    const { container } = render(() => (
+      <RadarChart width={500} height={500} data={data}>
+        <PolarAngleAxis dataKey="subject" tick={{ class: "tk" }} />
+      </RadarChart>
+    ));
+    flush();
+
+    expect(container.querySelectorAll(".recharts-polar-angle-axis-tick.tk")).toHaveLength(4);
+    // The tick text keeps only its own class, as in recharts.
+    expect(container.querySelectorAll(".recharts-polar-angle-axis-tick-value.tk")).toHaveLength(0);
+  });
 });

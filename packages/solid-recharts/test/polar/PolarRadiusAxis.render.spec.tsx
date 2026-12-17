@@ -69,4 +69,22 @@ describe("<PolarRadiusAxis /> in RadarChart", () => {
       0,
     );
   });
+
+  // recharts puts clsx('recharts-polar-radius-axis-tick', getClassNameFromUnknown(tick)) on each
+  // tick group (PolarRadiusAxis.tsx:385).
+  it("adds the class of a tick settings object to each tick group", () => {
+    const { container } = render(() => (
+      <RadarChart width={500} height={500} data={data}>
+        <PolarRadiusAxis tick={{ class: "rt" }} />
+        <Radar dataKey="value" isAnimationActive={false} />
+      </RadarChart>
+    ));
+    flush();
+
+    const ticks = container.querySelectorAll(".recharts-polar-radius-axis-tick");
+    expect(ticks.length).toBeGreaterThan(0);
+    expect(container.querySelectorAll(".recharts-polar-radius-axis-tick.rt")).toHaveLength(
+      ticks.length,
+    );
+  });
 });
