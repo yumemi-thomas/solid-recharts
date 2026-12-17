@@ -9,6 +9,7 @@
 //  - `labelRef` is a callback ref (recharts: a RefObject) receiving the rendered <text>.
 //  - context value carries an `Accessor<TrapezoidViewBox>` (Solid context is fixed
 //    at provide-time; the accessor keeps the box reactive).
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createContext, createMemo, merge, omit, Show, untrack, useContext } from "solid-js";
 import type { Accessor } from "solid-js";
@@ -161,14 +162,17 @@ const CartesianLabelContext = createContext<Accessor<TrapezoidViewBox> | null>(n
 export function CartesianLabelContextProvider(
   props: TrapezoidViewBox & { children: JSX.Element },
 ): JSX.Element {
-  const viewBox = createMemo<TrapezoidViewBox>(() => ({
-    x: props.x,
-    y: props.y,
-    upperWidth: props.upperWidth,
-    lowerWidth: props.lowerWidth,
-    width: props.width,
-    height: props.height,
-  }));
+  const viewBox = createMemo<TrapezoidViewBox>(
+    () => ({
+      x: props.x,
+      y: props.y,
+      upperWidth: props.upperWidth,
+      lowerWidth: props.lowerWidth,
+      width: props.width,
+      height: props.height,
+    }),
+    { equals: shallowEqual },
+  );
   return <CartesianLabelContext value={viewBox}>{props.children}</CartesianLabelContext>;
 }
 
@@ -192,15 +196,18 @@ const PolarLabelContext = createContext<Accessor<PolarViewBoxRequired> | null>(n
 export function PolarLabelContextProvider(
   props: PolarViewBoxRequired & { children: JSX.Element },
 ): JSX.Element {
-  const viewBox = createMemo<PolarViewBoxRequired>(() => ({
-    cx: props.cx,
-    cy: props.cy,
-    innerRadius: props.innerRadius,
-    outerRadius: props.outerRadius,
-    startAngle: props.startAngle,
-    endAngle: props.endAngle,
-    clockWise: props.clockWise,
-  }));
+  const viewBox = createMemo<PolarViewBoxRequired>(
+    () => ({
+      cx: props.cx,
+      cy: props.cy,
+      innerRadius: props.innerRadius,
+      outerRadius: props.outerRadius,
+      startAngle: props.startAngle,
+      endAngle: props.endAngle,
+      clockWise: props.clockWise,
+    }),
+    { equals: shallowEqual },
+  );
   return <PolarLabelContext value={viewBox}>{props.children}</PolarLabelContext>;
 }
 
@@ -370,19 +377,22 @@ export function Label(outerProps: Props): JSX.Element {
     getLabelBackgroundZIndex(labelZIndex(), props().background),
   );
 
-  const viewBox = createMemo<PolarViewBoxRequired | TrapezoidViewBox | undefined>(() => {
-    const fromProps = props().viewBox;
-    if (fromProps != null) {
-      return isPolarViewBox(fromProps) ? fromProps : cartesianViewBoxToTrapezoid(fromProps);
-    }
-    /*
-     * A centered label goes to the center of the plot area, unless the label is inside of an element
-     * with its own polar viewBox (Pie, PolarRadiusAxis). https://github.com/recharts/recharts/issues/6030
-     */
-    return props().position === "center"
-      ? (parentPolarViewBox?.() ?? cartesianViewBox())
-      : (polarViewBox() ?? cartesianViewBox());
-  });
+  const viewBox = createMemo<PolarViewBoxRequired | TrapezoidViewBox | undefined>(
+    () => {
+      const fromProps = props().viewBox;
+      if (fromProps != null) {
+        return isPolarViewBox(fromProps) ? fromProps : cartesianViewBoxToTrapezoid(fromProps);
+      }
+      /*
+       * A centered label goes to the center of the plot area, unless the label is inside of an element
+       * with its own polar viewBox (Pie, PolarRadiusAxis). https://github.com/recharts/recharts/issues/6030
+       */
+      return props().position === "center"
+        ? (parentPolarViewBox?.() ?? cartesianViewBox())
+        : (polarViewBox() ?? cartesianViewBox());
+    },
+    { equals: shallowEqual },
+  );
 
   /** The viewBox and the radial position, if the label follows the curve of its sector. */
   const radial = createMemo(() => {
@@ -425,18 +435,21 @@ export function Label(outerProps: Props): JSX.Element {
       !(isNullish(props().value) && isNullish(props().children)),
   );
   const label = createMemo(() => (hasText() ? getLabel(props()) : undefined));
-  const textProps = createMemo(() => {
-    const svgProps = omit(
-      props(),
-      "children",
-      "content",
-      "value",
-      "class",
-      "textAnchor",
-      "startOffset",
-    );
-    return svgPropertiesAndEventsKeepCase({ ...svgProps });
-  });
+  const textProps = createMemo(
+    () => {
+      const svgProps = omit(
+        props(),
+        "children",
+        "content",
+        "value",
+        "class",
+        "textAnchor",
+        "startOffset",
+      );
+      return svgPropertiesAndEventsKeepCase({ ...svgProps });
+    },
+    { equals: shallowEqual },
+  );
   const explicitTextAnchor = (): TextAnchor | undefined => {
     const textAnchor = props().textAnchor;
     return typeof textAnchor === "string" && isValidTextAnchor(textAnchor) ? textAnchor : undefined;

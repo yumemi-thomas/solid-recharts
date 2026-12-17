@@ -8,6 +8,7 @@
 //  - The animation starts from the sectors of the selector, not from the themed ones, so a theme change
 //    repaints the sectors in place.
 //  - Without data, the <Cell> rows become the data. Solid finds them only by creating the children.
+import { shallowEqual } from "../util/ShallowEqual";
 import { type Accessor, createMemo, createSignal, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -898,10 +899,14 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   });
   const id = useUniqueId("recharts-pie", () => props.id);
   const propsWithoutId = omit(merged, "id", "children");
-  const presentationProps = createMemo(() => svgPropertiesNoEventsKeepCase({ ...propsWithoutId }));
+  const presentationProps = createMemo(() => svgPropertiesNoEventsKeepCase({ ...propsWithoutId }), {
+    equals: shallowEqual,
+  });
   // As in recharts, the sectors get the class of the Pie, unless their data entry or Cell has its own.
-  const sectorPresentationProps = createMemo(() =>
-    merged.class == null ? presentationProps() : { ...presentationProps(), class: merged.class },
+  const sectorPresentationProps = createMemo(
+    () =>
+      merged.class == null ? presentationProps() : { ...presentationProps(), class: merged.class },
+    { equals: shallowEqual },
   );
 
   const theme = useRechartsTheme();
@@ -978,16 +983,18 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
       getThemedPieSector(sector, index, graphicalItems(), explicitStyleProps),
     ),
   );
-  const sectorFillObjects = createMemo<ReadonlyArray<RechartsFill | undefined>>(() =>
-    themedSectors().map((sector, index) =>
-      getIndexedEntryFillObject(
-        sector.payload,
-        index,
-        pieFillObject(),
-        themeFillObjects(),
-        hasOwnColors(explicitStyleProps),
+  const sectorFillObjects = createMemo<ReadonlyArray<RechartsFill | undefined>>(
+    () =>
+      themedSectors().map((sector, index) =>
+        getIndexedEntryFillObject(
+          sector.payload,
+          index,
+          pieFillObject(),
+          themeFillObjects(),
+          hasOwnColors(explicitStyleProps),
+        ),
       ),
-    ),
+    { equals: shallowEqual },
   );
 
   // Layer takes a single class string (user-class forwarding parity with clsx).

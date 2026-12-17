@@ -7,6 +7,7 @@
 //     `any`); the value comes from `getValueByDataKey`, which is genuinely
 //     untyped, and only x/y are needed to draw. It flows through `scale.map`
 //     (which accepts `unknown`) unchanged.
+import { shallowEqual } from "../util/ShallowEqual";
 import { createEffect, createMemo, createSignal, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -701,30 +702,33 @@ export const Line: LineComponent = (props: LineProps<unknown>): JSX.Element => {
                           shouldUpdatePreviousRef={shouldUpdatePreviousRef}
                           layout={cartesianLayout()}
                           renderFrame={(frame) => {
-                            const drawing = createMemo(() => {
-                              const { animationElapsedTime } = frame();
-                              // Detect a data change (ref-compare) before measuring the visible
-                              // length, so a mid-animation data swap resumes the dash from the
-                              // furthest length already drawn.
-                              animatedLineLength.markDataChange(untrack(pts));
-                              const animationActive = isAnimating() || animationElapsedTime < 1;
-                              /*
-                               * The final frame (animationElapsedTime=1) renders in the same batch as onAnimationEnd,
-                               * so isAnimating is already false. It must still reach getVisibleLength, or the hook never
-                               * learns that the line is fully drawn and the next data update draws it in again.
-                               */
-                              const lineLength =
-                                animationActive || animationElapsedTime >= 1
-                                  ? animatedLineLength.getVisibleLength(
-                                      animationElapsedTime,
-                                      untrack(totalLength),
-                                    )
-                                  : null;
-                              return {
-                                animationActive,
-                                visibleLength: animationActive ? lineLength : null,
-                              };
-                            });
+                            const drawing = createMemo(
+                              () => {
+                                const { animationElapsedTime } = frame();
+                                // Detect a data change (ref-compare) before measuring the visible
+                                // length, so a mid-animation data swap resumes the dash from the
+                                // furthest length already drawn.
+                                animatedLineLength.markDataChange(untrack(pts));
+                                const animationActive = isAnimating() || animationElapsedTime < 1;
+                                /*
+                                 * The final frame (animationElapsedTime=1) renders in the same batch as onAnimationEnd,
+                                 * so isAnimating is already false. It must still reach getVisibleLength, or the hook never
+                                 * learns that the line is fully drawn and the next data update draws it in again.
+                                 */
+                                const lineLength =
+                                  animationActive || animationElapsedTime >= 1
+                                    ? animatedLineLength.getVisibleLength(
+                                        animationElapsedTime,
+                                        untrack(totalLength),
+                                      )
+                                    : null;
+                                return {
+                                  animationActive,
+                                  visibleLength: animationActive ? lineLength : null,
+                                };
+                              },
+                              { equals: shallowEqual },
+                            );
                             const shapeProps = (): LineDrawShapeProps => ({
                               ...svgProps(),
                               ...eventHandlers(),

@@ -465,7 +465,9 @@ export function LabelList(props: Props): JSX.Element {
                      */}
                     {(entry, position) => {
                       const index = (): number => entry().originalDataIndex ?? position;
-                      const themedProps = createMemo(() => themedPropsOf(entry(), position));
+                      const themedProps = createMemo(() => themedPropsOf(entry(), position), {
+                        equals: shallowEqual,
+                      });
                       return (
                         <Show when={!isClippedAway(entry(), clipArea?.())}>
                           <Label

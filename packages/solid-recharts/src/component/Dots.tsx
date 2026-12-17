@@ -4,6 +4,7 @@
 //   - `ReactUtils.isClipDot` (React-divergent) → an inline Solid prop check.
 //   - `cloneElement`/`isValidElement` element path is dropped — custom dots are
 //     render functions in Solid.
+import { shallowEqual } from "../util/ShallowEqual";
 import { createMemo, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Dot, type DotProps } from "../shape/Dot";
@@ -96,10 +97,13 @@ function DotItem(props: DotItemProps): JSX.Element {
   }));
 
   // A plain object, read by the spreads below: they read it once for each key.
-  const dotAttributes = createMemo((): Omit<DotItemDotProps, "points"> => {
-    const { points: _points, ...attributes } = dotProps();
-    return attributes;
-  });
+  const dotAttributes = createMemo(
+    (): Omit<DotItemDotProps, "points"> => {
+      const { points: _points, ...attributes } = dotProps();
+      return attributes;
+    },
+    { equals: shallowEqual },
+  );
 
   const className = (): string => {
     const option = props.dot;

@@ -6,6 +6,7 @@
  * → per-prop `?? default` accessors; `className` → `class` (Omit the wide SVG
  * `class`); `clsx` → `class={[...]}`; `return null` → `<Show>`.
  */
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createMemo, Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -333,7 +334,9 @@ export const Sector = (props: SectorProps): JSX.Element => {
   const fill = useShapeFill(() => props.fill);
   const rest = omit(props, "class");
   // Only the SVG, data and event keys of the props are read, once per change (F3).
-  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest));
+  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest), {
+    equals: shallowEqual,
+  });
   const computedAttributes = (): Record<string, unknown> => ({
     fill: fill.paint(),
     cx: cx(),

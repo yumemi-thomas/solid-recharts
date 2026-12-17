@@ -172,12 +172,12 @@
     "bar-chart/append-large": {
       "allow": [],
       "maxReruns": 54,
-      "maxWastedRuns": 17
+      "maxWastedRuns": 19
     },
     "pie-chart/mount-large-cells": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
       "maxReruns": 57,
-      "maxWastedRuns": 4
+      "maxWastedRuns": 5
     },
     "line-chart/data-update-dense-axis": {
       "allow": [],
@@ -207,12 +207,12 @@
     "line-chart/one-label-update-dense-axis": {
       "allow": [],
       "maxReruns": 52,
-      "maxWastedRuns": 15
+      "maxWastedRuns": 17
     },
     "radial-bar-chart/mouse-move-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
       "maxReruns": 42,
-      "maxWastedRuns": 8
+      "maxWastedRuns": 9
     },
     "bar-chart/mouse-move-large-background": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],

@@ -1,4 +1,5 @@
 // Ported from recharts 3.11.3 src/polar/PolarGrid.tsx.
+import { shallowEqual } from "../util/ShallowEqual";
 import { createMemo, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector } from "../state/hooks";
@@ -220,12 +221,15 @@ export const PolarGrid = (props: PolarGridProps): JSX.Element => {
       radii: radii.map((radius) => getPercentValue(radius, outerRadius)),
     };
   });
-  const svgProps = createMemo<Record<string, unknown>>(() => ({
-    ...svgPropertiesNoEvents(pickSvgProps(themeProps())),
-    cx: geometry()?.cx,
-    cy: geometry()?.cy,
-    fill: background.paint(),
-  }));
+  const svgProps = createMemo<Record<string, unknown>>(
+    () => ({
+      ...svgPropertiesNoEvents(pickSvgProps(themeProps())),
+      cx: geometry()?.cx,
+      cy: geometry()?.cy,
+      fill: background.paint(),
+    }),
+    { equals: shallowEqual },
+  );
   const hasBackground = (): boolean => {
     const fill = background.paint();
     return fill != null && fill !== "" && fill !== "none";

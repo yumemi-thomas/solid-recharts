@@ -365,15 +365,18 @@ export const Brush = (props: BrushProps): JSX.Element => {
       .domain(range0(len))
       .range([x(), x() + width() - merged.travellerWidth]);
   });
-  const scaleValues = createMemo<number[]>(() => {
-    const sc = scale();
-    return sc
-      ? sc
-          .domain()
-          .map((d) => sc(d))
-          .filter(isNotNil)
-      : [];
-  });
+  const scaleValues = createMemo<number[]>(
+    () => {
+      const sc = scale();
+      return sc
+        ? sc
+            .domain()
+            .map((d) => sc(d))
+            .filter(isNotNil)
+        : [];
+    },
+    { equals: shallowEqual },
+  );
 
   // Interaction state.
   const [isTravellerMoving, setIsTravellerMoving] = createSignal(false);

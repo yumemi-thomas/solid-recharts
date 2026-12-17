@@ -10,6 +10,7 @@
  * The update animation (`isUpdateAnimationActive`) keeps one <path> element for a whole animation,
  * so hover and focus survive its frames.
  */
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createEffect, createMemo, createSignal, Show, omit, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -185,7 +186,9 @@ export const Rectangle = (props: RectangleProps): JSX.Element => {
   const rest = omit(props, "class");
   // The attributes of the props, read once per change: only their SVG, data and event keys, so a
   // bar's payload and tooltip payload are not copied through the props proxies (F3).
-  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest));
+  const restAttributes = createMemo(() => svgPropertiesAndEventsOfProps(rest), {
+    equals: shallowEqual,
+  });
   const baseAttributes = (): Record<string, unknown> => ({
     ...restAttributes(),
     ...svgPropertiesAndEvents({

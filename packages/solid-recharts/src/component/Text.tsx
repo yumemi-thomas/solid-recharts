@@ -892,15 +892,18 @@ export const Text = (props: Props): JSX.Element => {
   };
 
   const restProps = omit(props, ...HANDLED_KEYS);
-  const textAttributes = createMemo<Record<string, unknown>>(() => ({
-    transform: transform(),
-    ...svgPropertiesAndEvents({ ...restProps }),
-    /*
-     * The halo comes last so it takes over an explicit stroke prop.
-     * Overlapping labels are not specially handled: where two labels overlap, a halo can cover its neighbor's text.
-     */
-    ...haloAttributes(),
-  }));
+  const textAttributes = createMemo<Record<string, unknown>>(
+    () => ({
+      transform: transform(),
+      ...svgPropertiesAndEvents({ ...restProps }),
+      /*
+       * The halo comes last so it takes over an explicit stroke prop.
+       * Overlapping labels are not specially handled: where two labels overlap, a halo can cover its neighbor's text.
+       */
+      ...haloAttributes(),
+    }),
+    { equals: shallowEqual },
+  );
 
   const backgroundSettings = createMemo(() => resolveBackgroundSettings(props.background));
   const hasBackground = createMemo(() => backgroundSettings() != null);

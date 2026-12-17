@@ -9,6 +9,7 @@
 //
 // Deviation: there is no element form of `horizontal`/`vertical` (a Solid element can't be cloned):
 // use the function form. The object form adds its SVG props to the lines, recharts ignores them.
+import { shallowEqual } from "../util/ShallowEqual";
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createMemo, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -481,80 +482,95 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
   });
 
   /** The attributes that all lines have in common. */
-  const lineAttributes = createMemo((): Record<string, unknown> => {
-    const { x, y, width, height } = geom();
-    const strokeDasharray = themeProps().strokeDasharray;
-    return svgPropertiesNoEvents({
-      ...themeProps(),
-      strokeDasharray: Array.isArray(strokeDasharray) ? strokeDasharray.join(",") : strokeDasharray,
-      fill: "none",
-      x,
-      y,
-      width,
-      height,
-    });
-  });
+  const lineAttributes = createMemo(
+    (): Record<string, unknown> => {
+      const { x, y, width, height } = geom();
+      const strokeDasharray = themeProps().strokeDasharray;
+      return svgPropertiesNoEvents({
+        ...themeProps(),
+        strokeDasharray: Array.isArray(strokeDasharray)
+          ? strokeDasharray.join(",")
+          : strokeDasharray,
+        fill: "none",
+        x,
+        y,
+        width,
+        height,
+      });
+    },
+    { equals: shallowEqual },
+  );
 
   // Compute the rounded/sorted stripe bands for the horizontal direction.
-  const horizontalStripes = createMemo(() => {
-    const g = geom();
-    if (!merged.horizontal || merged.horizontalFill == null || merged.horizontalFill.length === 0) {
-      return [];
-    }
-    const points = g.horizontalPoints;
-    const rounded = points.map((e) => Math.round(e + g.y - g.y)).sort((a, b) => a - b);
-    if (g.y !== rounded[0]) {
-      rounded.unshift(0);
-    }
-    const fills = merged.horizontalFill;
-    return rounded
-      .map((entry, i) => {
-        const nextPoint = rounded[i + 1];
-        const lastStripe = nextPoint == null;
-        const lineHeight = lastStripe ? g.y + g.height - entry : nextPoint - entry;
-        if (lineHeight <= 0) {
-          return null;
-        }
-        return {
-          y: entry,
-          x: g.x,
-          height: lineHeight,
-          width: g.width,
-          fill: fills[i % fills.length],
-        };
-      })
-      .filter((s): s is NonNullable<typeof s> => s != null);
-  });
+  const horizontalStripes = createMemo(
+    () => {
+      const g = geom();
+      if (
+        !merged.horizontal ||
+        merged.horizontalFill == null ||
+        merged.horizontalFill.length === 0
+      ) {
+        return [];
+      }
+      const points = g.horizontalPoints;
+      const rounded = points.map((e) => Math.round(e + g.y - g.y)).sort((a, b) => a - b);
+      if (g.y !== rounded[0]) {
+        rounded.unshift(0);
+      }
+      const fills = merged.horizontalFill;
+      return rounded
+        .map((entry, i) => {
+          const nextPoint = rounded[i + 1];
+          const lastStripe = nextPoint == null;
+          const lineHeight = lastStripe ? g.y + g.height - entry : nextPoint - entry;
+          if (lineHeight <= 0) {
+            return null;
+          }
+          return {
+            y: entry,
+            x: g.x,
+            height: lineHeight,
+            width: g.width,
+            fill: fills[i % fills.length],
+          };
+        })
+        .filter((s): s is NonNullable<typeof s> => s != null);
+    },
+    { equals: shallowEqual },
+  );
 
-  const verticalStripes = createMemo(() => {
-    const g = geom();
-    if (!merged.vertical || merged.verticalFill == null || merged.verticalFill.length === 0) {
-      return [];
-    }
-    const points = g.verticalPoints;
-    const rounded = points.map((e) => Math.round(e + g.x - g.x)).sort((a, b) => a - b);
-    if (g.x !== rounded[0]) {
-      rounded.unshift(0);
-    }
-    const fills = merged.verticalFill;
-    return rounded
-      .map((entry, i) => {
-        const nextPoint = rounded[i + 1];
-        const lastStripe = nextPoint == null;
-        const lineWidth = lastStripe ? g.x + g.width - entry : nextPoint - entry;
-        if (lineWidth <= 0) {
-          return null;
-        }
-        return {
-          x: entry,
-          y: g.y,
-          width: lineWidth,
-          height: g.height,
-          fill: fills[i % fills.length],
-        };
-      })
-      .filter((s): s is NonNullable<typeof s> => s != null);
-  });
+  const verticalStripes = createMemo(
+    () => {
+      const g = geom();
+      if (!merged.vertical || merged.verticalFill == null || merged.verticalFill.length === 0) {
+        return [];
+      }
+      const points = g.verticalPoints;
+      const rounded = points.map((e) => Math.round(e + g.x - g.x)).sort((a, b) => a - b);
+      if (g.x !== rounded[0]) {
+        rounded.unshift(0);
+      }
+      const fills = merged.verticalFill;
+      return rounded
+        .map((entry, i) => {
+          const nextPoint = rounded[i + 1];
+          const lastStripe = nextPoint == null;
+          const lineWidth = lastStripe ? g.x + g.width - entry : nextPoint - entry;
+          if (lineWidth <= 0) {
+            return null;
+          }
+          return {
+            x: entry,
+            y: g.y,
+            width: lineWidth,
+            height: g.height,
+            fill: fills[i % fills.length],
+          };
+        })
+        .filter((s): s is NonNullable<typeof s> => s != null);
+    },
+    { equals: shallowEqual },
+  );
 
   /** The props passed to a custom line function. */
   const lineItemProps = (
