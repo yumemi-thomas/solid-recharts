@@ -663,19 +663,35 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
     );
   });
 
-  const renderLine = (line: GridLine): JSX.Element =>
-    line.isCustom ? (
-      line.custom
-    ) : (
-      <line
-        {...lineAttributes()}
-        class={merged.class}
-        x1={line.x1}
-        y1={line.y1}
-        x2={line.x2}
-        y2={line.y2}
-      />
-    );
+  // Keyed by index, as recharts keys the lines (`line-${i}`, CartesianGrid.tsx:341, 367): the
+  // lines are new objects whenever the geometry is computed again, and a line element is updated
+  // in place. Whether the lines are custom is decided by the option, for the whole direction.
+  const GridLines = (lineProps: {
+    lines: ReadonlyArray<GridLine>;
+    option: GridLineType | undefined;
+  }): JSX.Element => (
+    <Show
+      when={typeof lineProps.option === "function"}
+      fallback={
+        <For each={lineProps.lines} keyed={false}>
+          {(line) => (
+            <line
+              {...lineAttributes()}
+              class={merged.class}
+              x1={line().x1}
+              y1={line().y1}
+              x2={line().x2}
+              y2={line().y2}
+            />
+          )}
+        </For>
+      }
+    >
+      <For each={lineProps.lines} keyed={false}>
+        {(line) => <>{line().custom}</>}
+      </For>
+    </Show>
+  );
 
   return (
     <Show
@@ -758,12 +774,12 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
           </Show>
           <Show when={horizontalLines().length > 0}>
             <g class="recharts-cartesian-grid-horizontal">
-              <For each={horizontalLines()}>{(line) => renderLine(line)}</For>
+              <GridLines lines={horizontalLines()} option={merged.horizontal} />
             </g>
           </Show>
           <Show when={verticalLines().length > 0}>
             <g class="recharts-cartesian-grid-vertical">
-              <For each={verticalLines()}>{(line) => renderLine(line)}</For>
+              <GridLines lines={verticalLines()} option={merged.vertical} />
             </g>
           </Show>
         </g>

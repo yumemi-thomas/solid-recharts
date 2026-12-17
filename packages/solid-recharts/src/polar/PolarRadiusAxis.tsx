@@ -377,10 +377,12 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
             </Show>
             <Show when={merged.tick}>
               <Layer class="recharts-polar-radius-axis-ticks">
-                <For each={rd().ticks}>
+                {/* Keyed by coordinate, as recharts keys the ticks (`tick-${entry.coordinate}`,
+                    PolarRadiusAxis.tsx:386): the ticks are new objects on each computation. */}
+                <For each={rd().ticks} keyed={(entry) => entry.coordinate}>
                   {(entry, i) => (
                     <RadiusAxisTick
-                      entry={entry}
+                      entry={entry()}
                       index={i()}
                       cx={rd().cx}
                       cy={rd().cy}
