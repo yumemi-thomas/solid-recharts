@@ -17,6 +17,10 @@ import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import {
+  useActiveTooltipDataKeySelector,
+  useActiveTooltipIndexSelector,
+} from "../state/sharedSelectors";
+import {
   AnimatedItems,
   type AnimationInterpolateFn,
   useAnimationCallbacks,
@@ -135,10 +139,7 @@ import {
   type CamelSvgProps,
   svgPropertiesNoEventsFromUnknownKeepCase,
 } from "../util/svgPropertiesNoEvents";
-import {
-  selectActiveTooltipDataKey,
-  selectActiveTooltipIndex,
-} from "../state/selectors/tooltipSelectors";
+import {} from "../state/selectors/tooltipSelectors";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { StackId } from "../util/ChartUtils";
 import { BarStackClipLayer, useStackIdAccessor } from "./BarStack";
@@ -480,7 +481,7 @@ function BarBackground(props: {
   /** Props of the Bar, for its event handlers. */
   barProps: Omit<BarProps, "data" | "dataKey">;
 }): JSX.Element {
-  const activeIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeIndex = useActiveTooltipIndexSelector();
   const selected = createProjection<Record<string, boolean>>(() => {
     const index = activeIndex();
     return index == null ? {} : { [index]: true };
@@ -1000,12 +1001,12 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
     },
   ]);
 
-  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeTooltipIndex = useActiveTooltipIndexSelector();
   const selected = createProjection<Record<string, boolean>>(() => {
     const index = merged.activeBar ? activeTooltipIndex() : null;
     return index == null ? {} : { [index]: true };
   }, {});
-  const activeTooltipDataKey = useAppSelector(selectActiveTooltipDataKey);
+  const activeTooltipDataKey = useActiveTooltipDataKeySelector();
   const isEntryActive: ActiveBarPredicate = (entry, dataKey) =>
     selected[entry.originalDataIndex] === true &&
     (activeTooltipDataKey() == null || activeTooltipDataKey() === dataKey);

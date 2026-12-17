@@ -10,6 +10,7 @@
 import { createMemo, createProjection, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector } from "../state/hooks";
+import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
 import { useUniqueId } from "../util/useUniqueId";
 import {
   AnimatedItems,
@@ -40,7 +41,6 @@ import {
   type CartesianLabelListEntry,
   type ImplicitLabelListType,
 } from "../component/LabelList";
-import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
 import { SetLegendPayload } from "../state/SetLegendPayload";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import type { Formatter } from "../component/DefaultTooltipContent";
@@ -611,7 +611,7 @@ export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Elemen
     id,
   );
 
-  const activeItemIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeItemIndex = useActiveTooltipIndexSelector();
   // A move changes only the previous and next trapezoids.
   const selected = createProjection<Record<string, boolean>>(() => {
     const index = merged.activeShape ? activeItemIndex() : null;

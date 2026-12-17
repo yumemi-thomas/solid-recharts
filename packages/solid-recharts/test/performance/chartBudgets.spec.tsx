@@ -608,6 +608,33 @@ it("line-chart/mouse-move-many-series builds the tooltip payload once per move",
   assertBudgetFile(artifact, budgets);
 });
 
+// Every series reads the active tooltip index: one memo per chart, not per series, so a move costs
+// O(series) instead of O(series²) (see `createSharedAppSelector`).
+it("bar-chart/mouse-move-many-series shares the active index of its series", async () => {
+  mockGetBoundingClientRect({ width: 400, height: 400 });
+  const keys = Array.from({ length: 30 }, (_, i) => `bar${i}`);
+  const data = Array.from({ length: 20 }, (_, i) =>
+    Object.fromEntries([["name", `Page ${i}`], ...keys.map((key, j) => [key, i + j + 1])]),
+  );
+  const { container } = render(() => (
+    <BarChart width={400} height={400} data={data}>
+      <XAxis dataKey="name" />
+      <Tooltip />
+      <For each={keys}>{(key) => <Bar dataKey={key} isAnimationActive={false} />}</For>
+    </BarChart>
+  ));
+  flush();
+  const wrapper = container.querySelector(".recharts-wrapper");
+  if (wrapper == null) throw new Error("chart wrapper not rendered");
+  hover(wrapper, FIRST_POINT_X);
+  const { artifact } = await captureArtifact(() => hover(wrapper, SECOND_POINT_X), {
+    scenario: "bar-chart/mouse-move-many-series",
+    attribution: { historyLimit: 2000 },
+  });
+  expect(container.querySelectorAll(".recharts-tooltip-item")).toHaveLength(keys.length);
+  assertBudgetFile(artifact, budgets);
+});
+
 it("line-chart/label-one-value-update updates only the changed label", async () => {
   mockGetBoundingClientRect({ width: 400, height: 400 });
   const initial = makeData(100, 0);

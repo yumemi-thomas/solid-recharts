@@ -5,8 +5,7 @@ import type { JSX } from "@solidjs/web";
 import { Dot } from "../shape/Dot";
 import { DotSymbol, getDotSymbol } from "../shape/DotSymbol";
 import { Layer } from "../container/Layer";
-import { useAppSelector } from "../state/hooks";
-import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
+import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
 import { useActiveTooltipDataPoints } from "../hooks";
 import type { ActiveDotProps, ActiveDotType, DataKey } from "../util/types";
 import { adaptEventHandlers } from "../util/adaptEventHandlers";
@@ -108,7 +107,7 @@ export function ActivePoints(props: ActivePointsProps): JSX.Element {
 }
 
 function EnabledActivePoints(props: ActivePointsProps): JSX.Element {
-  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeTooltipIndex = useActiveTooltipIndexSelector();
   const activeDataPoints = useActiveTooltipDataPoints();
 
   const activePoint = createMemo((): PointType | undefined => {

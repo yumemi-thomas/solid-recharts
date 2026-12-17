@@ -18,6 +18,7 @@ import {
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
+import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
 import { useUniqueId } from "../util/useUniqueId";
 import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
 import {
@@ -118,7 +119,6 @@ import {
   selectRadialBarLegendPayload,
   selectRadialBarSectors,
 } from "../state/selectors/radialBarSelectors";
-import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
 import { RadialBarSettings } from "../state/types/RadialBarSettings";
 import { BaseAxisWithScale } from "../state/selectors/axisSelectors";
 import { ChartData } from "../state/chartDataSlice";
@@ -803,7 +803,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
 
   // Active-sector tracking drives `activeShape` (the hovered sector renders with
   // the activeShape option instead of the regular shape). Matches Pie's pattern.
-  const activeIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeIndex = useActiveTooltipIndexSelector();
   const selected = createProjection<Record<string, boolean>>(() => {
     const index = merged.activeShape ? activeIndex() : null;
     return index == null ? {} : { [index]: true };

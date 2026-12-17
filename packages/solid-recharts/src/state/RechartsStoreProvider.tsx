@@ -11,6 +11,7 @@
 import { untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { RechartsStoreContext } from "./RechartsStoreContext";
+import { registerSharedSelectorOwner } from "./hooks";
 import { createRechartsStore, type RechartsRootState } from "./store";
 
 export interface RechartsStoreProviderProps {
@@ -22,6 +23,7 @@ export function RechartsStoreProvider(props: RechartsStoreProviderProps): JSX.El
   // Create the store once. `preloadedState` is one-time config, so read it
   // untracked (it should not make store creation reactive).
   const store = createRechartsStore(untrack(() => props.preloadedState));
+  registerSharedSelectorOwner(store);
 
   return <RechartsStoreContext value={store}>{props.children}</RechartsStoreContext>;
 }

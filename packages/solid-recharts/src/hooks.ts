@@ -25,6 +25,7 @@ import type { RechartsRootState } from "./state/store";
 import type { CustomScaleDefinition } from "./util/scale/CustomScaleDefinition";
 import { shallowEqual } from "./util/ShallowEqual";
 import { useAppSelector } from "./state/hooks";
+import { useActiveTooltipDataPointsSelector } from "./state/sharedSelectors";
 import { useIsPanorama } from "./context/PanoramaContext";
 import { selectChartOffset } from "./state/selectors/selectChartOffset";
 import { selectPlotArea, type PlotArea } from "./state/selectors/selectPlotArea";
@@ -303,7 +304,7 @@ export function useActiveTooltipDataPoints<T>(
   isDataPoint?: (entry: unknown) => entry is T,
 ): Accessor<ReadonlyArray<unknown> | undefined> {
   if (isDataPoint == null) {
-    return useAppSelector(selectActiveTooltipDataPoints, shallowEqual);
+    return useActiveTooltipDataPointsSelector();
   }
   return useAppSelector(
     (state) => selectActiveTooltipDataPoints(state)?.filter(isDataPoint),

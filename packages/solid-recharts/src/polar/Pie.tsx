@@ -21,6 +21,11 @@ import {
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
+import {
+  useActiveTooltipDataKeySelector,
+  useActiveTooltipGraphicalItemIdSelector,
+  useActiveTooltipIndexSelector,
+} from "../state/sharedSelectors";
 import { useUniqueId } from "../util/useUniqueId";
 import {
   AnimatedItems,
@@ -82,11 +87,7 @@ import { Shape } from "../util/ActiveShapeUtils";
 import type { ActiveShape, ShapeAnimationProps } from "../util/types";
 import { CellReader, type CellProps } from "../component/Cell";
 import { selectPieSectors, selectPieLegend } from "../state/selectors/pieSelectors";
-import {
-  selectActiveTooltipIndex,
-  selectActiveTooltipDataKey,
-  selectActiveTooltipGraphicalItemId,
-} from "../state/selectors/tooltipSelectors";
+import {} from "../state/selectors/tooltipSelectors";
 import {
   DATA_ITEM_INDEX_ATTRIBUTE_NAME,
   DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME,
@@ -1072,13 +1073,13 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
   );
 
   // Active-sector tracking (hover/touch/keyboard) drives activeShape/inactiveShape.
-  const activeIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeIndex = useActiveTooltipIndexSelector();
   const selected = createProjection<Record<string, boolean>>(() => {
     const index = activeIndex();
     return index == null ? {} : { [index]: true };
   }, {});
-  const activeDataKey = useAppSelector(selectActiveTooltipDataKey);
-  const activeGraphicalItemId = useAppSelector(selectActiveTooltipGraphicalItemId);
+  const activeDataKey = useActiveTooltipDataKeySelector();
+  const activeGraphicalItemId = useActiveTooltipGraphicalItemIdSelector();
 
   // Per-sector item-hover dispatch, chained with the user handlers (data, index, event).
   // Getter args: the hooks read handler/dataKey at event time (fresh, never stale).

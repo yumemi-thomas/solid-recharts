@@ -5,6 +5,7 @@
 import { createMemo, createProjection, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
+import { useActiveTooltipIndexSelector } from "../state/sharedSelectors";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useUniqueId } from "../util/useUniqueId";
 import { useCartesianChartLayout, useViewBox } from "../context/chartLayoutContext";
@@ -72,7 +73,6 @@ import {
   SetLabelListClipArea,
 } from "../component/LabelList";
 import { selectScatterPoints } from "../state/selectors/scatterSelectors";
-import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
 import { Shape } from "../util/ActiveShapeUtils";
 import { RegisterGraphicalItemId } from "../context/RegisterGraphicalItemId";
 import { SetErrorBarContext } from "../context/ErrorBarContext";
@@ -839,7 +839,7 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
     ...(fillObject() == null ? undefined : { fill: getFillUrl(getSeriesFillId(id)) }),
   }));
 
-  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
+  const activeTooltipIndex = useActiveTooltipIndexSelector();
   const selected = createProjection<Record<string, boolean>>(() => {
     const index = merged.activeShape ? activeTooltipIndex() : null;
     return index == null ? {} : { [index]: true };

@@ -13,7 +13,7 @@
     },
     "line-chart/mouse-move-many-series": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 620,
+      "maxReruns": 562,
       "maxWastedRuns": 185
     },
     "line-chart/label-one-value-update": {
@@ -201,7 +201,7 @@
     },
     "bar-chart/mouse-move-large-background": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 62,
+      "maxReruns": 61,
       "maxWastedRuns": 16
     },
     "line-chart/resize": {
@@ -213,6 +213,11 @@
       "allow": [],
       "maxReruns": 105,
       "maxWastedRuns": 33
+    },
+    "bar-chart/mouse-move-many-series": {
+      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 297,
+      "maxWastedRuns": 126
     }
   }
 }
