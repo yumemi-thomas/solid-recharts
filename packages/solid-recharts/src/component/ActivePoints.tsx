@@ -99,11 +99,20 @@ export interface ActivePointsProps extends ZIndexable {
  * Skips the point search when active dots are disabled or the active payload is empty.
  */
 export function ActivePoints(props: ActivePointsProps): JSX.Element {
+  // Disabled series need neither the index nor their own copy of the tooltip payload.
+  return (
+    <Show when={props.activeDot !== false}>
+      <EnabledActivePoints {...props} />
+    </Show>
+  );
+}
+
+function EnabledActivePoints(props: ActivePointsProps): JSX.Element {
   const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
   const activeDataPoints = useActiveTooltipDataPoints();
 
   const activePoint = createMemo((): PointType | undefined => {
-    if (props.activeDot === false || props.points == null) {
+    if (props.points == null) {
       return undefined;
     }
     const payloads = activeDataPoints();

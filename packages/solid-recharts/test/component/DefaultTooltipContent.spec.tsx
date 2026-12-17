@@ -100,3 +100,24 @@ describe("DefaultTooltipContent", () => {
     expect(tooltipItems.length).toBe(2);
   });
 });
+
+it.each([
+  { formatted: null, expected: "null" },
+  { formatted: undefined, expected: "undefined" },
+  { formatted: false, expected: "false" },
+  { formatted: true, expected: "true" },
+  { formatted: ["a", "b"], expected: "a,b" },
+  { formatted: new Date(0), expected: String(new Date(0)) },
+])("stringifies a non-element labelFormatter result ($expected)", ({ formatted, expected }) => {
+  const { container } = render(() => (
+    <DefaultTooltipContent label={1} payload={[]} labelFormatter={() => formatted} />
+  ));
+  expect(container.querySelector(".recharts-tooltip-label")?.textContent).toBe(expected);
+});
+
+it("preserves the element returned by labelFormatter", () => {
+  const { container } = render(() => (
+    <DefaultTooltipContent label={1} payload={[]} labelFormatter={() => <em>formatted</em>} />
+  ));
+  expect(container.querySelector(".recharts-tooltip-label em")).toHaveTextContent("formatted");
+});

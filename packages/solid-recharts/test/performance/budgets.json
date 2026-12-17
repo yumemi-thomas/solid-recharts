@@ -1,6 +1,11 @@
 {
   "formatVersion": 1,
   "scenarios": {
+    "line-chart/many-disabled-active-dots": {
+      "allow": ["IMMUTABLE_UPDATE_IN_STORE", "WIDE_SCOPE_DEPS"],
+      "maxReruns": 15,
+      "maxWastedRuns": 4
+    },
     "line-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
       "maxReruns": 77,
@@ -138,6 +143,11 @@
       "allow": [],
       "maxReruns": 20,
       "maxWastedRuns": 4
+    },
+    "funnel-chart/mouse-move-large": {
+      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 23,
+      "maxWastedRuns": 5
     },
     "pie-chart/mouse-move-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],

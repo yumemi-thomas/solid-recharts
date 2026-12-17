@@ -7,7 +7,7 @@
 // element-form shapes are dropped; children mount next to the trapezoids instead of inside them, so
 // that they survive every change of the trapezoids. Values from the data are narrowed with type guards
 // where recharts uses `@ts-expect-error`.
-import { createMemo, For, merge, omit, Show } from "solid-js";
+import { createMemo, createProjection, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector } from "../state/hooks";
 import { useUniqueId } from "../util/useUniqueId";
@@ -606,6 +606,11 @@ export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Elemen
   );
 
   const activeItemIndex = useAppSelector(selectActiveTooltipIndex);
+  // A move changes only the previous and next trapezoids.
+  const selected = createProjection<Record<string, boolean>>(() => {
+    const index = merged.activeShape ? activeItemIndex() : null;
+    return index == null ? {} : { [index]: true };
+  }, {});
 
   const layout = useCartesianChartLayout();
 
@@ -704,10 +709,7 @@ export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Elemen
                               onMouseLeave: (event: MouseEvent) => onItemLeave(entry(), i)(event),
                               onClick: (event: MouseEvent) => onItemClick(entry(), i)(event),
                             }));
-                            // A memo, so that a hover only updates the trapezoids that become active or inactive.
-                            const isActive = createMemo(
-                              () => Boolean(merged.activeShape) && activeItemIndex() === String(i),
-                            );
+                            const isActive = () => selected[i] === true;
                             const activeStyleOverrides = (): ColorStyles2D | undefined => {
                               const activeStyles = indexedActiveStyles();
                               return isActive() && activeStyles.length > 0

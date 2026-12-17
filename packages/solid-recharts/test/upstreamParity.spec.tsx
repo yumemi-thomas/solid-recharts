@@ -301,3 +301,79 @@ it("preserves the original Date label of a time axis for tooltip content and for
   expect(container.querySelector(".recharts-tooltip-label")).toHaveTextContent(start.toISOString());
   expect(labelFormatter.mock.lastCall?.[0]).toBe(start);
 });
+
+it("refreshes custom synchronization when a hovered source changes method or replaces an equal Date", () => {
+  mockGetBoundingClientRect({ width: 400, height: 300 });
+  const start = new Date("2019-07-04T00:00:00Z");
+  const end = new Date("2019-07-05T00:00:00Z");
+  const rows = (x: Date) => [
+    { x, y: 15 },
+    { x: end, y: 22 },
+  ];
+  const [data, setData] = createSignal(rows(start));
+  const [byValue, setByValue] = createSignal(false);
+  const [group, setGroup] = createSignal<string | undefined>("dates");
+  const received: unknown[] = [];
+  let eventLabel: unknown;
+  const { container } = render(() => (
+    <>
+      <LineChart
+        width={400}
+        height={300}
+        data={data()}
+        onMouseMove={(event) => {
+          eventLabel = event.activeLabel;
+        }}
+        syncId={group()}
+        syncMethod={byValue() ? "value" : "index"}
+      >
+        <XAxis dataKey="x" domain={[start.getTime(), end.getTime()]} scale="time" type="number" />
+        <Line dataKey="y" isAnimationActive={false} />
+        <Tooltip />
+      </LineChart>
+      <LineChart
+        width={400}
+        height={300}
+        data={rows(start)}
+        syncId="dates"
+        syncMethod={(_, event) => {
+          received.push(event.activeLabel);
+          return 0;
+        }}
+      >
+        <Line dataKey="y" isAnimationActive={false} />
+        <Tooltip />
+      </LineChart>
+    </>
+  ));
+  flush();
+  const wrapper = container.querySelector(".recharts-wrapper");
+  if (wrapper == null) throw new Error("missing wrapper");
+  fireEvent.mouseMove(wrapper, { clientX: 30, clientY: 100 });
+  vi.runOnlyPendingTimers();
+  flush();
+  expect(eventLabel).toBe(start);
+  expect(received.at(-1)).toBe(start);
+  received.length = 0;
+  setByValue(true);
+  flush();
+  expect.soft(received).toEqual([start]);
+  const replacement = new Date(start);
+  received.length = 0;
+  setData(rows(replacement));
+  flush();
+  expect(received.at(-1)).toBe(replacement);
+  received.length = 0;
+  const receiver = container.querySelectorAll(".recharts-tooltip-wrapper")[1];
+  expect(receiver).toHaveStyle({ visibility: "visible" });
+  setGroup("other");
+  flush();
+  expect(receiver).toHaveStyle({ visibility: "hidden" });
+  setGroup(undefined);
+  flush();
+  expect(received).toHaveLength(0);
+  setGroup("dates");
+  flush();
+  expect(received.at(-1)).toBe(replacement);
+  expect(receiver).toHaveStyle({ visibility: "visible" });
+});

@@ -353,12 +353,15 @@ export function useTooltipChartSynchronisation(
   }
   const viewBox = useViewBox();
 
-  // recharts dedupes via React's referential effect-dep comparison; its viewBox
-  // memo is reference-stable across renders. Here `selectChartViewBox` returns a
-  // fresh object each compute, so the effect can re-run with an unchanged payload
-  // — guard against emitting an identical sync state twice in a row.
-  let lastEmitted: string | undefined;
-  let lastDefaultIndexSources: ReadonlyArray<unknown> = [];
+  // Match the effect dependencies before converting labels for the wire.
+  // Distinct Dates with equal timestamps must reach custom sync methods.
+  let lastEmitted:
+    | {
+        dependencies: ReadonlyArray<unknown>;
+        coordinate: Coordinate | undefined;
+        box: CartesianViewBoxRequired | undefined;
+      }
+    | undefined;
   let lastSyncId: SyncId | undefined;
   // Where the active tooltip was sent that other charts still show. Undefined if there is none.
   let activeElsewhere: { syncId: SyncId; emitter: symbol } | undefined;
@@ -408,15 +411,24 @@ export function useTooltipChartSynchronisation(
         rawCoordinate != null &&
         selectTooltipInteractionState(store.state, tooltipEventType(), trigger(), undefined)
           .coordinate == null;
-      const defaultIndexSources = isFromDefaultIndex
+      const coordinateSources = isFromDefaultIndex
         ? [selectTooltipAxisTicks(store.state), store.state.tooltip.tooltipItemPayloads]
-        : [];
+        : [rawCoordinate];
       return {
         eventEmitterSymbol,
         syncId,
         isReceivingSynchronisation,
         payload,
-        defaultIndexSources,
+        dependencies: [
+          selectSyncMethod(store.state),
+          rawLabel,
+          payload.active,
+          payload.index,
+          payload.dataKey,
+          payload.graphicalItemId,
+          eventEmitterSymbol,
+          ...coordinateSources,
+        ],
       };
     },
     (current) => {
@@ -427,13 +439,8 @@ export function useTooltipChartSynchronisation(
         lastEmitted = undefined;
       }
       if (current == null) return;
-      const {
-        eventEmitterSymbol,
-        syncId,
-        isReceivingSynchronisation,
-        payload,
-        defaultIndexSources,
-      } = current;
+      const { eventEmitterSymbol, syncId, isReceivingSynchronisation, payload, dependencies } =
+        current;
       if (isReceivingSynchronisation) {
         // Receiving sync — don't echo events back out. The other chart has replaced the tooltip
         // that this one sent, so once receiving ends the same tooltip is news again.
@@ -447,17 +454,14 @@ export function useTooltipChartSynchronisation(
         // Used outside a chart context — bail silently.
         return;
       }
-      // Dedupe identical consecutive emissions (see lastEmitted note above). The
-      // payload is already a plain snapshot, so stringifying it here is safe.
-      const fingerprint = JSON.stringify(payload);
       if (
-        fingerprint === lastEmitted &&
-        shallowEqual(defaultIndexSources, lastDefaultIndexSources)
-      ) {
+        lastEmitted != null &&
+        shallowEqual(dependencies, lastEmitted.dependencies) &&
+        shallowEqual(payload.coordinate, lastEmitted.coordinate) &&
+        shallowEqual(payload.sourceViewBox, lastEmitted.box)
+      )
         return;
-      }
-      lastEmitted = fingerprint;
-      lastDefaultIndexSources = defaultIndexSources;
+      lastEmitted = { dependencies, coordinate: payload.coordinate, box: payload.sourceViewBox };
       activeElsewhere = payload.active ? { syncId, emitter: eventEmitterSymbol } : undefined;
       syncEventCenter.emit(TOOLTIP_SYNC_EVENT, syncId, payload, eventEmitterSymbol);
     },

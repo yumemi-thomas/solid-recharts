@@ -6,7 +6,7 @@
 // prop and wins over the prop-level one, per v3.9.1); `any` → `unknown`,
 // `ReactNode` → `Element`, `CSSProperties` → `JSX.CSSProperties`; `className` →
 // `class`, `clsx(...)` → `class={[...]}` array form (no clsx dep); `React.isValid-
-// Element` check dropped (Solid renders an Element or a string uniformly).
+// Element` check adapted for Solid renderer values.
 import { For, Show, createMemo } from "solid-js";
 import type { Element } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -188,12 +188,18 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
 
   const finalLabel = createMemo<Element>(() => {
     const label = props.label;
-    const hasLabel = !isNullish(label);
+    if (isNullish(label)) return "";
     const payload = props.payload;
-    if (hasLabel && props.labelFormatter && payload != null) {
-      return props.labelFormatter(label, payload);
+    const result =
+      props.labelFormatter && payload != null ? props.labelFormatter(label, payload) : label;
+    // Recharts stringifies the result after formatting. Keep renderer-owned
+    // elements (including arrays containing JSX) intact.
+    if (result == null || typeof result === "boolean" || result instanceof Date)
+      return String(result);
+    if (Array.isArray(result) && result.every((item) => item == null || typeof item !== "object")) {
+      return result.join(",");
     }
-    return label instanceof Date ? String(label) : hasLabel ? label : "";
+    return result;
   });
 
   // A child component (not an inline render fn) so the reactive prop reads happen

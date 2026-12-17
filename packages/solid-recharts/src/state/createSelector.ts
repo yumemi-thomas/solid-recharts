@@ -59,6 +59,7 @@ export function createSelector<
   combiner: (...values: { [K in keyof Inputs]: ReturnType<Inputs[K]> }) => Result,
   options?: CreateSelectorOptions<Result>,
 ): (state: State, ...args: unknown[]) => Result;
+/* @__NO_SIDE_EFFECTS__ */
 export function createSelector(
   inputs: ReadonlyArray<(state: object, ...args: unknown[]) => unknown>,
   combiner: (...values: unknown[]) => unknown,

@@ -258,43 +258,21 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
       </Show>
       <Show when={viewBox() && tooltipEventType() && portal()}>
         {(mount) => {
-          // Built as a plain object (spreading `merged` leaks a
-          // MERGE_SOURCE symbol into the bag handed to a function-form `content`).
+          // Copy enumerable string keys only. Solid's merged props carry an internal
+          // symbol, and reading an inline content element again would recreate it.
           const contentProps = (): TooltipContentProps => ({
-            accessibilityLayer: accessibilityLayer(),
+            ...Object.fromEntries(
+              Object.keys(merged).map((key): [string, unknown] => [
+                key,
+                key === "content" ? content() : Reflect.get(merged, key),
+              ]),
+            ),
+            payload: finalPayload(),
+            label: finalLabel(),
             active: finalIsActive(),
             activeIndex: activeState()?.activeIndex,
-            allowEscapeViewBox: merged.allowEscapeViewBox,
-            animationDuration: merged.animationDuration,
-            animationEasing: merged.animationEasing,
-            axisId: merged.axisId,
-            content: content(),
-            contentStyle: merged.contentStyle,
             coordinate: coordinate(),
-            cursor: merged.cursor,
-            defaultIndex: merged.defaultIndex,
-            filterNull: merged.filterNull,
-            formatter: merged.formatter,
-            includeHidden: merged.includeHidden,
-            isAnimationActive: merged.isAnimationActive,
-            itemSorter: merged.itemSorter,
-            itemStyle: merged.itemStyle,
-            label: finalLabel(),
-            labelClass: merged.labelClass,
-            labelStyle: merged.labelStyle,
-            labelFormatter: merged.labelFormatter,
-            offset: merged.offset,
-            payload: finalPayload(),
-            payloadUniqBy: merged.payloadUniqBy,
-            portal: merged.portal,
-            position: merged.position,
-            reverseDirection: merged.reverseDirection,
-            separator: merged.separator,
-            shared: merged.shared,
-            trigger: merged.trigger,
-            useTranslate3d: merged.useTranslate3d,
-            wrapperClass: merged.wrapperClass,
-            wrapperStyle: merged.wrapperStyle,
+            accessibilityLayer: accessibilityLayer(),
           });
           return (
             <Portal mount={mount()}>

@@ -37,12 +37,14 @@
 //  - moving the active item of a 1000-point Pie, Scatter or Bar with an active shape only
 //    updates the two items that change: each item reads its own key of the selection.
 import { describe, expect, it, vi } from "vitest";
-import { createSignal, flush, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { assertBudgetFile, captureArtifact, parseBudgetFile } from "@solidjs/diagnostics";
 import type { DiagnosticsArtifact } from "@solidjs/diagnostics";
 import { fireEvent, render } from "@solidjs/testing-library";
 import {
+  Funnel,
+  FunnelChart,
   Area,
   AreaChart,
   Bar,
@@ -370,8 +372,31 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
       },
       { scenario },
     );
+    if (scenario === "funnel-chart/mouse-move-large") {
+      expect(first.querySelector(".recharts-active-shape")).toBeNull();
+      expect(second.querySelector(".recharts-active-shape")).not.toBeNull();
+    }
     return artifact;
   }
+
+  it("funnel-chart/mouse-move-large stays within its budget", async () => {
+    const artifact = await captureItemMove(
+      "funnel-chart/mouse-move-large",
+      ".recharts-funnel-trapezoid",
+      () => (
+        <FunnelChart width={400} height={400}>
+          <Tooltip />
+          <Funnel
+            data={data}
+            dataKey="uv"
+            activeShape={{ fill: "red" }}
+            isAnimationActive={false}
+          />
+        </FunnelChart>
+      ),
+    );
+    assertBudgetFile(artifact, budgets);
+  });
 
   it("pie-chart/mouse-move-large stays within its budget", async () => {
     const artifact = await captureItemMove(
@@ -517,5 +542,39 @@ it("line-chart/resize stays within its budget", async () => {
     { scenario: "line-chart/resize" },
   );
   expect(container.querySelector(".recharts-surface")).toHaveAttribute("width", "600");
+  assertBudgetFile(artifact, budgets);
+});
+
+// With 24 series only the Tooltip itself reads the wide payload (WIDE_SCOPE_DEPS).
+// ActivePoints subscribes when active dots are enabled again.
+it("line-chart/many-disabled-active-dots skips inactive series subscriptions", async () => {
+  mockGetBoundingClientRect({ width: 400, height: 400 });
+  const keys = Array.from({ length: 24 }, (_, i) => `line${i}`);
+  const data = Array.from({ length: 50 }, (_, i) =>
+    Object.fromEntries(keys.map((key, j) => [key, i + j])),
+  );
+  const [enabled, setEnabled] = createSignal(false);
+  const { container } = render(() => (
+    <LineChart width={400} height={400} data={data}>
+      <Tooltip />
+      <For each={keys}>
+        {(key) => (
+          <Line dataKey={key} dot={false} activeDot={enabled()} isAnimationActive={false} />
+        )}
+      </For>
+    </LineChart>
+  ));
+  flush();
+  const wrapper = container.querySelector(".recharts-wrapper");
+  if (wrapper == null) throw new Error("chart wrapper not rendered");
+  hover(wrapper, FIRST_POINT_X);
+  const { artifact } = await captureArtifact(() => hover(wrapper, SECOND_POINT_X), {
+    scenario: "line-chart/many-disabled-active-dots",
+  });
+  expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(0);
+  expect(container.querySelectorAll(".recharts-tooltip-item")).toHaveLength(keys.length);
+  setEnabled(true);
+  flush();
+  expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(keys.length);
   assertBudgetFile(artifact, budgets);
 });

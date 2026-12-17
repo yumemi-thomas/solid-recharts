@@ -454,3 +454,38 @@ it.each([false, true])(
     expect(clicked.mock.lastCall?.[0]).toBe(replacement);
   },
 );
+
+it("switches between default and custom ticks", () => {
+  const initial = { value: 10, coordinate: 50, index: 0, offset: 0 };
+  const replacement = { ...initial };
+  const [ticks, setTicks] = createSignal([initial]);
+  const [custom, setCustom] = createSignal(false);
+  const { container } = render(() => (
+    <Surface width={300} height={100}>
+      <CartesianAxis
+        width={300}
+        height={40}
+        interval={0}
+        ticks={ticks()}
+        tick={
+          custom()
+            ? (p) => <text>{p.payload === replacement ? "new" : "old"}</text>
+            : { fill: "red" }
+        }
+      />
+    </Surface>
+  ));
+  setTicks([replacement]);
+  flush();
+  setCustom(true);
+  flush();
+  expect(container.querySelector("text")).toHaveTextContent("new");
+  setCustom(false);
+  flush();
+  expect(container.querySelector("text")).toHaveAttribute("fill", "red");
+  setTicks([initial]);
+  flush();
+  setCustom(true);
+  flush();
+  expect(container.querySelector("text")).toHaveTextContent("old");
+});

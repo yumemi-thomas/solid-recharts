@@ -210,3 +210,17 @@ it("passes explicitly configured tooltip options to custom content", () => {
     labelClass: "heading",
   });
 });
+
+it("preserves supplied custom keys and omits absent optional keys in the content props", () => {
+  const spy: Mock<(props: TooltipContentProps) => null> = vi.fn(() => null);
+  render(() => (
+    <AreaChart {...commonChartProps} data={PageData}>
+      <Area dataKey="uv" isAnimationActive={false} />
+      <Tooltip data-series="blue" content={spy} />
+    </AreaChart>
+  ));
+  const props = spy.mock.lastCall?.[0];
+  expect.soft(props).toHaveProperty("data-series", "blue");
+  expect.soft(props).not.toHaveProperty("shared");
+  expect(Object.getOwnPropertySymbols(props ?? {})).toEqual([]);
+});
