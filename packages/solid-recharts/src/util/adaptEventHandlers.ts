@@ -35,16 +35,18 @@ export function adaptEventHandlers(
     return null;
   }
 
-  const inputProps: Record<string, unknown> = { ...input };
+  // Reads only the event keys, and copies the props when a handler is called: this runs for every
+  // item whenever its props change.
   const out: Record<string, EventHandler> = {};
-
-  Object.keys(inputProps).forEach((key) => {
-    const value = inputProps[key];
-    if (isEventKey(key) && isRechartsEventHandler(value)) {
-      out[toDomEventKey(key)] = newHandler ?? ((e: Event) => value(inputProps, e));
+  for (const key of Object.keys(input)) {
+    if (!isEventKey(key)) {
+      continue;
     }
-  });
-
+    const value: unknown = Reflect.get(input, key);
+    if (isRechartsEventHandler(value)) {
+      out[toDomEventKey(key)] = newHandler ?? ((e: Event) => value({ ...input }, e));
+    }
+  }
   return out;
 }
 

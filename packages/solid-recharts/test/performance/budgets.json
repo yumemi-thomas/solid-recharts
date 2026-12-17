@@ -6,9 +6,14 @@
       "maxReruns": 1005,
       "maxWastedRuns": 402
     },
+    "line-chart/dots-animation-frame": {
+      "allow": [],
+      "maxReruns": 716,
+      "maxWastedRuns": 107
+    },
     "line-chart/many-disabled-active-dots": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE", "WIDE_SCOPE_DEPS"],
-      "maxReruns": 15,
+      "maxReruns": 14,
       "maxWastedRuns": 4
     },
     "line-chart/mount": {
@@ -32,7 +37,7 @@
     },
     "line-chart/mouse-move-between-points": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 26,
+      "maxReruns": 25,
       "maxWastedRuns": 6,
       "scopes": {
         "activePoint": 1,

@@ -4,7 +4,7 @@
 //   - `ReactUtils.isClipDot` (React-divergent) → an inline Solid prop check.
 //   - `cloneElement`/`isValidElement` element path is dropped — custom dots are
 //     render functions in Solid.
-import { createMemo, For, omit, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Dot, type DotProps } from "../shape/Dot";
 import { DotSymbol, getDotSymbol } from "../shape/DotSymbol";
@@ -95,6 +95,12 @@ function DotItem(props: DotItemProps): JSX.Element {
     points: props.points,
   }));
 
+  // A plain object, read by the spreads below: they read it once for each key.
+  const dotAttributes = createMemo((): Omit<DotItemDotProps, "points"> => {
+    const { points: _points, ...attributes } = dotProps();
+    return attributes;
+  });
+
   const className = (): string => {
     const option = props.dot;
     const payload = props.entry.payload;
@@ -111,16 +117,19 @@ function DotItem(props: DotItemProps): JSX.Element {
       .join(" ");
   };
 
+  // Only the kind of dot decides which element there is: the props are read inside the spreads, so
+  // a new frame or new data updates the attributes of the same element, as React keeps the node of
+  // each index-keyed dot (Dots.tsx:138). A function `dot` is called again, as React re-renders it.
   const renderDot = (): JSX.Element => {
-    if (typeof props.dot === "function") {
-      return props.dot(dotProps());
+    const dot = props.dot;
+    if (typeof dot === "function") {
+      return dot(dotProps());
     }
-    const symbol = getDotSymbol(props.dot);
-    const attrs = omit(dotProps(), "points");
+    const symbol = getDotSymbol(dot);
     return symbol == null ? (
-      <Dot {...attrs} class={className()} />
+      <Dot {...dotAttributes()} class={className()} />
     ) : (
-      <DotSymbol {...attrs} type={symbol} class={className()} />
+      <DotSymbol {...dotAttributes()} type={symbol} class={className()} />
     );
   };
 

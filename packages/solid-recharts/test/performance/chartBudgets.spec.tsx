@@ -608,6 +608,33 @@ it("bar-chart/animation-frame updates the paths in place", async () => {
   assertBudgetFile(artifact, budgets);
 });
 
+it("line-chart/dots-animation-frame keeps the dots in place", async () => {
+  const data = makeData(100, 0);
+  const { container } = render(() => (
+    <LineChart width={400} height={400} data={data}>
+      <XAxis dataKey="name" />
+      <YAxis />
+      <Line dataKey="uv" isAnimationActive />
+    </LineChart>
+  ));
+  flush();
+  for (let frame = 0; frame < 12; frame++) {
+    vi.advanceTimersByTime(16);
+    flush();
+  }
+  const dot = container.querySelectorAll(".recharts-line-dot")[10];
+  const { artifact } = await captureArtifact(
+    () => {
+      vi.advanceTimersByTime(16);
+      flush();
+    },
+    { scenario: "line-chart/dots-animation-frame", attribution: { historyLimit: 4000 } },
+  );
+  expect(dot).toBeInTheDocument();
+  expect(container.querySelectorAll(".recharts-line-dot")[10]).toBe(dot);
+  assertBudgetFile(artifact, budgets);
+});
+
 it("line-chart/resize-with-tooltip keeps the active point when resized", async () => {
   mockGetBoundingClientRect({ width: 400, height: 400 });
   const data = makeData(100, 0);
