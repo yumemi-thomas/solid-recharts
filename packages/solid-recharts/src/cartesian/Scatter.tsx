@@ -26,6 +26,11 @@ import {
   svgPropertiesNoEventsFromUnknownKeepCase,
 } from "../util/svgPropertiesNoEvents";
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import {
+  createMouseBoundary,
+  createMouseBoundaryGroup,
+  withMouseBoundary,
+} from "../util/mouseBoundary";
 import { DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME } from "../util/Constants";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { useCells } from "../util/useCells";
@@ -806,6 +811,7 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
     id,
   );
   const onItemLeave = useMouseLeaveItemDispatch(() => props.onMouseLeave);
+  const itemBoundaries = createMouseBoundaryGroup();
   const onItemClick = useMouseClickItemDispatch(
     () => props.onClick,
     () => merged.dataKey,
@@ -860,17 +866,26 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
       isEntrance: point.frame.isEntrance,
       [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: id,
     });
-    const events = createMemo(() => ({
-      ...adaptEventsOfChild(
-        props,
-        () => point.entry,
-        () => point.index,
-        itemDispatchEvents,
+    // One boundary for both elements of the point: it moves to the active layer while it is hovered.
+    const boundary = createMouseBoundary(
+      (event: MouseEvent) => onItemEnter(point.entry, point.index)(event),
+      (event: MouseEvent) => onItemLeave(point.entry, point.index)(event),
+      itemBoundaries,
+    );
+    const events = createMemo(() =>
+      withMouseBoundary(
+        {
+          ...adaptEventsOfChild(
+            props,
+            () => point.entry,
+            () => point.index,
+            itemDispatchEvents,
+          ),
+          onClick: (event: MouseEvent) => onItemClick(point.entry, point.index)(event),
+        },
+        boundary,
       ),
-      onMouseEnter: (event: MouseEvent) => onItemEnter(point.entry, point.index)(event),
-      onMouseLeave: (event: MouseEvent) => onItemLeave(point.entry, point.index)(event),
-      onClick: (event: MouseEvent) => onItemClick(point.entry, point.index)(event),
-    }));
+    );
     const renderSymbol = (): JSX.Element => (
       // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
       <g class="recharts-layer recharts-scatter-symbol" {...events()}>

@@ -257,7 +257,22 @@ describe("Bar CSS transitions", () => {
       hideTooltip(container, barChartMouseHoverTooltipSelector);
       flush();
 
-      // The first bar becomes inactive again. It was never isActive: true, so the CSS transition can begin now.
+      /*
+       * The first bar becomes inactive again. It was never isActive: true, so the CSS transition can begin now.
+       * Upstream renders it again here; its shape props did not change, so this port does not call the shape.
+       */
+      expect(shapeSpy).toHaveBeenCalledTimes(3);
+
+      // Nothing happens until the CSS transition ends.
+      runPendingTimers();
+      expect(shapeSpy).toHaveBeenCalledTimes(3);
+
+      const lastTransitionEndProp = shapeSpy.mock.lastCall?.[0].onTransitionEnd;
+      assertNotNull(lastTransitionEndProp);
+      lastTransitionEndProp();
+      flush();
+
+      // The bar leaves the active layer.
       expect(shapeSpy).toHaveBeenCalledTimes(4);
       expectNthCalledWith(
         shapeSpy,
@@ -268,17 +283,6 @@ describe("Bar CSS transitions", () => {
         }),
         0,
       );
-
-      // Nothing happens until the CSS transition ends.
-      runPendingTimers();
-      expect(shapeSpy).toHaveBeenCalledTimes(4);
-
-      const lastTransitionEndProp = shapeSpy.mock.lastCall?.[0].onTransitionEnd;
-      assertNotNull(lastTransitionEndProp);
-      lastTransitionEndProp();
-      flush();
-
-      expect(shapeSpy).toHaveBeenCalledTimes(5);
     });
 
     it("should remove the old active layer bar when another bar becomes active", () => {

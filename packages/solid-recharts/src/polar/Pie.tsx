@@ -94,6 +94,11 @@ import {
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import type { Formatter } from "../component/DefaultTooltipContent";
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import {
+  createMouseBoundary,
+  createMouseBoundaryGroup,
+  withMouseBoundary,
+} from "../util/mouseBoundary";
 import { SetPolarLegendPayload } from "../state/SetLegendPayload";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import {
@@ -1083,6 +1088,7 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     id,
   );
   const onItemLeave = useMouseLeaveItemDispatch<PieSectorDataItem>(() => props.onMouseLeave);
+  const itemBoundaries = createMouseBoundaryGroup();
   const onItemClick = useMouseClickItemDispatch<PieSectorDataItem>(
     () => props.onClick,
     () => merged.dataKey,
@@ -1178,7 +1184,9 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
       merged.inactiveShape != null && activeOption() == null && hasSelection()
         ? merged.inactiveShape
         : undefined;
-    const option = (): PieShape | undefined => activeOption() ?? inactiveOption() ?? merged.shape;
+    const option = createMemo(
+      (): PieShape | undefined => activeOption() ?? inactiveOption() ?? merged.shape,
+    );
 
     const shapeProps = createMemo<PieSectorShapeProps>(() => {
       const { animationElapsedTime, isEntrance } = frame();
@@ -1215,8 +1223,16 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
       };
     });
 
+    const boundary = createMouseBoundary(
+      (event: MouseEvent) => onItemEnter(entry(), index)(event),
+      (event: MouseEvent) => onItemLeave(entry(), index)(event),
+      itemBoundaries,
+    );
     const events = createMemo(() =>
-      adaptEventsOfChild(props, entry, () => index, itemDispatchEvents),
+      withMouseBoundary(
+        adaptEventsOfChild(props, entry, () => index, itemDispatchEvents),
+        boundary,
+      ),
     );
 
     return (
@@ -1225,8 +1241,6 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
         tabindex={-1}
         class="recharts-layer recharts-pie-sector"
         {...events()}
-        onMouseEnter={onItemEnter(entry(), index)}
-        onMouseLeave={onItemLeave(entry(), index)}
         onClick={onItemClick(entry(), index)}
       >
         <Shape<PieSectorShapeProps, SVGPathElement>

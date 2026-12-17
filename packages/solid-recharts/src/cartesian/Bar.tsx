@@ -81,6 +81,11 @@ import type { CellProps } from "../component/Cell";
 import { useCells } from "../util/useCells";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import {
+  createMouseBoundary,
+  createMouseBoundaryGroup,
+  withMouseBoundary,
+} from "../util/mouseBoundary";
 import { pickSvgProps } from "../util/pickSvgProps";
 import {
   type CartesianLabelListEntry,
@@ -974,6 +979,7 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
     id,
   );
   const onItemLeave = useMouseLeaveItemDispatch(() => props.onMouseLeave);
+  const itemBoundaries = createMouseBoundaryGroup();
   const onItemClick = useMouseClickItemDispatch(
     () => props.onClick,
     () => merged.dataKey,
@@ -1181,20 +1187,28 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
                                     Zero-size rectangles stay in the list, they are only collapsed. */}
                                 <For each={frame().items} keyed={false}>
                                   {(r, i) => {
-                                    const events = createMemo(() => ({
-                                      ...adaptEventsOfChild(
-                                        props,
-                                        r,
-                                        () => r().originalDataIndex,
-                                        itemDispatchEvents,
-                                      ),
-                                      onMouseEnter: (event: MouseEvent) =>
+                                    const boundary = createMouseBoundary(
+                                      (event: MouseEvent) =>
                                         onItemEnter(r(), r().originalDataIndex)(event),
-                                      onMouseLeave: (event: MouseEvent) =>
+                                      (event: MouseEvent) =>
                                         onItemLeave(r(), r().originalDataIndex)(event),
-                                      onClick: (event: MouseEvent) =>
-                                        onItemClick(r(), r().originalDataIndex)(event),
-                                    }));
+                                      itemBoundaries,
+                                    );
+                                    const events = createMemo(() =>
+                                      withMouseBoundary(
+                                        {
+                                          ...adaptEventsOfChild(
+                                            props,
+                                            r,
+                                            () => r().originalDataIndex,
+                                            itemDispatchEvents,
+                                          ),
+                                          onClick: (event: MouseEvent) =>
+                                            onItemClick(r(), r().originalDataIndex)(event),
+                                        },
+                                        boundary,
+                                      ),
+                                    );
                                     const commonProps: BarRectangleCommonProps = {
                                       get shape() {
                                         return merged.shape;

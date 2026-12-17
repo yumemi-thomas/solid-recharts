@@ -27,6 +27,11 @@ import type { LegendPayload } from "../component/DefaultLegendContent";
 import { useCells } from "../util/useCells";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import {
+  createMouseBoundary,
+  createMouseBoundaryGroup,
+  withMouseBoundary,
+} from "../util/mouseBoundary";
 import { pickSvgProps } from "../util/pickSvgProps";
 import type { CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import {
@@ -599,6 +604,7 @@ export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Elemen
     id,
   );
   const onItemLeave = useMouseLeaveItemDispatch(() => props.onMouseLeave);
+  const itemBoundaries = createMouseBoundaryGroup();
   const onItemClick = useMouseClickItemDispatch(
     () => props.onClick,
     () => merged.dataKey,
@@ -703,12 +709,20 @@ export const Funnel: FunnelComponent = (props: FunnelProps<unknown>): JSX.Elemen
                             elements must stay mounted while they animate (recharts #8064). */}
                         <For each={frame().items} keyed={false}>
                           {(entry, i) => {
-                            const events = createMemo(() => ({
-                              ...adaptEventsOfChild(props, entry, () => i, itemDispatchEvents),
-                              onMouseEnter: (event: MouseEvent) => onItemEnter(entry(), i)(event),
-                              onMouseLeave: (event: MouseEvent) => onItemLeave(entry(), i)(event),
-                              onClick: (event: MouseEvent) => onItemClick(entry(), i)(event),
-                            }));
+                            const boundary = createMouseBoundary(
+                              (event: MouseEvent) => onItemEnter(entry(), i)(event),
+                              (event: MouseEvent) => onItemLeave(entry(), i)(event),
+                              itemBoundaries,
+                            );
+                            const events = createMemo(() =>
+                              withMouseBoundary(
+                                {
+                                  ...adaptEventsOfChild(props, entry, () => i, itemDispatchEvents),
+                                  onClick: (event: MouseEvent) => onItemClick(entry(), i)(event),
+                                },
+                                boundary,
+                              ),
+                            );
                             const isActive = () => selected[i] === true;
                             const activeStyleOverrides = (): ColorStyles2D | undefined => {
                               const activeStyles = indexedActiveStyles();

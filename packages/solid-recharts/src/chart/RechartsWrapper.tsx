@@ -32,6 +32,7 @@ import type { ExternalMouseEvents } from "./types";
 import type { Percent } from "../util/types";
 import type { ExternalEventActionPayload } from "../state/externalEventsMiddleware";
 import { useSynchronisedEventsFromOtherCharts } from "../synchronisation/useChartSynchronisation";
+import { createMouseBoundary } from "../util/mouseBoundary";
 
 export interface RechartsWrapperProps extends ExternalMouseEvents {
   children: JSX.Element;
@@ -305,15 +306,13 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
     }
   };
 
-  // React derives `onMouseLeave` from `mouseout`, so the ported specs dismiss with
-  // `fireEvent.mouseOut`. A browser sends both; `onMouseLeave` alone calls the user's handler.
-  const handleMouseOut = (event: MouseEvent & { currentTarget: HTMLDivElement }): void => {
-    const related = event.relatedTarget;
-    const isInside = related instanceof Node && event.currentTarget.contains(related);
-    if (!isInside && touchTap == null) {
-      hideTooltip();
-    }
-  };
+  // React derives `onMouseEnter` / `onMouseLeave` from `mouseover` / `mouseout` (so the ported specs
+  // dismiss with `fireEvent.mouseOut`), and so does this boundary: Chromium sends no native `mouseleave`
+  // when the pointer leaves the chart straight from an element inserted under it (the active dot).
+  const boundary = createMouseBoundary<MouseEvent & { currentTarget: HTMLDivElement }>(
+    handleMouseEnter,
+    handleMouseLeave,
+  );
 
   const dispatchExternalMouseEvent = (
     handler: RechartsWrapperProps["onClick"],
@@ -419,10 +418,11 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
           onContextMenu={handleContextMenu}
           onDblClick={handleDoubleClick}
           onMouseDown={handleMouseDown}
-          onMouseEnter={handleMouseEnter}
+          onMouseOver={boundary.onMouseOver}
+          onMouseEnter={boundary.onMouseEnter}
           onMouseMove={handleMouseMove}
-          onMouseOut={handleMouseOut}
-          onMouseLeave={handleMouseLeave}
+          onMouseOut={boundary.onMouseOut}
+          onMouseLeave={boundary.onMouseLeave}
           onMouseUp={handleMouseUp}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}

@@ -67,6 +67,11 @@ import {
 } from "../theme/useGraphicalItemIdentity";
 import type { LegendPayload } from "../component/DefaultLegendContent";
 import { type ItemEventHandlers, adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import {
+  createMouseBoundary,
+  createMouseBoundaryGroup,
+  withMouseBoundary,
+} from "../util/mouseBoundary";
 import { pickSvgProps } from "../util/pickSvgProps";
 import { resolvePartialDefaultProps } from "../util/resolveDefaultProps";
 import { useCells } from "../util/useCells";
@@ -789,6 +794,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
     id,
   );
   const onItemLeave = useMouseLeaveItemDispatch<RadialBarDataItem>(() => props.onMouseLeave);
+  const itemBoundaries = createMouseBoundaryGroup();
   const onItemClick = useMouseClickItemDispatch<RadialBarDataItem>(
     () => props.onClick,
     () => merged.dataKey,
@@ -842,12 +848,20 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
     frame: Accessor<AnimatedItemsFrame<RadialBarDataItem>>,
   ): JSX.Element => {
     const isActive = createMemo(() => isSectorActiveShape(index));
-    const events = createMemo(() => ({
-      ...adaptEventsOfChild(props, entry, () => index, itemDispatchEvents),
-      onMouseEnter: (event: MouseEvent) => onItemEnter(entry(), index)(event),
-      onMouseLeave: (event: MouseEvent) => onItemLeave(entry(), index)(event),
-      onClick: (event: MouseEvent) => onItemClick(entry(), index)(event),
-    }));
+    const boundary = createMouseBoundary(
+      (event: MouseEvent) => onItemEnter(entry(), index)(event),
+      (event: MouseEvent) => onItemLeave(entry(), index)(event),
+      itemBoundaries,
+    );
+    const events = createMemo(() =>
+      withMouseBoundary(
+        {
+          ...adaptEventsOfChild(props, entry, () => index, itemDispatchEvents),
+          onClick: (event: MouseEvent) => onItemClick(entry(), index)(event),
+        },
+        boundary,
+      ),
+    );
     const sectorProps = createMemo<RadialBarSectorProps>(() => {
       const { animationElapsedTime, isEntrance } = frame();
       return {

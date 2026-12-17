@@ -9,6 +9,7 @@
 import { Layer } from "../container/Layer";
 import type { JSX } from "@solidjs/web";
 import { Dynamic } from "@solidjs/web";
+import { createMemo, Show } from "solid-js";
 import type { ActiveShape, WithFillObject } from "./types";
 
 type ShapeRenderer<PropsType> = (props: PropsType) => JSX.Element;
@@ -47,20 +48,18 @@ function isActiveShape(shape: object): boolean {
 export function Shape<PropsType extends object, ElementType extends SVGElement = SVGElement>(
   props: ShapeProps<PropsType, ElementType>,
 ): JSX.Element {
-  const renderShape = (): JSX.Element => {
+  // A function option renders the shape on its own. Every other option renders the default shape,
+  // so React keeps that element when the option changes between them (from the shape to an object
+  // `activeShape` on hover): here the one default shape stays mounted and only its props change.
+  const renderOption = createMemo(() => {
     const option = props.option;
-    if (option === props.DefaultShape) {
-      return <Dynamic component={props.DefaultShape} {...props.shapeProps} />;
-    }
-    if (typeof option === "function") {
-      return option(props.shapeProps, getShapeIndex(props.shapeProps));
-    }
-    if (option != null && typeof option === "object") {
-      return (
-        <Dynamic component={props.DefaultShape} {...mergeShapeProps(option, props.shapeProps)} />
-      );
-    }
-    return <Dynamic component={props.DefaultShape} {...props.shapeProps} />;
+    return typeof option === "function" && option !== props.DefaultShape ? option : undefined;
+  });
+  const defaultShapeProps = (): PropsType => {
+    const option = props.option;
+    return option != null && typeof option === "object"
+      ? mergeShapeProps(option, props.shapeProps)
+      : props.shapeProps;
   };
 
   return (
@@ -71,7 +70,12 @@ export function Shape<PropsType extends object, ElementType extends SVGElement =
           : (props.inactiveClass ?? "recharts-shape")
       }
     >
-      {renderShape()}
+      <Show
+        when={renderOption()}
+        fallback={<Dynamic component={props.DefaultShape} {...defaultShapeProps()} />}
+      >
+        {(render) => <>{render()(props.shapeProps, getShapeIndex(props.shapeProps))}</>}
+      </Show>
     </Layer>
   );
 }
