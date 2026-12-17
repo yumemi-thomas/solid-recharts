@@ -7,7 +7,7 @@
 // through svgPropertiesAndEvents like the shape ports; the layout effect that measures the
 // text after every render → an effect that tracks everything the size depends on.
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { createEffect, createMemo, createSignal, For, omit, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isNullish, isNumber, isNumOrStr } from "../util/DataUtils";
 import { shallowEqual } from "../util/ShallowEqual";
@@ -82,20 +82,23 @@ const splitIntoGraphemes = (text: string): string[] => {
   return Array.from(segmenter.segment(text), (graphemeSegment) => graphemeSegment.segment);
 };
 
+/** The words that a text wraps on: every grapheme with `breakAll`, else the space-separated words. */
+const splitWords = (children: RenderableText, breakAll: boolean | undefined): string[] => {
+  if (isNullish(children)) {
+    return [];
+  }
+  return breakAll
+    ? splitIntoGraphemes(children.toString())
+    : children.toString().split(BREAKING_SPACES);
+};
+
 const calculateWordWidths = ({
   children,
   breakAll,
   style,
 }: CalculateWordWidthsParam): CalculatedWordWidths | null => {
   try {
-    let words: string[] = [];
-    if (!isNullish(children)) {
-      if (breakAll) {
-        words = splitIntoGraphemes(children.toString());
-      } else {
-        words = children.toString().split(BREAKING_SPACES);
-      }
-    }
+    const words = splitWords(children, breakAll);
 
     const wordsWithComputedWidth = words.map((word) => ({
       word,
@@ -518,6 +521,18 @@ export const getWordsByLines = ({
   return getWordsWithoutCalculate(children);
 };
 
+/**
+ * True if `getWordsByLines` returns no line, which makes the Text draw nothing: it measures and
+ * finds no word to measure. Decided without measuring.
+ */
+const hasNoLines = ({
+  width,
+  scaleToFit,
+  children,
+  breakAll,
+}: Pick<GetWordsByLinesProps, "width" | "scaleToFit" | "children" | "breakAll">): boolean =>
+  Boolean(width || scaleToFit) && !Global.isSsr && splitWords(children, breakAll).length === 0;
+
 const DEFAULT_FILL = "#808080";
 
 const defaultLegacyThemeProps: TextStyles = {
@@ -762,6 +777,42 @@ const HANDLED_KEYS = [
 
 type Position = { x: number; y: number };
 
+/**
+ * The anchor point of a text, or null if the text draws nothing (recharts Text.tsx:894-900):
+ * x and y must be numbers or strings, the text must have a line, and x + dx and y + dy must be finite.
+ */
+const getTextPosition = (
+  text: Pick<Props, "x" | "y" | "dx" | "dy">,
+  lineCount: number,
+): Position | null => {
+  const propsX = text.x === undefined ? textDefaultProps.x : text.x;
+  const propsY = text.y === undefined ? textDefaultProps.y : text.y;
+  if (!isNumOrStr(propsX) || !isNumOrStr(propsY) || lineCount === 0) {
+    return null;
+  }
+  const { dx, dy } = text;
+  const x = Number(propsX) + (isNumber(dx) ? dx : 0);
+  const y = Number(propsY) + (isNumber(dy) ? dy : 0);
+  return isWellBehavedNumber(x) && isWellBehavedNumber(y) ? { x, y } : null;
+};
+
+/**
+ * True if a Text with these props draws something; the same test as `Text`, decided without measuring
+ * the words. A list of texts filters on it, so that each item it renders draws an element.
+ */
+export const isTextDrawn = (text: Props): boolean =>
+  getTextPosition(
+    text,
+    hasNoLines({
+      width: text.width,
+      scaleToFit: text.scaleToFit ?? textDefaultProps.scaleToFit,
+      children: text.children,
+      breakAll: text.breakAll ?? textDefaultProps.breakAll,
+    })
+      ? 0
+      : 1,
+  ) != null;
+
 function isSamePosition(a: Position | null, b: Position | null): boolean {
   return a === b || (a != null && b != null && a.x === b.x && a.y === b.y);
 }
@@ -782,7 +833,8 @@ const getStartDy = (
   }
 };
 
-export const Text = (props: Props): JSX.Element => {
+/** What a Text computes from its props, and the elements it draws with it. */
+const createText = (props: Props) => {
   // A prop set to `undefined` takes its default too, which `merge` would not do.
   const angle = (): number => props.angle ?? textDefaultProps.angle;
   const breakAll = (): boolean => props.breakAll ?? textDefaultProps.breakAll;
@@ -815,17 +867,7 @@ export const Text = (props: Props): JSX.Element => {
 
   /** The anchor point of the text, or null if there is nothing to render. */
   const position = createMemo<Position | null>(
-    () => {
-      const propsX = props.x === undefined ? textDefaultProps.x : props.x;
-      const propsY = props.y === undefined ? textDefaultProps.y : props.y;
-      if (!isNumOrStr(propsX) || !isNumOrStr(propsY) || wordsByLines().length === 0) {
-        return null;
-      }
-      const { dx, dy } = props;
-      const x = Number(propsX) + (isNumber(dx) ? dx : 0);
-      const y = Number(propsY) + (isNumber(dy) ? dy : 0);
-      return isWellBehavedNumber(x) && isWellBehavedNumber(y) ? { x, y } : null;
-    },
+    () => getTextPosition(props, wordsByLines().length),
     { equals: isSamePosition },
   );
 
@@ -1128,18 +1170,40 @@ export const Text = (props: Props): JSX.Element => {
     </Show>
   );
 
+  const TextWithBackground = (): JSX.Element => (
+    <g class="recharts-text-with-background">
+      <Show when={backgroundLayer() != null} fallback={<Background />}>
+        <ZIndexLayer zIndex={backgroundLayer()}>
+          <Background />
+        </ZIndexLayer>
+      </Show>
+      <TextElement />
+    </g>
+  );
+
+  return { position, hasBackground, TextElement, TextWithBackground };
+};
+
+export const Text = (props: Props): JSX.Element => {
+  const text = createText(props);
   return (
-    <Show when={position() != null}>
-      <Show when={hasBackground()} fallback={<TextElement />}>
-        <g class="recharts-text-with-background">
-          <Show when={backgroundLayer() != null} fallback={<Background />}>
-            <ZIndexLayer zIndex={backgroundLayer()}>
-              <Background />
-            </ZIndexLayer>
-          </Show>
-          <TextElement />
-        </g>
+    <Show when={text.position() != null}>
+      <Show when={text.hasBackground()} fallback={<text.TextElement />}>
+        <text.TextWithBackground />
       </Show>
     </Show>
   );
+};
+
+/**
+ * A Text that the caller has checked with `isTextDrawn`. It draws the same elements as `Text`, and its
+ * root element is fixed when it mounts: the `<text>`, or the `<g>` that holds the text and its
+ * background if `background` is set then. The caller mounts a new one when `background` is switched on
+ * or off, as React mounts a new root element in recharts. A list of them is a list of elements,
+ * which the parent inserts without tracking each item.
+ */
+export const DrawnText = (props: Props): JSX.Element => {
+  const text = createText(props);
+  const Root = untrack(text.hasBackground) ? text.TextWithBackground : text.TextElement;
+  return <Root />;
 };

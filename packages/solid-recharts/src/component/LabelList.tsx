@@ -14,13 +14,19 @@ import { createContext, createMemo, For, omit, Show, untrack, useContext } from 
 import type { Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
+  defaultLabelProps,
+  getLabelText,
   type LabelContentType,
   type LabelFormatter,
   type LabelPosition,
+  type LabelText,
+  type Props as LabelProps,
   Label,
   isLabelContentAFunction,
   isPolarViewBox,
 } from "./Label";
+import { cartesianViewBoxToTrapezoid } from "../context/chartLayoutContext";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { Layer } from "../container/Layer";
 import { svgPropertiesAndEventsKeepCase } from "../util/svgPropertiesAndEvents";
 import { getValueByDataKey } from "../util/ChartUtils";
@@ -33,7 +39,9 @@ import {
 import { isNullish } from "../util/DataUtils";
 import { reuseEqualItems, shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
 import {
+  DrawnText,
   isRenderableText,
+  isTextDrawn,
   type RenderableText,
   type TextBackgroundProps,
   type TextHaloProps,
@@ -360,6 +368,49 @@ function entryValuesEqual(key: string, a: unknown, b: unknown): boolean {
   return key === "value" && Array.isArray(a) && Array.isArray(b) && shallowEqualItems(a, b);
 }
 
+/** Whether two props of a label are equal: arrays (a `class` list) by their items, objects (a style) by their keys. */
+function labelValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (isUnknownArray(a) && isUnknownArray(b)) {
+    return shallowEqualItems(a, b);
+  }
+  return typeof a === "object" && typeof b === "object" && shallowEqual(a, b);
+}
+
+function labelPropsEqual(a: object, b: object): boolean {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(b, key) &&
+        labelValuesEqual(Reflect.get(a, key), Reflect.get(b, key)),
+    )
+  );
+}
+
+/**
+ * A label of the list: the props of its Label, and the Text that Label draws unless it has custom
+ * `content`. The key is recharts' `label-${index}`; it changes when the text gains or loses its
+ * background, which changes its root element.
+ */
+type LabelRow = { key: string; label: LabelProps; text: LabelText | undefined };
+
+function labelRowsEqual(a: LabelRow, b: LabelRow): boolean {
+  if (a.key !== b.key || !labelPropsEqual(a.label, b.label)) {
+    return false;
+  }
+  if (a.text == null || b.text == null) {
+    return a.text === b.text;
+  }
+  return (
+    labelPropsEqual(a.text.attributes, b.text.attributes) &&
+    labelPropsEqual(a.text.text, b.text.text)
+  );
+}
+
 function labelEntriesEqual(a: object, b: object): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) {
@@ -446,66 +497,93 @@ export function LabelList(props: Props): JSX.Element {
     return applyLabelTheme(labelTheme, props, fallbackFill);
   };
 
+  /*
+   * The labels in one pass, as recharts' LabelList renders them (LabelList.tsx:340-410): the entries that
+   * are not clipped away, with the props of their Label, and the Text each one draws, keeping only the
+   * texts that draw something. Each row then draws one element, so the list is a list of elements.
+   * A label equal to the one with the same key before is kept, so the labels that did not change are not updated.
+   */
+  const rows = createMemo<ReadonlyArray<LabelRow>>((previous) => {
+    const list = entries();
+    if (list == null) {
+      return [];
+    }
+    const clip = clipArea?.();
+    const hasContent = typeof props.content === "function";
+    const next: LabelRow[] = [];
+    list.forEach((entry, position) => {
+      if (isClippedAway(entry, clip)) {
+        return;
+      }
+      const index = entry.originalDataIndex ?? position;
+      const themedProps = themedPropsOf(entry, position);
+      const label: LabelProps = {
+        ...svgPropertiesAndEventsKeepCase({ ...entry }),
+        ...others,
+        id: isNullish(props.id) ? undefined : `${props.id}-${index}`,
+        fill: themedProps.fill,
+        style: themedProps.style,
+        background: themedProps.background,
+        parentViewBox: entry.parentViewBox,
+        value: valueOf(entry, index),
+        textBreakAll: props.textBreakAll,
+        viewBox: entry.viewBox,
+        index,
+        /*
+         * Here we don't want to use the default Label zIndex,
+         * we want it to inherit the zIndex of the LabelList itself
+         * which means just rendering as a regular child, without portaling anywhere.
+         */
+        zIndex: 0,
+      };
+      if (hasContent) {
+        next.push({ key: `label-${index}`, label, text: undefined });
+        return;
+      }
+      const box = isPolarViewBox(entry.viewBox)
+        ? entry.viewBox
+        : cartesianViewBoxToTrapezoid(entry.viewBox);
+      const text = getLabelText(resolveDefaultProps(label, defaultLabelProps), box);
+      if (text == null || !isTextDrawn({ ...text.attributes, ...text.text })) {
+        return;
+      }
+      const hasBackground = text.text.background != null && text.text.background !== false;
+      next.push({ key: `label-${index}${hasBackground ? "-background" : ""}`, label, text });
+    });
+    return reuseEqualItems(previous, next, labelRowsEqual);
+  });
+
   return (
     <Show when={entries()}>
-      {(list) => (
-        <>
-          <Show when={props.background}>
-            <ZIndexLayer zIndex={getLabelBackgroundZIndex(labelZIndex(), props.background)} />
-          </Show>
-          <ZIndexLayer zIndex={labelZIndex()}>
-            <DataLabelContextProvider value={true}>
-              <LabelZIndexProvider value={labelZIndex}>
-                <Layer class="recharts-label-list">
-                  <For each={list()} keyed={false}>
-                    {/*
-                     * `position` is where the entry sits in the list, `index` is the data entry the label belongs to.
-                     * They differ when the graphical item does not render every data entry.
-                     * Colors and themes read the lists by position; ids and the index users get are data indexes.
-                     */}
-                    {(entry, position) => {
-                      const index = (): number => entry().originalDataIndex ?? position;
-                      const themedProps = createMemo(() => themedPropsOf(entry(), position), {
-                        equals: shallowEqual,
-                      });
-                      return (
-                        <Show when={!isClippedAway(entry(), clipArea?.())}>
-                          <Label
-                            {...svgPropertiesAndEventsKeepCase({ ...entry() })}
-                            {...others}
-                            id={isNullish(props.id) ? undefined : `${props.id}-${index()}`}
-                            fill={themedProps().fill}
-                            style={themedProps().style}
-                            background={themedProps().background}
-                            parentViewBox={entry().parentViewBox}
-                            value={valueOf(entry(), index())}
-                            textBreakAll={props.textBreakAll}
-                            viewBox={entry().viewBox}
-                            index={index()}
-                            /*
-                             * Here we don't want to use the default Label zIndex,
-                             * we want it to inherit the zIndex of the LabelList itself
-                             * which means just rendering as a regular child, without portaling anywhere.
-                             */
-                            zIndex={0}
-                          />
-                        </Show>
-                      );
-                    }}
+      <Show when={props.background}>
+        <ZIndexLayer zIndex={getLabelBackgroundZIndex(labelZIndex(), props.background)} />
+      </Show>
+      <ZIndexLayer zIndex={labelZIndex()}>
+        <DataLabelContextProvider value={true}>
+          <LabelZIndexProvider value={labelZIndex}>
+            <Layer class="recharts-label-list">
+              <Show
+                when={typeof props.content === "function"}
+                fallback={
+                  <For each={rows()} keyed={(row) => row.key}>
+                    {(row) => <DrawnText {...row().text?.attributes} {...row().text?.text} />}
                   </For>
-                </Layer>
-              </LabelZIndexProvider>
-            </DataLabelContextProvider>
-          </ZIndexLayer>
-        </>
-      )}
+                }
+              >
+                <For each={rows()} keyed={(row) => row.key}>
+                  {(row) => <Label {...row().label} />}
+                </For>
+              </Show>
+            </Layer>
+          </LabelZIndexProvider>
+        </DataLabelContextProvider>
+      </ZIndexLayer>
     </Show>
   );
 }
 
 LabelList.displayName = "LabelList";
 
-/** A rendered Solid element is a DOM node or an array, never a props object. */
 function isLabelListProps(label: ImplicitLabelListType): label is Props {
   return (
     typeof label === "object" && label !== null && !Array.isArray(label) && !("nodeType" in label)

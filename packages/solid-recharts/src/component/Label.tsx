@@ -22,6 +22,7 @@ import {
   type TextAnchor,
   type TextBackgroundProps,
   type TextHaloProps,
+  type Props as TextProps,
   type TextVerticalAnchor,
 } from "./Text";
 import { isNullish, isNumber, isNumOrStr } from "../util/DataUtils";
@@ -48,7 +49,7 @@ import {
   LabelZIndexProvider,
   useLabelZIndex,
 } from "../zIndex/labelBackgroundZIndex";
-import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { type RequiresDefaultProps, resolveDefaultProps } from "../util/resolveDefaultProps";
 import { applyLabelTheme, useGlobalLabelTheme } from "../theme/labelTheme";
 
 /** @inline */
@@ -347,6 +348,111 @@ const getRadialLabelPath = (
   };
 };
 
+/** The props of a Label once its defaults apply. */
+export type ResolvedLabelProps = RequiresDefaultProps<Props, typeof defaultLabelProps>;
+
+/** Where a label sits against its viewBox, when it does not follow the curve of a sector. */
+const getLabelPositionAttributes = (
+  box: PolarViewBoxRequired | TrapezoidViewBox,
+  label: Pick<ResolvedLabelProps, "position" | "offset" | "parentViewBox">,
+): LabelPositionAttributes => {
+  const { position, offset, parentViewBox } = label;
+  if (isPolarViewBox(box)) {
+    return getAttrsOfPolarLabel(box, offset, position);
+  }
+  const result = getCartesianPosition({
+    viewBox: box,
+    position,
+    offset,
+    parentViewBox: isPolarViewBox(parentViewBox) ? undefined : parentViewBox,
+    clamp: true,
+  });
+  return {
+    x: result.x,
+    y: result.y,
+    textAnchor: result.horizontalAnchor,
+    verticalAnchor: result.verticalAnchor,
+    ...(result.width !== undefined ? { width: result.width } : {}),
+    ...(result.height !== undefined ? { height: result.height } : {}),
+  };
+};
+
+/** True if the label draws its value or children, instead of custom `content`. */
+const hasOwnText = (label: Props): boolean =>
+  typeof label.content !== "function" && !(isNullish(label.value) && isNullish(label.children));
+
+/** The SVG attributes and events of the label that its Text receives. */
+const getLabelTextAttributes = (label: Props): Record<string, unknown> => {
+  const svgProps = omit(
+    label,
+    "children",
+    "content",
+    "value",
+    "class",
+    "textAnchor",
+    "startOffset",
+  );
+  return svgPropertiesAndEventsKeepCase({ ...svgProps });
+};
+
+const getExplicitTextAnchor = (label: Props): TextAnchor | undefined => {
+  const textAnchor = label.textAnchor;
+  return typeof textAnchor === "string" && isValidTextAnchor(textAnchor) ? textAnchor : undefined;
+};
+
+/**
+ * The Text that a label draws for its value: the SVG attributes of the label, and the label of the
+ * Text that take over from them. Undefined if the label draws custom `content` or no value.
+ */
+export type LabelText = { attributes: Record<string, unknown>; text: TextProps };
+
+/**
+ * The Text that `Label` draws with these label in this viewBox, built in one pass as recharts' Label
+ * render builds it (Label.tsx:470-625, renderRadialLabel at 297). LabelList uses it to build the texts
+ * of all its labels at once.
+ */
+export const getLabelText = (
+  label: ResolvedLabelProps,
+  box: PolarViewBoxRequired | TrapezoidViewBox,
+): LabelText | undefined => {
+  if (!hasOwnText(label)) {
+    return undefined;
+  }
+  const attributes = getLabelTextAttributes(label);
+  const children = getLabel(label);
+  const position = label.position;
+  if (isPolarViewBox(box) && isRadialPosition(position)) {
+    const path = getRadialLabelPath(label, position, box);
+    return {
+      attributes,
+      text: {
+        dominantBaseline: "central",
+        class: ["recharts-radial-bar-label", label.class],
+        textAnchor: getExplicitTextAnchor(label),
+        textPath: path.textPath,
+        startOffset: path.startOffset,
+        background: label.background,
+        halo: label.halo,
+        children,
+      },
+    };
+  }
+  const positionAttributes = getLabelPositionAttributes(box, label);
+  return {
+    attributes,
+    text: {
+      ...positionAttributes,
+      ref: label.labelRef,
+      class: label.class || "recharts-label",
+      textAnchor: getExplicitTextAnchor(label) ?? positionAttributes.textAnchor,
+      breakAll: label.textBreakAll,
+      background: label.background,
+      halo: label.halo,
+      children,
+    },
+  };
+};
+
 /**
  * Renders a single label positioned in the cartesian coordinate system, using
  * the viewBox from props or the nearest CartesianLabelContext / chart viewBox.
@@ -406,57 +512,14 @@ export function Label(outerProps: Props): JSX.Element {
 
   const positionAttrs = createMemo<LabelPositionAttributes | undefined>(() => {
     const box = viewBox();
-    if (box == null || radial() != null) {
-      return undefined;
-    }
-    const { position, offset, parentViewBox } = props();
-    if (isPolarViewBox(box)) {
-      return getAttrsOfPolarLabel(box, offset, position);
-    }
-    const result = getCartesianPosition({
-      viewBox: box,
-      position,
-      offset,
-      parentViewBox: isPolarViewBox(parentViewBox) ? undefined : parentViewBox,
-      clamp: true,
-    });
-    return {
-      x: result.x,
-      y: result.y,
-      textAnchor: result.horizontalAnchor,
-      verticalAnchor: result.verticalAnchor,
-      ...(result.width !== undefined ? { width: result.width } : {}),
-      ...(result.height !== undefined ? { height: result.height } : {}),
-    };
+    return box == null || radial() != null ? undefined : getLabelPositionAttributes(box, props());
   });
 
   /** True if Label draws its own text, instead of custom `content`. */
-  const hasText = createMemo(
-    () =>
-      viewBox() != null &&
-      typeof props().content !== "function" &&
-      !(isNullish(props().value) && isNullish(props().children)),
-  );
+  const hasText = createMemo(() => viewBox() != null && hasOwnText(props()));
   const label = createMemo(() => (hasText() ? getLabel(props()) : undefined));
-  const textProps = createMemo(
-    () => {
-      const svgProps = omit(
-        props(),
-        "children",
-        "content",
-        "value",
-        "class",
-        "textAnchor",
-        "startOffset",
-      );
-      return svgPropertiesAndEventsKeepCase({ ...svgProps });
-    },
-    { equals: shallowEqual },
-  );
-  const explicitTextAnchor = (): TextAnchor | undefined => {
-    const textAnchor = props().textAnchor;
-    return typeof textAnchor === "string" && isValidTextAnchor(textAnchor) ? textAnchor : undefined;
-  };
+  const textProps = createMemo(() => getLabelTextAttributes(props()), { equals: shallowEqual });
+  const explicitTextAnchor = (): TextAnchor | undefined => getExplicitTextAnchor(props());
 
   const positionedText = createMemo(() => (hasText() ? positionAttrs() : undefined));
   const radialText = createMemo(() => {
