@@ -298,3 +298,33 @@ describe("<ZAxis />", () => {
     });
   });
 });
+
+// recharts names the z tooltip entry `zAxis.name || zAxis.dataKey` (Scatter.tsx:1022-1034).
+describe("ZAxis with a numeric dataKey", () => {
+  it("names the z tooltip entry after the dataKey", () => {
+    const data = [
+      [1, 2, 10],
+      [2, 5, 30],
+    ];
+    let names: unknown[] = [];
+    render(() => (
+      <ScatterChart width={300} height={300}>
+        <XAxis<number[]> dataKey={0} type="number" />
+        <YAxis<number[]> dataKey={1} />
+        <ZAxis<number[]> dataKey={2} />
+        <Scatter data={data} isAnimationActive={false} />
+        <Tooltip
+          defaultIndex={0}
+          active
+          isAnimationActive={false}
+          content={(props) => {
+            names = (props.payload ?? []).map((entry) => entry.name);
+            return null;
+          }}
+        />
+      </ScatterChart>
+    ));
+    flush();
+    expect(names).toEqual(["0", "1", 2]);
+  });
+});

@@ -280,7 +280,12 @@ export function computeScatterPoints({
     ];
     if (z !== "-" && zAxis != null) {
       tooltipPayload.push({
-        name: zAxis.name || (typeof zAxis.dataKey === "string" ? zAxis.dataKey : undefined),
+        // recharts names it `zAxis.name || zAxis.dataKey`: a numeric dataKey stays a number.
+        name:
+          zAxis.name ||
+          (typeof zAxis.dataKey === "string" || typeof zAxis.dataKey === "number"
+            ? zAxis.dataKey
+            : undefined),
         unit: zAxis.unit ?? "",
         value: tooltipValue(z),
         payload: entry,
