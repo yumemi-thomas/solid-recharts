@@ -209,6 +209,29 @@ describe("<Radar />", () => {
     ]);
   });
 
+  // recharts spreads svgPropertiesAndEvents(props), the resolved id included, onto the default
+  // <Polygon> (Radar.tsx:530-539); the dots drop it (Radar.tsx:352).
+  it("puts the Radar id on its polygon and not on its dots", () => {
+    const { container } = render(() => (
+      <RadarChart width={500} height={500} data={exampleRadarData}>
+        <Radar id="foo" dataKey="value" dot isAnimationActive={false} />
+      </RadarChart>
+    ));
+    expect(container.querySelector("path.recharts-polygon")?.getAttribute("id")).toBe("foo");
+    expect(container.querySelectorAll(".recharts-radar-dot[id]")).toHaveLength(0);
+  });
+
+  it("puts the generated Radar id on its polygon", () => {
+    const { container } = render(() => (
+      <RadarChart width={500} height={500} data={exampleRadarData}>
+        <Radar dataKey="value" isAnimationActive={false} />
+      </RadarChart>
+    ));
+    expect(container.querySelector("path.recharts-polygon")?.getAttribute("id")).toMatch(
+      /^recharts-radar-/,
+    );
+  });
+
   it("Render customized shape when shape is set to be a function", () => {
     render(() => (
       <RadarChart width={500} height={500} data={exampleRadarData}>

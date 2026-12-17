@@ -614,6 +614,9 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
             {...baseProps()}
             {...eventHandlers()}
             {...polygonMouseHandlers}
+            // recharts spreads svgPropertiesAndEvents(props), the resolved id included, onto the
+            // default polygon (the dots drop it).
+            id={id}
             fill={paint()}
             points={frame().items}
             baseLinePoints={stepBaseLinePoints()}
