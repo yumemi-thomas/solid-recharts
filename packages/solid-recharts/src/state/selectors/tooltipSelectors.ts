@@ -380,47 +380,107 @@ const combineTicksOfTooltipAxis = (
 // args — the Tooltip passes its resolved (eventType, trigger, defaultIndex).
 // ---------------------------------------------------------------------------
 
-export const selectTooltipInteractionState = (
+const pickTooltipEventType = (
+  _state: RechartsRootState,
+  tooltipEventType: TooltipEventType | undefined,
+): TooltipEventType | undefined => tooltipEventType;
+const pickTrigger = (
+  _state: RechartsRootState,
+  _tooltipEventType: TooltipEventType | undefined,
+  trigger: TooltipTrigger,
+): TooltipTrigger => trigger;
+const pickDefaultIndex = (
+  _state: RechartsRootState,
+  _tooltipEventType: TooltipEventType | undefined,
+  _trigger: TooltipTrigger,
+  defaultIndex: TooltipIndex | undefined,
+): TooltipIndex | undefined => defaultIndex;
+
+// Memoized as in recharts (selectors.ts:78-96). recharts' input is the tooltip state, which every
+// write replaces; here a write replaces the node it changes (ADR-0002), so the inputs are the nodes
+// the combiner reads, and the combiner reads them through the tooltip state.
+export const selectTooltipInteractionState: (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
-): TooltipInteractionState =>
-  combineTooltipInteractionState(
-    selectTooltipState(state),
+) => TooltipInteractionState = createSelector(
+  [
+    selectTooltipState,
+    (state: RechartsRootState) => state.tooltip.axisInteraction,
+    (state: RechartsRootState) => state.tooltip.itemInteraction,
+    (state: RechartsRootState) => state.tooltip.keyboardInteraction,
+    (state: RechartsRootState) => state.tooltip.syncInteraction,
+    (state: RechartsRootState) => state.tooltip.settings,
+    pickTooltipEventType,
+    pickTrigger,
+    pickDefaultIndex,
+  ],
+  (
+    tooltipState,
+    _axis,
+    _item,
+    _keyboard,
+    _sync,
+    _settings,
     tooltipEventType,
     trigger,
     defaultIndex,
-  );
+  ) => combineTooltipInteractionState(tooltipState, tooltipEventType, trigger, defaultIndex),
+);
 
+const selectActiveIndexOfInteraction: (
+  state: RechartsRootState,
+  tooltipEventType: TooltipEventType | undefined,
+  trigger: TooltipTrigger,
+  defaultIndex: TooltipIndex | undefined,
+) => TooltipIndex | null = createSelector(
+  [
+    selectTooltipInteractionState,
+    (state: RechartsRootState) => selectTooltipDisplayedData(state),
+    (state: RechartsRootState) => selectTooltipAxisDataKey(state),
+    (state: RechartsRootState) => selectTooltipAxisDomain(state),
+  ],
+  combineActiveTooltipIndex,
+);
+
+/**
+ * The active index. Without an interaction index nothing else is read, so a chart without an active
+ * tooltip does not depend on the data through it.
+ */
 export const selectActiveIndex = (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
-): TooltipIndex | null => {
-  const interaction = selectTooltipInteractionState(state, tooltipEventType, trigger, defaultIndex);
-  if (interaction.index == null) return null;
-  return combineActiveTooltipIndex(
-    interaction,
-    selectTooltipDisplayedData(state),
-    selectTooltipAxisDataKey(state),
-    selectTooltipAxisDomain(state),
-  );
-};
+): TooltipIndex | null =>
+  selectTooltipInteractionState(state, tooltipEventType, trigger, defaultIndex).index == null
+    ? null
+    : selectActiveIndexOfInteraction(state, tooltipEventType, trigger, defaultIndex);
 
-export const selectTooltipPayloadConfigurations = (
+// Memoized as in recharts (selectors.ts): an item-triggered tooltip filters the configurations into
+// a new array, which would defeat the payload cache below. recharts' input is the tooltip state,
+// which every write replaces; here a write replaces the node it changes (ADR-0002), so the inputs
+// are the nodes the combiner reads, and the combiner reads them through the tooltip state.
+export const selectTooltipPayloadConfigurations: (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
-): ReadonlyArray<TooltipPayloadConfiguration> =>
-  combineTooltipPayloadConfigurations(
-    selectTooltipState(state),
-    tooltipEventType,
-    trigger,
-    defaultIndex,
-  );
+) => ReadonlyArray<TooltipPayloadConfiguration> = createSelector(
+  [
+    selectTooltipState,
+    (state: RechartsRootState) => state.tooltip.tooltipItemPayloads,
+    (state: RechartsRootState) => state.tooltip.itemInteraction,
+    (state: RechartsRootState) => state.tooltip.syncInteraction,
+    (state: RechartsRootState) => state.tooltip.keyboardInteraction,
+    pickTooltipEventType,
+    pickTrigger,
+    pickDefaultIndex,
+  ],
+  (tooltipState, _payloads, _item, _sync, _keyboard, tooltipEventType, trigger, defaultIndex) =>
+    combineTooltipPayloadConfigurations(tooltipState, tooltipEventType, trigger, defaultIndex),
+);
 
 export const selectCoordinateForDefaultIndex = (
   state: RechartsRootState,
@@ -464,24 +524,60 @@ export const selectActiveLabel = (
   return index == null ? undefined : combineActiveLabel(selectTooltipAxisTicks(state), index);
 };
 
+const selectActiveTickValue = (
+  state: RechartsRootState,
+  tooltipEventType: TooltipEventType | undefined,
+  trigger: TooltipTrigger,
+  defaultIndex: TooltipIndex | undefined,
+): unknown => {
+  const index = selectActiveIndex(state, tooltipEventType, trigger, defaultIndex);
+  return index == null ? undefined : combineActiveTickValue(selectTooltipAxisTicks(state), index);
+};
+
+// Memoized as in recharts (selectors.ts:170-187): every graphical item and the Tooltip read it, and
+// building it loops over all the series.
+const selectActiveTooltipPayloadOfIndex: (
+  state: RechartsRootState,
+  tooltipEventType: TooltipEventType | undefined,
+  trigger: TooltipTrigger,
+  defaultIndex: TooltipIndex | undefined,
+) => TooltipPayload | undefined = createSelector(
+  [
+    selectTooltipPayloadConfigurations,
+    selectActiveIndex,
+    (state: RechartsRootState) => selectChartDataWithIndexes(state),
+    (state: RechartsRootState) => selectTooltipAxisDataKey(state),
+    selectActiveTickValue,
+    (state: RechartsRootState) => selectTooltipPayloadSearcher(state),
+    pickTooltipEventType,
+  ],
+  (configurations, index, chartData, axisDataKey, activeLabel, searcher, tooltipEventType) =>
+    index == null
+      ? undefined
+      : combineTooltipPayload(
+          configurations,
+          index,
+          chartData,
+          axisDataKey,
+          activeLabel,
+          searcher,
+          tooltipEventType,
+        ),
+);
+
+/**
+ * The payload of the active tooltip. Without an active index nothing else is read, so a chart
+ * without an active tooltip does not depend on the data through it.
+ */
 export const selectTooltipPayload = (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
-): TooltipPayload | undefined => {
-  const index = selectActiveIndex(state, tooltipEventType, trigger, defaultIndex);
-  if (index == null) return undefined;
-  return combineTooltipPayload(
-    selectTooltipPayloadConfigurations(state, tooltipEventType, trigger, defaultIndex),
-    index,
-    selectChartDataWithIndexes(state),
-    selectTooltipAxisDataKey(state),
-    combineActiveTickValue(selectTooltipAxisTicks(state), index),
-    selectTooltipPayloadSearcher(state),
-    tooltipEventType,
-  );
-};
+): TooltipPayload | undefined =>
+  selectActiveIndex(state, tooltipEventType, trigger, defaultIndex) == null
+    ? undefined
+    : selectActiveTooltipPayloadOfIndex(state, tooltipEventType, trigger, defaultIndex);
 export const selectIsTooltipActive = (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
@@ -648,16 +744,18 @@ export const selectActiveTooltipPayload = (
   );
 };
 
-export const selectActiveTooltipDataPoints = (
+export const selectActiveTooltipDataPoints: (
   state: RechartsRootState,
-): ReadonlyArray<unknown> | undefined => {
-  const payload = selectActiveTooltipPayload(state);
-  if (payload == null) {
-    return undefined;
-  }
-  const dataPoints = payload.map((entry) => entry.payload).filter((entry) => entry != null);
-  return Array.from(new Set(dataPoints));
-};
+) => ReadonlyArray<unknown> | undefined = createSelector(
+  [selectActiveTooltipPayload],
+  (payload) => {
+    if (payload == null) {
+      return undefined;
+    }
+    const dataPoints = payload.map((entry) => entry.payload).filter((entry) => entry != null);
+    return Array.from(new Set(dataPoints));
+  },
+);
 
 export const selectActiveTooltipDataKey = (
   state: RechartsRootState,

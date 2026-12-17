@@ -11,6 +11,11 @@
       "maxReruns": 716,
       "maxWastedRuns": 107
     },
+    "line-chart/mouse-move-many-series": {
+      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 200,
+      "maxWastedRuns": 49
+    },
     "line-chart/many-disabled-active-dots": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE", "WIDE_SCOPE_DEPS"],
       "maxReruns": 14,
@@ -196,8 +201,8 @@
     },
     "line-chart/resize-with-tooltip": {
       "allow": [],
-      "maxReruns": 108,
-      "maxWastedRuns": 32
+      "maxReruns": 105,
+      "maxWastedRuns": 33
     }
   }
 }

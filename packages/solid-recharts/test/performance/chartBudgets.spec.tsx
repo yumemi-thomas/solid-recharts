@@ -579,6 +579,30 @@ it("line-chart/many-disabled-active-dots skips inactive series subscriptions", a
   assertBudgetFile(artifact, budgets);
 });
 
+it("line-chart/mouse-move-many-series builds the tooltip payload once per move", async () => {
+  mockGetBoundingClientRect({ width: 400, height: 400 });
+  const keys = Array.from({ length: 30 }, (_, i) => `line${i}`);
+  const data = Array.from({ length: 50 }, (_, i) =>
+    Object.fromEntries([["name", `Page ${i}`], ...keys.map((key, j) => [key, i + j])]),
+  );
+  const { container } = render(() => (
+    <LineChart width={400} height={400} data={data}>
+      <XAxis dataKey="name" />
+      <Tooltip />
+      <For each={keys}>{(key) => <Line dataKey={key} dot={false} isAnimationActive={false} />}</For>
+    </LineChart>
+  ));
+  flush();
+  const wrapper = container.querySelector(".recharts-wrapper");
+  if (wrapper == null) throw new Error("chart wrapper not rendered");
+  hover(wrapper, FIRST_POINT_X);
+  const { artifact } = await captureArtifact(() => hover(wrapper, SECOND_POINT_X), {
+    scenario: "line-chart/mouse-move-many-series",
+  });
+  expect(container.querySelectorAll(".recharts-tooltip-item")).toHaveLength(keys.length);
+  assertBudgetFile(artifact, budgets);
+});
+
 it("bar-chart/animation-frame updates the paths in place", async () => {
   const data = makeData(100, 0);
   const { container } = render(() => (

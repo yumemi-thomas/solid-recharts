@@ -22,6 +22,11 @@ import {
   selectTicksOfGraphicalItem,
 } from "../../../src/state/selectors/axisSelectors";
 import type { RechartsStore } from "../../../src/state/store";
+import {
+  selectActiveTooltipDataPoints,
+  selectTooltipPayload,
+  selectTooltipPayloadConfigurations,
+} from "../../../src/state/selectors/tooltipSelectors";
 
 const data = [
   { name: "a", uv: 10 },
@@ -132,5 +137,25 @@ describe("memoized selector graph", () => {
     const after = selectAllAppliedValues(store.state, "xAxis", defaultAxisId, false);
     expect(after).not.toBe(before);
     expect(after.map((v) => v.value)).toEqual(["a", "b", "c"]);
+  });
+
+  // recharts memoizes the tooltip payload chain (selectors.ts:170-187, tooltipSelectors.ts:613-632):
+  // every graphical item and the Tooltip read it, and building it loops over all the series.
+  it("shares the tooltip payload: a repeat call returns the identical reference", () => {
+    const store = renderChartAndCaptureStore();
+    store.actions.tooltip.setMouseOverAxisIndex({
+      activeIndex: "2",
+      activeDataKey: undefined,
+      activeCoordinate: { x: 50, y: 50 },
+    });
+    flush();
+    const payload = selectTooltipPayload(store.state, "axis", "hover", undefined);
+    expect(payload).toHaveLength(1);
+    expect(selectTooltipPayload(store.state, "axis", "hover", undefined)).toBe(payload);
+    expect(selectTooltipPayloadConfigurations(store.state, "item", "hover", undefined)).toBe(
+      selectTooltipPayloadConfigurations(store.state, "item", "hover", undefined),
+    );
+    const dataPoints = selectActiveTooltipDataPoints(store.state);
+    expect(selectActiveTooltipDataPoints(store.state)).toBe(dataPoints);
   });
 });
