@@ -6,6 +6,7 @@
 // parseDataKey uses a user-defined type guard instead of a cast. The Scatter
 // "array of arrays" payload path is ported faithfully but only exercised once
 // Scatter lands (Line/Bar/Area take the single-object `else` branch).
+import { readEntryFill } from "../../../fill/fillDefinitions";
 import {
   TooltipEntrySettings,
   TooltipIndex,
@@ -14,12 +15,11 @@ import {
   TooltipPayloadEntry,
   TooltipPayloadSearcher,
 } from "../../tooltipSlice";
-import { ChartData, ChartDataState } from "../../chartDataSlice";
+import { ChartData, ChartDataState, getBrushSliceIndexes } from "../../chartDataSlice";
 import { DataKey, TooltipEventType } from "../../../util/types";
 import { findEntryInArray, isNumOrStr } from "../../../util/DataUtils";
 import { getTooltipEntry, getValueByDataKey } from "../../../util/ChartUtils";
 import { getSliced } from "../../../util/getSliced";
-import { ActiveLabel } from "../../../synchronisation/types";
 import { ValueType } from "../../../component/DefaultTooltipContent";
 
 type TooltipPayloadItemLike = {
@@ -29,6 +29,7 @@ type TooltipPayloadItemLike = {
   payload: unknown;
   color: string | undefined;
   fill: string | undefined;
+  stroke: string | undefined;
 };
 
 function isReadonlyArray(value: unknown): value is ReadonlyArray<unknown> {
@@ -104,9 +105,11 @@ function parseTooltipPayloadItem(item: unknown): TooltipPayloadItemLike | undefi
   const dataKey = "dataKey" in item ? parseDataKey(item.dataKey) : undefined;
   const payload = "payload" in item ? item.payload : undefined;
   const color = "color" in item ? parseColor(item.color) : undefined;
-  const fill = "fill" in item ? parseColor(item.fill) : undefined;
+  // a fill object in the data counts by its color
+  const fill = readEntryFill(item).color;
+  const stroke = "stroke" in item ? parseColor(item.stroke) : undefined;
 
-  return { name, unit, dataKey, payload, color, fill };
+  return { name, unit, dataKey, payload, color, fill, stroke };
 }
 
 function selectFinalData(
@@ -125,24 +128,24 @@ export const combineTooltipPayload = (
   activeIndex: TooltipIndex,
   chartDataState: ChartDataState,
   tooltipAxisDataKey: DataKey<unknown> | undefined,
-  activeLabel: ActiveLabel,
+  activeLabel: unknown,
   tooltipPayloadSearcher: TooltipPayloadSearcher | undefined,
   tooltipEventType: TooltipEventType | undefined,
 ): TooltipPayload | undefined => {
   if (activeIndex == null || tooltipPayloadSearcher == null) {
     return undefined;
   }
-  const { chartData, computedData, dataStartIndex, dataEndIndex } = chartDataState;
+  const { chartData, computedData } = chartDataState;
+  const [sliceStartIndex, sliceEndIndex] = getBrushSliceIndexes(chartDataState);
+  // Brush indexes address the chart data. Data defined on an item is used as the item drew it.
+  const slicedChartData =
+    chartData == null ? undefined : getSliced(chartData, sliceStartIndex, sliceEndIndex);
 
   const init: Array<TooltipPayloadEntry> = [];
 
   return tooltipPayloadConfigurations.reduce(
-    (agg, { dataDefinedOnItem, settings }): Array<TooltipPayloadEntry> => {
-      const finalData = selectFinalData(dataDefinedOnItem, chartData);
-
-      const sliced = isReadonlyArray(finalData)
-        ? getSliced(finalData, dataStartIndex, dataEndIndex)
-        : finalData;
+    (agg, { dataDefinedOnItem, settings, getEntryColor }): Array<TooltipPayloadEntry> => {
+      const sliced = selectFinalData(dataDefinedOnItem, slicedChartData);
 
       const finalDataKey: DataKey<unknown> | undefined = settings?.dataKey ?? tooltipAxisDataKey;
       const finalNameKey: DataKey<unknown> | undefined = settings?.nameKey;
@@ -156,10 +159,16 @@ export const combineTooltipPayload = (
         // searches by index.
         tooltipEventType === "axis"
       ) {
-        tooltipPayload = findEntryInArray(sliced, tooltipAxisDataKey, activeLabel);
-        if (tooltipPayload == null) {
-          tooltipPayload = tooltipPayloadSearcher(sliced, activeIndex, computedData, finalNameKey);
-        }
+        // A category can repeat, so the row at the active index wins when it has the active label.
+        const entryAtIndex = tooltipPayloadSearcher(
+          sliced,
+          activeIndex,
+          computedData,
+          finalNameKey,
+        );
+        tooltipPayload =
+          findEntryInArray([entryAtIndex], tooltipAxisDataKey, activeLabel) ??
+          findEntryInArray(sliced, tooltipAxisDataKey, activeLabel);
       } else {
         tooltipPayload = tooltipPayloadSearcher(sliced, activeIndex, computedData, finalNameKey);
       }
@@ -175,8 +184,9 @@ export const combineTooltipPayload = (
             name: itemName,
             unit: parsedItem?.unit,
             // Preserve item-level color/fill from graphical items.
-            color: parsedItem?.color ?? settings?.color,
-            fill: parsedItem?.fill ?? settings?.fill,
+            color: parsedItem?.color ?? settings.color,
+            fill: parsedItem?.fill ?? settings.fill,
+            stroke: parsedItem?.stroke ?? settings.stroke,
           };
           agg.push(
             getTooltipEntry({
@@ -189,9 +199,26 @@ export const combineTooltipPayload = (
           );
         });
       } else {
+        // Graphical items that resolve the styles of each data entry on their own (Bar) report the
+        // color they render the active entry with. The others take the colors of the active datum
+        // before their series colors. Line, Area and Radar draw one shape per series, so they keep
+        // the series color.
+        const parsedItem = settings.ignoreDataEntryColors
+          ? undefined
+          : parseTooltipPayloadItem(tooltipPayload);
+        const entryColor =
+          getEntryColor == null
+            ? (parsedItem?.color ?? parsedItem?.fill ?? parsedItem?.stroke)
+            : getEntryColor(tooltipPayload);
+        const tooltipEntrySettings: TooltipEntrySettings = {
+          ...settings,
+          color: entryColor ?? settings.color,
+          fill: parsedItem?.fill ?? settings.fill,
+          stroke: parsedItem?.stroke ?? settings.stroke,
+        };
         agg.push(
           getTooltipEntry({
-            tooltipEntrySettings: settings,
+            tooltipEntrySettings,
             dataKey: finalDataKey,
             payload: tooltipPayload,
             value: tooltipEntryValue(getValueByDataKey(tooltipPayload, finalDataKey)),

@@ -1,9 +1,20 @@
-// Ported from recharts 3.8.1 test/component/Label.spec.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 test/component/Label.spec.tsx.
 // React-element/cloneElement cases are intentionally left to Label.render.spec.tsx
 // deferrals because Solid has no cloneElement equivalent.
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { Label, Line, LineChart, PieChart, ReferenceLine, Surface, YAxis } from "../../src";
+import {
+  Label,
+  Line,
+  LineChart,
+  PieChart,
+  PolarRadiusAxis,
+  RadialBar,
+  RadialBarChart,
+  ReferenceLine,
+  Surface,
+  YAxis,
+} from "../../src";
 import type { Props as LabelProps } from "../../src/component/Label";
 import { DefaultZIndexes } from "../../src/zIndex/DefaultZIndexes";
 import { assertNotNull } from "../helper/assertNotNull";
@@ -602,6 +613,35 @@ describe("<Label />", () => {
     });
   });
 
+  describe("label prop as a number", () => {
+    const getLabelTexts = (container: Element) =>
+      Array.from(container.querySelectorAll(".recharts-label")).map((label) => label.textContent);
+
+    it.each([0, 1])("should render label={%s} on an axis and a ReferenceLine", (value) => {
+      const { container } = render(() => (
+        <LineChart width={400} height={400} data={data}>
+          <YAxis label={value} />
+          <Line dataKey="uv" />
+          <ReferenceLine y={300} label={value} />
+        </LineChart>
+      ));
+
+      expect(getLabelTexts(container)).toEqual([String(value), String(value)]);
+    });
+
+    it.each([false, ""])("should not render label={%j}", (value) => {
+      const { container } = render(() => (
+        <LineChart width={400} height={400} data={data}>
+          <YAxis label={value} />
+          <Line dataKey="uv" />
+          <ReferenceLine y={300} label={value} />
+        </LineChart>
+      ));
+
+      expect(getLabelTexts(container)).toEqual([]);
+    });
+  });
+
   describe("custom label on an axis", () => {
     it("should provide computed x and y coordinates to a custom label element", () => {
       // Element-form `label={<CustomLabel />}` is N/A in Solid (no cloneElement): the same
@@ -684,6 +724,24 @@ describe("<Label />", () => {
           zIndex: DefaultZIndexes.label,
         });
       });
+    });
+  });
+
+  describe("in PolarRadiusAxis", () => {
+    it("should render position=center in the center of the polar chart when cy is set", () => {
+      const { container } = render(() => (
+        <RadialBarChart width={500} height={500} data={data} cy="70%" startAngle={180} endAngle={0}>
+          <RadialBar dataKey="uv" />
+          <PolarRadiusAxis tick={false} axisLine={false}>
+            <Label position="center" value="center label" />
+          </PolarRadiusAxis>
+        </RadialBarChart>
+      ));
+
+      const label = container.querySelector(".recharts-label");
+      assertNotNull(label);
+      expect(label).toHaveAttribute("x", "250");
+      expect(label).toHaveAttribute("y", "350");
     });
   });
 

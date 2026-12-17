@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/zIndex/ZIndexPortal.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/zIndex/ZIndexPortal.tsx.
 // Solid deviations: `useLayoutEffect` → two-arg `createEffect`; `className` → `class`.
 import { createEffect, createMemo, createSignal, For, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -39,7 +39,15 @@ function ZIndexSvgPortal(props: { zIndex: number; isPanorama: boolean }): JSX.El
     };
   });
 
-  return <g tabindex={-1} class={`recharts-zIndex-layer_${props.zIndex}`} ref={setGRef} />;
+  // Focus listeners on a portal container make <g> tabbable in Chromium without tabindex={-1}
+  return (
+    <g
+      ref={setGRef}
+      tabindex={-1}
+      style={{ outline: "none" }}
+      class={`recharts-zIndex-layer_${props.zIndex}`}
+    />
+  );
 }
 
 export const AllZIndexPortals = (props: {

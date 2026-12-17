@@ -1,18 +1,15 @@
-// Ported from recharts 3.8.1 src/cartesian/ReferenceDot.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/ReferenceDot.tsx.
 //
 // Draws a circle at a DATA coordinate (x, y), mapped to pixels through the
 // cartesian scale spine (CartesianScaleHelperImpl over the x/y RechartsScales).
 //
-// Solid deviations (documented):
-//  - resolveDefaultProps → `merge`; useEffect add/remove → createEffect + onCleanup.
+// Deviations:
 //  - The registered settings carry a generated `id` (proxy-safe removal).
 //  - Mouse handlers are wrapped props-first (`(dotProps, e)`) on the default dot
 //    via adaptEventHandlers (recharts does this inside Dot; the port's Dot
 //    forwards raw delegated handlers).
-//  - PERMANENT-N/A (by design, NOT deferred): the custom-element `shape` branch
-//    (React.cloneElement — use the render-function form);
-//    `children` is not rendered (CartesianLabelContext).
-import { createMemo, merge, Show } from "solid-js";
+//  - There is no element form of `shape` (a Solid element can't be cloned): use the render function.
+import { createMemo, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Layer } from "../container/Layer";
 import { Dot, type DotProps } from "../shape/Dot";
@@ -34,8 +31,14 @@ import { useUniqueId } from "../util/useUniqueId";
 import type { AxisId } from "../state/cartesianAxisSlice";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
-import { Coordinate } from "../util/types";
+import type { Coordinate } from "../util/types";
 import { CartesianScaleHelperImpl } from "../util/scale/CartesianScaleHelper";
+import { type ColorStyles2D, useThemeFillObject, withFillColor } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { splitFill, useFillPaint } from "../fill/fillDefinitions";
+import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { registerInStore } from "../state/registerInStore";
 
 type ReferenceCoordinateValue = number | string;
@@ -60,6 +63,14 @@ export interface ReferenceDotProps<
   XValueType extends ReferenceCoordinateValue = ReferenceCoordinateValue,
   YValueType extends ReferenceCoordinateValue = ReferenceCoordinateValue,
 > {
+  /**
+   * The fill of the dot. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * If the fill object has no `color`, the definition gets the theme color.
+   *
+   * @example <ReferenceDot x={1} y={2} fill={{ definition: linearGradient(gradients.fadeDown) }} />
+   */
+  fill?: string | RechartsFill;
   /** The radius of the dot in pixels. @defaultValue 10 */
   r?: number;
   /** The x-coordinate (data space) of the center of the dot. */
@@ -74,7 +85,12 @@ export interface ReferenceDotProps<
   ifOverflow?: IfOverflow;
   /** Custom render function for the dot shape. */
   shape?: (props: DotProps) => JSX.Element;
-  /** A single label rendered around the dot. @defaultValue false */
+  /**
+   * A single label rendered around the dot. An object gives the props of a single Label component,
+   * such as `value` and `position`.
+   * @defaultValue false
+   * @example <ReferenceDot x={10} y={20} label={{ value: "Target", position: "top" }} />
+   */
   label?: ImplicitLabelType;
   /** Stacking order within the chart's z-index system. @defaultValue DefaultZIndexes.scatter */
   zIndex?: number;
@@ -113,6 +129,7 @@ export type Props<
   | "cy"
   | "clipDot"
   | "class"
+  | "fill"
   // Redeclared above with the recharts props-first `(dotProps, event)` signature.
   | "onClick"
   | "onMouseDown"
@@ -127,6 +144,9 @@ export type Props<
   | "onTouchEnd"
 > &
   ReferenceDotProps<XValueType, YValueType>;
+
+/** Props after the fill object is split off: `fill` is the base color. */
+type StringFillProps = Omit<Props, "fill"> & { fill?: string };
 
 function ReportReferenceDot(props: ReferenceDotSettings): JSX.Element {
   const store = useAppStore();
@@ -175,69 +195,114 @@ const referenceDotDefaultProps = {
   xAxisId: 0,
   yAxisId: 0,
   r: 10,
+  label: false,
+  zIndex: DefaultZIndexes.scatter,
+} as const satisfies Partial<Props>;
+
+const defaultLegacyReferenceDotThemeProps: ColorStyles2D = {
   fill: "#fff",
   stroke: "#ccc",
   fillOpacity: 1,
   strokeWidth: 1,
-  label: false,
-} as const satisfies Partial<Props>;
+};
 
 function ReferenceDotImpl(props: Props): JSX.Element {
-  const merged = merge(referenceDotDefaultProps, props);
+  // From here on, `fill` is the base color
+  const colorProps: StringFillProps = merge(omit(props, "fill"), {
+    get fill() {
+      return splitFill(props.fill).color;
+    },
+  });
+  const themeProps = useBackwardsCompatibleTheme<StringFillProps>(
+    (theme) => withFillColor(theme.reference),
+    () => colorProps,
+    defaultLegacyReferenceDotThemeProps,
+  );
+  const resolvedProps = createMemo(() =>
+    resolveDefaultProps(themeProps(), referenceDotDefaultProps),
+  );
+  // Without a fill of its own, the dot paints with the fill object of the theme, if there is one
+  const themeFillObject = useThemeFillObject((theme) => theme.reference);
+  const size = (): number => 2 * resolvedProps().r;
+  const background = useFillPaint(
+    () => props.fill ?? themeFillObject(),
+    () => resolvedProps().fill,
+    "recharts-reference-dot-fill",
+    // the definition paints one circle
+    () => ({ width: size(), height: size() }),
+  );
+
   const clipPathId = useClipPathId();
   const isPanorama = useIsPanorama();
-  const xAxisScale = useAppSelector((s) => selectAxisScale(s, "xAxis", merged.xAxisId, isPanorama));
-  const yAxisScale = useAppSelector((s) => selectAxisScale(s, "yAxis", merged.yAxisId, isPanorama));
+  const xAxisScale = useAppSelector((s) =>
+    selectAxisScale(s, "xAxis", resolvedProps().xAxisId, isPanorama),
+  );
+  const yAxisScale = useAppSelector((s) =>
+    selectAxisScale(s, "yAxis", resolvedProps().yAxisId, isPanorama),
+  );
 
   const coordinate = createMemo<Coordinate | null>(() => {
-    const xv = merged.x;
-    const yv = merged.y;
+    const { x, y, ifOverflow } = resolvedProps();
     const xs = xAxisScale();
     const ys = yAxisScale();
-    if (!isNumOrStr(xv) || !isNumOrStr(yv) || xs == null || ys == null) {
+    if (!isNumOrStr(x) || !isNumOrStr(y) || xs == null || ys == null) {
       return null;
     }
+    const cx = xs.map(x, { position: "middle" });
+    const cy = ys.map(y, { position: "middle" });
+    // don't render the dot if the scale can't compute a result that makes sense
+    if (!isWellBehavedNumber(cx) || !isWellBehavedNumber(cy)) {
+      return null;
+    }
+    const result: Coordinate = { x: cx, y: cy };
     const scales = new CartesianScaleHelperImpl({ x: xs, y: ys });
-    const result = scales.map({ x: xv, y: yv }, { position: "middle" });
-    if (merged.ifOverflow === "discard" && !scales.isInRange(result)) {
+    if (ifOverflow === "discard" && !scales.isInRange(result)) {
       return null;
     }
     return result;
   });
 
-  // The memo returns the dot PROPS (or null) — all reactive prop reads (the svg
-  // spread) happen in this tracking scope, so the Show callback has no untracked
-  // reads beyond the (static) shape.
-  const dotProps = createMemo<DotProps | null>(() => {
-    const c = coordinate();
-    if (!c) {
+  // Reads all the reactive props in one tracking scope, so the Show callback has no untracked reads.
+  const rendered = createMemo<{ dot: DotProps; center: Coordinate } | null>(() => {
+    const center = coordinate();
+    if (center == null) {
       return null;
     }
-    const clipPath = merged.ifOverflow === "hidden" ? `url(#${clipPathId})` : undefined;
+    const dot = resolvedProps();
+    const ownProps = omit(dot, "children", "label", "shape");
+    const clipPath = dot.ifOverflow === "hidden" ? `url(#${clipPathId})` : undefined;
     return {
-      clipPath,
-      ...svgPropertiesAndEventsKeepCase({ ...merged }),
-      cx: c.x,
-      cy: c.y,
-      r: merged.r,
+      center,
+      dot: {
+        clipPath,
+        ...svgPropertiesAndEventsKeepCase({ ...ownProps }),
+        fill: background.paint(),
+        cx: center.x,
+        cy: center.y,
+        r: dot.r,
+      },
     };
   });
 
   return (
-    <Show when={dotProps()}>
+    <Show when={rendered()}>
       {(p) => (
-        <ZIndexLayer zIndex={merged.zIndex ?? DefaultZIndexes.scatter}>
-          <Layer class="recharts-reference-dot">
-            {renderDot(merged.shape, p())}
+        <ZIndexLayer zIndex={resolvedProps().zIndex}>
+          <Layer class={["recharts-reference-dot", props.class]}>
+            <Show when={background.hasDefinition()}>
+              <defs>{background.renderDefinition()}</defs>
+            </Show>
+            {renderDot(props.shape, p().dot)}
             <CartesianLabelContextProvider
-              x={(p().cx ?? 0) - merged.r}
-              y={(p().cy ?? 0) - merged.r}
-              width={2 * merged.r}
-              height={2 * merged.r}
-              upperWidth={2 * merged.r}
-              lowerWidth={2 * merged.r}
+              x={p().center.x - resolvedProps().r}
+              y={p().center.y - resolvedProps().r}
+              width={size()}
+              height={size()}
+              upperWidth={size()}
+              lowerWidth={size()}
             >
-              <CartesianLabelFromLabelProp label={merged.label} />
+              <CartesianLabelFromLabelProp label={resolvedProps().label} />
+              {props.children}
             </CartesianLabelContextProvider>
           </Layer>
         </ZIndexLayer>
@@ -255,18 +320,21 @@ export function ReferenceDot<
   XValueType extends ReferenceCoordinateValue = ReferenceCoordinateValue,
   YValueType extends ReferenceCoordinateValue = ReferenceCoordinateValue,
 >(props: Props<XValueType, YValueType>): JSX.Element {
-  const merged = merge(referenceDotDefaultProps, props);
+  const resolvedProps = resolveDefaultProps<Props, typeof referenceDotDefaultProps>(
+    props,
+    referenceDotDefaultProps,
+  );
   const id = useUniqueId("recharts-reference-dot");
   return (
     <>
       <ReportReferenceDot
         id={id}
-        y={merged.y}
-        x={merged.x}
-        r={merged.r}
-        yAxisId={merged.yAxisId}
-        xAxisId={merged.xAxisId}
-        ifOverflow={merged.ifOverflow}
+        y={resolvedProps.y}
+        x={resolvedProps.x}
+        r={resolvedProps.r}
+        yAxisId={resolvedProps.yAxisId}
+        xAxisId={resolvedProps.xAxisId}
+        ifOverflow={resolvedProps.ifOverflow}
       />
       <ReferenceDotImpl {...props} />
     </>

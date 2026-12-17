@@ -40,6 +40,7 @@ import {
   untrack,
   flush,
   onSettled,
+  onFlush,
   createContext,
   useContext,
   children,
@@ -140,14 +141,26 @@ onSettled(() => {
 });
 ```
 
-`onSettled` works in component bodies (after first reactive settle) **and** in event handlers (defer work until the triggered transition settles). For component-level setup-and-teardown, **use `onSettled` with a returned cleanup, not `onCleanup` directly** — `onCleanup` is reserved for reactive cleanup inside computations (see Advanced).
+`onSettled` works in component bodies (after first reactive settle) **and** in event handlers (defer work until the triggered transition settles).
+
+```ts
+// Keep a write out of another update's hold: runs once right after the
+// pending flush, never waits on async. For event handlers and effect
+// callbacks (dev warns ON_FLUSH_IN_OWNED_SCOPE in a body or computation).
+const select = (id: string) => {
+  onFlush(() => setOpen(false)); // closes now even if onSelect navigates
+  props.onSelect?.(id);
+};
+```
+
+For component-level setup-and-teardown, **use `onSettled` with a returned cleanup, not `onCleanup` directly** — `onCleanup` is reserved for reactive cleanup inside computations (see Advanced).
 
 ---
 
 ## Reactive control utilities
 
 ```ts
-untrack(() => count()); // read without subscribing
+untrack(() => count()); // read without subscribing (not a fix for STRICT_READ_UNTRACKED, see Diagnostics)
 flush(); // drain queued updates synchronously
 isEqual(a, b); // default equality
 ```
@@ -573,6 +586,8 @@ return <li class={cls} />;
 import { renderToString, renderToStream, isServer, isDev } from "@solidjs/web";
 ```
 
+Hydration adopts each async read the server answered (value or error) and never asks again; a hydrated `<Errored>` keeps the server's fallback until an input changes or `reset()`. Adopted computes still run once to track reads, with the global `Promise` and `fetch` faked (never settle): don't cache promises or `import()`s created in a compute.
+
 `Portal` throws on the server. `Reveal` `order="together"` and `collapsed` require streaming (`renderToStream` — awaiting it yields the fully settled HTML string).
 
 ---
@@ -581,7 +596,7 @@ import { renderToString, renderToStream, isServer, isDev } from "@solidjs/web";
 
 Common dev-mode warnings/errors you may hit:
 
-- **Top-level reactive read in component body** — read inside JSX or wrap in `untrack`/`createMemo`.
+- **Top-level reactive read in component body** (`STRICT_READ_UNTRACKED`) — move the read to where the value is used: JSX, a function or `createMemo`, an effect's compute, inside the event handler, or an accessor handed to the hook (`useThing(() => props.id)`). Seed local state with `createSignal(() => props.initial)`. **Never wrap the read in `untrack` to silence it**: the value still never updates, and the warning was the only sign. Hooks and adapters take accessors and read them in their own memos and effects.
 - **Write under owned scope** — move setters into event handlers / `onSettled` (`untrack` does NOT exempt writes: the guard is owner-based, and untrack only stops tracking), or opt in with `{ ownedWrite: true }`.
 - **Strict read untracked** — extract values in the compute phase; don't read store proxies inside the effect callback.
 - **Multiple Solid instances** — single `solid-js` install required.
@@ -722,7 +737,7 @@ If your training data is 1.x, these are the corrections. **Read this before gene
 - **`createEffect` takes two arguments now**: `(compute, apply)`. The single-arg form is gone — using it is an error.
 - **Setters don't update reads immediately** — values become visible after the microtask flushes (or via `flush()`).
 - **No writes inside owned scope** — writing a signal/store from inside a memo, effect compute, or component body throws in dev. Move writes to event handlers or `onSettled`. (`untrack` does not help: the guard fires on the ambient OWNER, which untrack never touches — component bodies already run untracked and are exactly where the guard fires.) Opt in narrowly with `{ ownedWrite: true }` for internal state.
-- **No top-level reactive reads in component body** — reading signals/props directly at the top of a component warns. Read inside JSX, a memo, or `untrack`.
+- **No top-level reactive reads in component body** — reading signals/props directly at the top of a component warns. Read inside JSX, a memo, an effect's compute, or pass an accessor. Wrapping the read in `untrack` is not a fix: it keeps the stale value and hides the warning.
 - **Props are values, not accessors** — at the call site call accessors (`<X v={count()} />`, not `<X v={count} />`). The single most common AI-generated bug.
 - **Don't destructure props** — `function Comp({ name })` warns; use `props.name` to keep reactivity. (Same root cause as above; see the Props section.)
 - **`<For>` callback shape follows keying** — default/keyed-by-identity receives a raw item and index accessor; `keyed={false}` receives an item accessor and stable numeric index; custom keys receive accessors.
@@ -746,5 +761,5 @@ If your training data is 1.x, these are the corrections. **Read this before gene
 
 ## See also
 
-- [`MIGRATION.md`](https://github.com/solidjs/solid/blob/next/documentation/solid-2.0/MIGRATION.md) — full migration guide.
-- [Solid 2.0 RFCs](https://github.com/solidjs/solid/tree/next/documentation/solid-2.0) — deep-dive design docs by subsystem.
+- [`MIGRATION.md`](https://github.com/solidjs/solid/blob/main/documentation/solid-2.0/MIGRATION.md) — full migration guide.
+- [Solid 2.0 RFCs](https://github.com/solidjs/solid/tree/main/documentation/solid-2.0) — the design record by subsystem, frozen at 2.0.0.

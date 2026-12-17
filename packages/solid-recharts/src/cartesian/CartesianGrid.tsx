@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/cartesian/CartesianGrid.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/CartesianGrid.tsx.
 //
 // Draws the horizontal + vertical grid lines, the alternating background
 // "stripes" (horizontalFill / verticalFill), and the background fill rect.
@@ -7,13 +7,10 @@
 // which read the axis props bundle (selectAxisPropsNeededForCartesianGridTicksGenerator)
 // and run getTicks + getTicksOfAxis through getCoordinatesOfGrid.
 //
-// Solid deviations: hooks return accessors; `className`→`class`. Element-form
-// `horizontal`/`vertical` (a JSX element cloned with cloneElement in React) is
-// NOT supported — only boolean and function forms. Function-form receives the
-// full GridLineTypeFunctionProps payload (matching recharts) including the
-// xAxis/yAxis/offset bundle.
+// Deviation: there is no element form of `horizontal`/`vertical` (a Solid element can't be cloned):
+// use the function form. The object form adds its SVG props to the lines, recharts ignores them.
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { createMemo, For, merge, Show } from "solid-js";
+import { createMemo, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector } from "../state/hooks";
 import { useIsPanorama } from "../context/PanoramaContext";
@@ -23,23 +20,37 @@ import {
   selectAxisPropsNeededForCartesianGridTicksGenerator,
 } from "../state/selectors/axisSelectors";
 import { AxisId } from "../state/cartesianAxisSlice";
+import { selectIsZoomed } from "../state/selectors/zoomSelectors";
+import { useClipPathId } from "../container/ClipPathProvider";
 import { isPositiveNumber } from "../util/isWellBehavedNumber";
-import { isNumber } from "../util/DataUtils";
+import { isNumber, isNumOrStr } from "../util/DataUtils";
 import { getTicksOfAxis } from "../util/ChartUtils";
 import { getTicks } from "./getTicks";
-import { svgPropertiesNoEvents } from "../util/svgPropertiesNoEvents";
+import {
+  svgPropertiesNoEvents,
+  svgPropertiesNoEventsKeepCase,
+} from "../util/svgPropertiesNoEvents";
 import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 import type { ChartOffsetInternal, TickItem } from "../util/types";
-import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import { type ColorStyles2D, useThemeFillObject, withFillColor } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { splitFill, useFillPaint, useFillPaints } from "../fill/fillDefinitions";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import {
+  areScalesApproximatelyEqual,
+  areValueArraysApproximatelyEqual,
+} from "../util/propsAreEqual";
+import { defaultCartesianAxisProps } from "./CartesianAxis";
 
 /**
  * The props passed to a custom horizontal/vertical render-prop function (and,
  * in recharts, cloned into an element form). Matches recharts'
  * GridLineTypeFunctionProps.
  */
-export type GridLineTypeFunctionProps = CartesianGridProps & {
+export type GridLineTypeFunctionProps = StringFillGridProps & {
   offset: ChartOffsetInternal;
   xAxis: AxisPropsForCartesianGridTicksGeneration | undefined;
   yAxis: AxisPropsForCartesianGridTicksGeneration | undefined;
@@ -83,12 +94,32 @@ export type VerticalCoordinatesGenerator = (
   syncWithTicks: boolean,
 ) => number[];
 
-type GridLineType =
+export type GridLineType =
   | boolean
   | CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>
   | ((props: GridLineTypeFunctionProps) => JSX.Element);
 
-export interface CartesianGridProps {
+/** The SVG props that a grid passes on to its lines. */
+type GridSvgProps = Omit<
+  CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>,
+  | `on${string}`
+  | "children"
+  | "class"
+  | "fill"
+  | "height"
+  | "offset"
+  | "ref"
+  | "strokeDasharray"
+  | "width"
+  | "x"
+  | "x1"
+  | "x2"
+  | "y"
+  | "y1"
+  | "y2"
+>;
+
+export interface CartesianGridProps extends GridSvgProps {
   horizontal?: GridLineType;
   vertical?: GridLineType;
   stroke?: string;
@@ -115,19 +146,42 @@ export interface CartesianGridProps {
    * @defaultValue false
    */
   syncWithTicks?: boolean;
-  /** The background color used to fill the space between grid lines. */
-  fill?: string;
+  /**
+   * The background used to fill the space between grid lines: a color, or a {@link RechartsFill} object
+   * with an SVG definition, such as a pattern or a gradient.
+   *
+   * @example <CartesianGrid fill="#ccc" />
+   * @example <CartesianGrid fill={{ color: "#eee", definition: pattern(patterns.dots) }} />
+   */
+  fill?: string | RechartsFill;
   /** The opacity of the background fill. */
   fillOpacity?: number | string;
-  /** Background stripe colors for vertical bands. @defaultValue [] */
-  verticalFill?: string[];
-  /** Background stripe colors for horizontal bands. @defaultValue [] */
-  horizontalFill?: string[];
+  /**
+   * Backgrounds of the vertical stripes: colors, or {@link RechartsFill} objects such as a pattern.
+   * If there are more stripes than fills, the fills start from the beginning.
+   * @defaultValue []
+   */
+  verticalFill?: Array<string | RechartsFill>;
+  /**
+   * Backgrounds of the horizontal stripes: colors, or {@link RechartsFill} objects such as a pattern.
+   * If there are more stripes than fills, the fills start from the beginning.
+   * @defaultValue []
+   */
+  horizontalFill?: Array<string | RechartsFill>;
   /** Border-radius of the background rect. */
   ry?: number | string;
   zIndex?: number;
   class?: string;
 }
+
+/**
+ * Grid props after the fills are resolved: `fill` is the base color, and the stripes are colors or `url(#…)`.
+ */
+type StringFillGridProps = Omit<CartesianGridProps, "fill" | "horizontalFill" | "verticalFill"> & {
+  fill?: string;
+  horizontalFill?: string[];
+  verticalFill?: string[];
+};
 
 const EMPTY_POINTS: ReadonlyArray<number> = [];
 const EMPTY_FILL: string[] = [];
@@ -143,16 +197,7 @@ const cartesianGridDefaults = {
   xAxisId: 0,
   yAxisId: 0,
   zIndex: DefaultZIndexes.grid,
-} satisfies Partial<CartesianGridProps>;
-
-// The subset of CartesianAxis defaults the default coordinate generators rely
-// on (orientation/minTickGap/interval) when building ticks via getTicks.
-const defaultCartesianAxisProps = {
-  orientation: "bottom",
-  minTickGap: 5,
-  interval: "preserveEnd",
-  tick: true,
-} as const;
+} satisfies Partial<StringFillGridProps>;
 
 /**
  * Ported from ChartUtils.getCoordinatesOfGrid. When syncWithTicks is false this
@@ -192,50 +237,175 @@ const getCoordinatesOfGrid = (
   return values;
 };
 
+/**
+ * Reads fontSize/letterSpacing from an axis's `tick` prop when it is a plain style object
+ * (e.g. `tick={{ fontSize: 30 }}`). Unlike CartesianAxis, the grid has no DOM to measure,
+ * so function ticks are not covered.
+ */
+function getTickFontStyle(tick: unknown): { fontSize?: string; letterSpacing?: string } {
+  if (tick == null || typeof tick !== "object") {
+    return {};
+  }
+  const fontSize =
+    "fontSize" in tick && isNumOrStr(tick.fontSize)
+      ? `${tick.fontSize}`.replace(/^(\d+(\.\d+)?)$/, "$1px")
+      : undefined;
+  const letterSpacing =
+    "letterSpacing" in tick && isNumOrStr(tick.letterSpacing)
+      ? String(tick.letterSpacing)
+      : undefined;
+  return { fontSize, letterSpacing };
+}
+
 const defaultVerticalCoordinatesGenerator: VerticalCoordinatesGenerator = (
   { xAxis, width, height, offset },
   syncWithTicks,
-) =>
-  getCoordinatesOfGrid(
-    getTicks({
-      ...defaultCartesianAxisProps,
-      ...xAxis,
-      ticks: getTicksOfAxis(xAxis == null ? undefined : { ...xAxis, scale: xAxis.scale }, true),
-      viewBox: { x: 0, y: 0, width, height },
-    }),
+) => {
+  const { fontSize, letterSpacing } = getTickFontStyle(xAxis?.tick);
+  return getCoordinatesOfGrid(
+    getTicks(
+      {
+        ...defaultCartesianAxisProps,
+        ...xAxis,
+        ticks: getTicksOfAxis(xAxis == null ? undefined : { ...xAxis, scale: xAxis.scale }, true),
+        viewBox: { x: 0, y: 0, width, height },
+      },
+      fontSize,
+      letterSpacing,
+    ),
     offset.left,
     offset.left + offset.width,
     syncWithTicks,
   );
+};
 
 const defaultHorizontalCoordinatesGenerator: HorizontalCoordinatesGenerator = (
   { yAxis, width, height, offset },
   syncWithTicks,
-) =>
-  getCoordinatesOfGrid(
-    getTicks({
-      ...defaultCartesianAxisProps,
-      ...yAxis,
-      ticks: getTicksOfAxis(yAxis == null ? undefined : { ...yAxis, scale: yAxis.scale }, true),
-      viewBox: { x: 0, y: 0, width, height },
-    }),
+) => {
+  const { fontSize, letterSpacing } = getTickFontStyle(yAxis?.tick);
+  return getCoordinatesOfGrid(
+    getTicks(
+      {
+        ...defaultCartesianAxisProps,
+        ...yAxis,
+        ticks: getTicksOfAxis(yAxis == null ? undefined : { ...yAxis, scale: yAxis.scale }, true),
+        viewBox: { x: 0, y: 0, width, height },
+      },
+      fontSize,
+      letterSpacing,
+    ),
     offset.top,
     offset.top + offset.height,
     syncWithTicks,
   );
+};
+
+function areGridAxisPropsEqual(
+  a: AxisPropsForCartesianGridTicksGeneration | undefined,
+  b: AxisPropsForCartesianGridTicksGeneration | undefined,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a == null || b == null) {
+    return false;
+  }
+  return (
+    a.angle === b.angle &&
+    a.axisType === b.axisType &&
+    a.interval === b.interval &&
+    a.isCategorical === b.isCategorical &&
+    a.minTickGap === b.minTickGap &&
+    a.orientation === b.orientation &&
+    a.realScaleType === b.realScaleType &&
+    a.tick === b.tick &&
+    a.tickCount === b.tickCount &&
+    a.tickFormatter === b.tickFormatter &&
+    a.type === b.type &&
+    a.unit === b.unit &&
+    areValueArraysApproximatelyEqual(a.categoricalDomain, b.categoricalDomain) &&
+    areValueArraysApproximatelyEqual(a.duplicateDomain, b.duplicateDomain) &&
+    areValueArraysApproximatelyEqual(a.niceTicks, b.niceTicks) &&
+    areValueArraysApproximatelyEqual(a.range, b.range) &&
+    areValueArraysApproximatelyEqual(a.ticks, b.ticks) &&
+    // a custom scale (no realScaleType) can differ in more than its domain and range
+    (a.scale === b.scale ||
+      (a.realScaleType != null && areScalesApproximatelyEqual(a.scale, b.scale)))
+  );
+}
+
+const defaultLegacyGridThemeProps: ColorStyles2D = {
+  fill: "none",
+  stroke: "#ccc",
+};
+
+const getOwnLineAttributes = (option: GridLineType): Record<string, unknown> =>
+  typeof option === "object" && option != null ? svgPropertiesAndEvents({ ...option }) : {};
 
 export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
-  const merged = merge(cartesianGridDefaults, props);
-  const theme = useRechartsTheme();
+  const horizontalFills = useFillPaints(
+    () => props.horizontalFill,
+    "recharts-cartesian-grid-horizontal-fill",
+  );
+  const verticalFills = useFillPaints(
+    () => props.verticalFill,
+    "recharts-cartesian-grid-vertical-fill",
+  );
+  // From here on, `fill` is the base color, and the stripes are colors or `url(#…)`
+  const colorProps: StringFillGridProps = merge(
+    omit(props, "fill", "horizontalFill", "verticalFill"),
+    {
+      get fill() {
+        return splitFill(props.fill).color;
+      },
+      get horizontalFill() {
+        return props.horizontalFill == null ? undefined : horizontalFills.paints();
+      },
+      get verticalFill() {
+        return props.verticalFill == null ? undefined : verticalFills.paints();
+      },
+    },
+  );
+  const merged = resolveDefaultProps(colorProps, cartesianGridDefaults);
+  const themeProps = useBackwardsCompatibleTheme<StringFillGridProps>(
+    (theme) => withFillColor(theme.grid),
+    () => colorProps,
+    defaultLegacyGridThemeProps,
+  );
+  // Without a fill of its own, the grid paints with the fill object of the theme, if there is one
+  const themeFillObject = useThemeFillObject((theme) => theme.grid);
+  const background = useFillPaint(
+    () => props.fill ?? themeFillObject(),
+    () => themeProps().fill,
+    "recharts-cartesian-grid-fill",
+  );
+
   const isPanorama = useIsPanorama();
+  const isZoomed = useAppSelector(selectIsZoomed);
+  const clipPathId = useClipPathId();
   const offset = useOffsetInternal();
   const chartWidth = useChartWidth();
   const chartHeight = useChartHeight();
-  const xAxis = useAppSelector((state) =>
-    selectAxisPropsNeededForCartesianGridTicksGenerator(state, "xAxis", merged.xAxisId, isPanorama),
+  const xAxis = useAppSelector(
+    (state) =>
+      selectAxisPropsNeededForCartesianGridTicksGenerator(
+        state,
+        "xAxis",
+        merged.xAxisId,
+        isPanorama,
+      ),
+    areGridAxisPropsEqual,
   );
-  const yAxis = useAppSelector((state) =>
-    selectAxisPropsNeededForCartesianGridTicksGenerator(state, "yAxis", merged.yAxisId, isPanorama),
+  const yAxis = useAppSelector(
+    (state) =>
+      selectAxisPropsNeededForCartesianGridTicksGenerator(
+        state,
+        "yAxis",
+        merged.yAxisId,
+        isPanorama,
+      ),
+    areGridAxisPropsEqual,
   );
 
   const geom = createMemo(() => {
@@ -300,34 +470,39 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
       verticalPoints = Array.isArray(result) ? result : [];
     }
 
+    /*
+     * When zoomed, the generators place grid lines across the stretched range, so most land outside
+     * the plotting area. The filter is a coarse cull so a deep zoom doesn't render hundreds of
+     * invisible lines; the clip path below cuts the survivors exactly at the plot edge, whatever
+     * their stroke width.
+     */
+    if (isZoomed()) {
+      horizontalPoints = horizontalPoints.filter((p) => p >= y - 0.5 && p <= y + height + 0.5);
+      verticalPoints = verticalPoints.filter((p) => p >= x - 0.5 && p <= x + width + 0.5);
+    }
+
     return { x, y, width, height, verticalPoints, horizontalPoints, offset: o };
   });
 
-  // stroke-dasharray accepts only string in JSX; coerce the number form.
-  const dash = (): string | undefined => {
-    const value = props.strokeDasharray ?? theme.grid.strokeDasharray;
-    if (value == null) {
-      return undefined;
-    }
-    return Array.isArray(value) ? value.join(",") : String(value);
-  };
-  const stroke = (): string | undefined => props.stroke ?? theme.grid.stroke;
-  const strokeWidth = (): number | string | undefined =>
-    props.strokeWidth ?? theme.grid.strokeWidth;
-  const strokeOpacity = (): number | string | undefined =>
-    props.strokeOpacity ?? theme.grid.strokeOpacity;
-  const fill = (): string | undefined => props.fill ?? theme.grid.fill;
-  const fillOpacity = (): number | string | undefined =>
-    props.fillOpacity ?? theme.grid.fillOpacity;
+  /** The attributes that all lines have in common. */
+  const lineAttributes = createMemo((): Record<string, unknown> => {
+    const { x, y, width, height } = geom();
+    const strokeDasharray = themeProps().strokeDasharray;
+    return svgPropertiesNoEvents({
+      ...themeProps(),
+      strokeDasharray: Array.isArray(strokeDasharray) ? strokeDasharray.join(",") : strokeDasharray,
+      fill: "none",
+      x,
+      y,
+      width,
+      height,
+    });
+  });
 
   // Compute the rounded/sorted stripe bands for the horizontal direction.
   const horizontalStripes = createMemo(() => {
     const g = geom();
-    if (
-      merged.horizontal === false ||
-      merged.horizontalFill == null ||
-      merged.horizontalFill.length === 0
-    ) {
+    if (!merged.horizontal || merged.horizontalFill == null || merged.horizontalFill.length === 0) {
       return [];
     }
     const points = g.horizontalPoints;
@@ -357,11 +532,7 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
 
   const verticalStripes = createMemo(() => {
     const g = geom();
-    if (
-      merged.vertical === false ||
-      merged.verticalFill == null ||
-      merged.verticalFill.length === 0
-    ) {
+    if (!merged.vertical || merged.verticalFill == null || merged.verticalFill.length === 0) {
       return [];
     }
     const points = g.verticalPoints;
@@ -389,22 +560,14 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
       .filter((s): s is NonNullable<typeof s> => s != null);
   });
 
-  // Builds the props payload passed to a custom line render-prop function.
-  // Enumerates exactly the keys recharts' LineItem receives — no `...props`
-  // spread (that would leak the merge()-proxy MERGE_SOURCE symbol into the
-  // payload and break deep-equality assertions).
+  /** The props passed to a custom line function. */
   const lineItemProps = (
     index: number,
     coords: { x1: number; y1: number; x2: number; y2: number },
   ): GridLineTypeFunctionProps => {
     const g = geom();
     return {
-      stroke: stroke(),
-      strokeWidth: strokeWidth(),
-      strokeOpacity: strokeOpacity(),
-      strokeDasharray: props.strokeDasharray ?? theme.grid.strokeDasharray,
-      fill: props.fill,
-      fillOpacity: props.fillOpacity,
+      ...svgPropertiesNoEventsKeepCase({ ...themeProps() }),
       syncWithTicks: merged.syncWithTicks,
       horizontal: merged.horizontal,
       vertical: merged.vertical,
@@ -429,64 +592,53 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
     };
   };
 
-  // Precompute plain line descriptors so the <For> children read only plain
-  // values (reading geom()/accessors inside a <For> child trips STRICT_READ).
-  type LineDescriptor = {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    x1: number;
-    y1: number;
-    x2: number;
-    y2: number;
-    index: number;
-    custom: JSX.Element | undefined;
-  };
+  // Computed up front: reading accessors inside a <For> child is an untracked read.
+  type GridLine = { x1: number; y1: number; x2: number; y2: number; custom: JSX.Element };
 
-  const horizontalLines = createMemo((): ReadonlyArray<LineDescriptor> => {
-    const g = geom();
-    if (merged.horizontal === false || g.horizontalPoints.length === 0) {
-      return [];
-    }
-    return g.horizontalPoints.map((yPoint, index) => {
-      const coords = { x1: g.x, y1: yPoint, x2: g.x + g.width, y2: yPoint };
-      return {
-        x: g.x,
-        y: g.y,
-        width: g.width,
-        height: g.height,
-        ...coords,
-        index,
-        custom:
-          typeof merged.horizontal === "function"
-            ? merged.horizontal(lineItemProps(index, coords))
-            : undefined,
-      };
-    });
+  const makeLine = (
+    option: GridLineType,
+    index: number,
+    coords: Omit<GridLine, "custom">,
+  ): GridLine => ({
+    ...coords,
+    custom: typeof option === "function" ? option(lineItemProps(index, coords)) : undefined,
   });
 
-  const verticalLines = createMemo((): ReadonlyArray<LineDescriptor> => {
-    const g = geom();
-    if (merged.vertical === false || g.verticalPoints.length === 0) {
+  const horizontalLines = createMemo((): ReadonlyArray<GridLine> => {
+    const { horizontal } = merged;
+    if (!horizontal) {
       return [];
     }
-    return g.verticalPoints.map((xPoint, index) => {
-      const coords = { x1: xPoint, y1: g.y, x2: xPoint, y2: g.y + g.height };
-      return {
-        x: g.x,
-        y: g.y,
-        width: g.width,
-        height: g.height,
-        ...coords,
-        index,
-        custom:
-          typeof merged.vertical === "function"
-            ? merged.vertical(lineItemProps(index, coords))
-            : undefined,
-      };
-    });
+    const g = geom();
+    return g.horizontalPoints.map((point, index) =>
+      makeLine(horizontal, index, { x1: g.x, y1: point, x2: g.x + g.width, y2: point }),
+    );
   });
+
+  const verticalLines = createMemo((): ReadonlyArray<GridLine> => {
+    const { vertical } = merged;
+    if (!vertical) {
+      return [];
+    }
+    const g = geom();
+    return g.verticalPoints.map((point, index) =>
+      makeLine(vertical, index, { x1: point, y1: g.y, x2: point, y2: g.y + g.height }),
+    );
+  });
+
+  const renderLine = (line: GridLine, option: () => GridLineType): JSX.Element =>
+    typeof option() === "function" ? (
+      line.custom
+    ) : (
+      <line
+        {...lineAttributes()}
+        {...getOwnLineAttributes(option())}
+        x1={line.x1}
+        y1={line.y1}
+        x2={line.x2}
+        y2={line.y2}
+      />
+    );
 
   return (
     <Show
@@ -502,8 +654,24 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
           Show child — see Bar). Default grid zIndex is -100: the grid portals
           BELOW the graphical items, mirroring the reference's settled DOM. */}
       <ZIndexLayer zIndex={merged.zIndex}>
-        <g class={["recharts-cartesian-grid", merged.class]}>
-          <Show when={fill() != null && fill() !== "none"}>
+        <g
+          class="recharts-cartesian-grid"
+          clip-path={isZoomed() && clipPathId != null ? `url(#${clipPathId})` : undefined}
+        >
+          <Show
+            when={
+              background.hasDefinition() ||
+              horizontalFills.hasDefinitions() ||
+              verticalFills.hasDefinitions()
+            }
+          >
+            <defs>
+              {background.renderDefinition()}
+              {horizontalFills.renderDefinitions()}
+              {verticalFills.renderDefinitions()}
+            </defs>
+          </Show>
+          <Show when={background.paint() && background.paint() !== "none"}>
             <rect
               x={geom().x}
               y={geom().y}
@@ -511,8 +679,8 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
               width={geom().width}
               height={geom().height}
               stroke="none"
-              fill={fill()}
-              fill-opacity={fillOpacity()}
+              fill={background.paint()}
+              fill-opacity={themeProps().fillOpacity}
               class="recharts-cartesian-grid-bg"
             />
           </Show>
@@ -555,67 +723,13 @@ export const CartesianGrid = (props: CartesianGridProps): JSX.Element => {
           <Show when={horizontalLines().length > 0}>
             <g class="recharts-cartesian-grid-horizontal">
               <For each={horizontalLines()}>
-                {(d) =>
-                  d.custom !== undefined ? (
-                    d.custom
-                  ) : (
-                    <line
-                      stroke={stroke()}
-                      stroke-width={strokeWidth()}
-                      stroke-opacity={strokeOpacity()}
-                      stroke-dasharray={dash()}
-                      fill="none"
-                      // recharts emits the grid box x/y/width/height on each line (non-line
-                      // SVG attrs) — spread via the canonical helper to keep parity + types.
-                      {...svgPropertiesNoEvents({
-                        x: d.x,
-                        y: d.y,
-                        width: d.width,
-                        height: d.height,
-                      })}
-                      {...(typeof merged.horizontal === "object" && merged.horizontal !== null
-                        ? svgPropertiesAndEvents({ ...merged.horizontal })
-                        : {})}
-                      x1={d.x1}
-                      y1={d.y1}
-                      x2={d.x2}
-                      y2={d.y2}
-                    />
-                  )
-                }
+                {(line) => renderLine(line, () => merged.horizontal)}
               </For>
             </g>
           </Show>
           <Show when={verticalLines().length > 0}>
             <g class="recharts-cartesian-grid-vertical">
-              <For each={verticalLines()}>
-                {(d) =>
-                  d.custom !== undefined ? (
-                    d.custom
-                  ) : (
-                    <line
-                      stroke={stroke()}
-                      stroke-width={strokeWidth()}
-                      stroke-opacity={strokeOpacity()}
-                      stroke-dasharray={dash()}
-                      fill="none"
-                      {...svgPropertiesNoEvents({
-                        x: d.x,
-                        y: d.y,
-                        width: d.width,
-                        height: d.height,
-                      })}
-                      {...(typeof merged.vertical === "object" && merged.vertical !== null
-                        ? svgPropertiesAndEvents({ ...merged.vertical })
-                        : {})}
-                      x1={d.x1}
-                      y1={d.y1}
-                      x2={d.x2}
-                      y2={d.y2}
-                    />
-                  )
-                }
-              </For>
+              <For each={verticalLines()}>{(line) => renderLine(line, () => merged.vertical)}</For>
             </g>
           </Show>
         </g>

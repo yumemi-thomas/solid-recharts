@@ -217,6 +217,44 @@ describe("RadialBar animation", () => {
     });
   });
 
+  // https://github.com/recharts/recharts/issues/8229
+  it("should update the same sector elements instead of remounting them on every frame", async () => {
+    const animationManager = new MockProgressAnimationManager("radialbar-anim");
+    const { container } = render(() => (
+      <AnimationControllerProvider value={animationManager.factory}>
+        <RadialBarChart width={400} height={400} data={smallerData}>
+          <RadialBar dataKey="uv" isAnimationActive />
+        </RadialBarChart>
+      </AnimationControllerProvider>
+    ));
+    flush();
+
+    await animationManager.setAnimationProgress(0.1);
+    flush();
+    const initialPaths = Array.from(container.querySelectorAll("path.recharts-radial-bar-sector"));
+    expect(initialPaths).toHaveLength(2);
+
+    for (const progress of [0.3, 0.6, 0.9]) {
+      await animationManager.setAnimationProgress(progress);
+      flush();
+      const currentPaths = Array.from(
+        container.querySelectorAll("path.recharts-radial-bar-sector"),
+      );
+      expect(currentPaths).toHaveLength(initialPaths.length);
+      currentPaths.forEach((path, index) => {
+        expect(path).toBe(initialPaths[index]);
+      });
+    }
+
+    await animationManager.completeAnimation();
+    flush();
+    const finalPaths = Array.from(container.querySelectorAll("path.recharts-radial-bar-sector"));
+    expect(finalPaths).toHaveLength(initialPaths.length);
+    finalPaths.forEach((path, index) => {
+      expect(path).toBe(initialPaths[index]);
+    });
+  });
+
   describe("shape prop", () => {
     function CustomShape(props: {
       animationElapsedTime?: number;

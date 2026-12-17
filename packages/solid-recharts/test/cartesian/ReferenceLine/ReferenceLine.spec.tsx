@@ -1,4 +1,4 @@
-// Port of recharts 3.8.1 test/cartesian/ReferenceLine/ReferenceLine.spec.tsx
+// Port of recharts 3.11.3 test/cartesian/ReferenceLine/ReferenceLine.spec.tsx
 // (commit 7a23854) — the impl-ready behavioral subset the Solid ReferenceLine
 // implements: line geometry (horizontal/vertical/segment), no-coordinate and
 // out-of-domain guards, missing-axes / invalid-axis-id / outside-context guards,
@@ -27,7 +27,17 @@
 import { describe, expect, it, test, vi } from "vitest";
 import { createEffect, createSignal, flush, Show } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { Bar, BarChart, Line, LineChart, ReferenceLine, XAxis, YAxis } from "../../../src";
+import {
+  Bar,
+  BarChart,
+  Brush,
+  Line,
+  LineChart,
+  ReferenceLine,
+  XAxis,
+  YAxis,
+  type IfOverflow,
+} from "../../../src";
 import { useAppSelector } from "../../../src/state/hooks";
 import { selectReferenceLinesByAxis } from "../../../src/state/selectors/axisSelectors";
 import { PageData } from "../../_data";
@@ -496,15 +506,56 @@ describe("<ReferenceLine />", () => {
     const refLine = container.querySelectorAll(".recharts-reference-line-line");
     const yAxis = container.querySelector(".recharts-yAxis");
     assertNotNull(yAxis);
-    // Harness adaptation: the port does not emit a `.recharts-yAxis-tick-labels`
-    // wrapper; tick values carry `.recharts-cartesian-axis-tick-value` directly
-    // under `.recharts-yAxis`. Assertion (top tick text === '105') is unchanged.
-    const ticks = container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value");
+    const ticks = container.querySelectorAll(
+      ".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value",
+    );
     const topTick = ticks[ticks.length - 1]!;
     expect(refLine).toHaveLength(1);
 
     expect(refLine[0]).toHaveAttribute("y", "104.3");
     expect(topTick.textContent).toEqual("105");
+  });
+
+  describe("segment with an end that is not a category on the axis", () => {
+    test.each(["discard", "hidden", "visible", "extendDomain"] satisfies ReadonlyArray<IfOverflow>)(
+      "should not render a segment when an end is outside the brushed range and ifOverflow=%s",
+      (ifOverflow) => {
+        const { container } = render(() => (
+          <LineChart width={500} height={300} data={data}>
+            <XAxis dataKey="name" />
+            <YAxis />
+            <Line dataKey="uv" isAnimationActive={false} />
+            <ReferenceLine
+              segment={[
+                { x: "201102", y: 0 },
+                { x: "201108", y: 2 },
+              ]}
+              ifOverflow={ifOverflow}
+            />
+            <Brush dataKey="name" startIndex={4} endIndex={8} />
+          </LineChart>
+        ));
+        expectReferenceLines(container, []);
+      },
+    );
+
+    it("should still render a segment when both ends are in the brushed range", () => {
+      const { container } = render(() => (
+        <LineChart width={500} height={300} data={data}>
+          <XAxis dataKey="name" />
+          <YAxis />
+          <Line dataKey="uv" isAnimationActive={false} />
+          <ReferenceLine
+            segment={[
+              { x: "201106", y: 0 },
+              { x: "201108", y: 2 },
+            ]}
+          />
+          <Brush dataKey="name" startIndex={4} endIndex={8} />
+        </LineChart>
+      ));
+      expect(container.querySelectorAll(".recharts-reference-line-line")).toHaveLength(1);
+    });
   });
 
   describe("state integration", () => {

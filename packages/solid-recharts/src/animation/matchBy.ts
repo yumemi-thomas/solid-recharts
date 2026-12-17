@@ -1,7 +1,5 @@
 // Ported from recharts 3.9.0 src/animation/matchBy.ts.
-// Pure logic — no framework surface. Deviation from the reference is limited to
-// this repo's type discipline (no non-null `!`): the index-bounded `nextItems[i]`
-// access is narrowed with an explicit guard instead of an assertion.
+// Pure logic — no framework surface.
 import type { DataKey } from "../util/types";
 import { getValueByDataKey } from "../util/ChartUtils";
 
@@ -94,14 +92,10 @@ function tagAlignedItems<T>(
   for (const prev of removedPrevItems) {
     tagged.push({ status: "removed", prev });
   }
-  for (let i = 0; i < nextItems.length; i++) {
+  for (const [i, next] of nextItems.entries()) {
     // This function intentionally pairs by array index. The strategy-specific functions
     // below produce an alignedPrevItems array whose indices already correspond to nextItems.
     const prev = alignedPrevItems[i];
-    const next = nextItems[i];
-    if (next === undefined) {
-      continue;
-    }
     if (prev != null) {
       tagged.push({ status: "matched", prev, next });
     } else {

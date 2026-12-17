@@ -1,28 +1,24 @@
-// Ported from recharts 3.8.1 src/chart/Sankey.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/chart/Sankey.tsx.
 //
-// A flow diagram: nodes (Rectangles) connected by value-weighted link ribbons
-// (cubic-Bézier paths). The layout (computeData) is recharts' custom iterative
-// relaxation — getNodesTree assigns depth/x, updateYOfTree sizes by value,
-// resolveCollisions + relax{Left,Right} settle the y positions, updateYOfLinks
-// stacks link endpoints — ported verbatim (the in-place mutation operates on the
-// working copies the maps create, so it stays local). Self-contained — owns its store.
-// Includes the v3.9.1 layout fixes: updateDepthOfTargets prunes non-growing depth
-// recursion (52a2a89) and resolveNodeLinkCollisions nudges nodes out of
-// skipped-depth link bands (0663afe).
+// A flow diagram: nodes (Rectangles) connected by value-weighted link ribbons (cubic-Bézier paths).
 //
-// Solid deviations: `resolveDefaultProps`→`merge`; `useAppDispatch`→`useAppStore`;
-// `RegisterGraphicalItemId`→`useUniqueId`; es-toolkit `maxBy`/`sumBy`/`get`→inline;
-// the layout output is flattened into node/link prop arrays rendered by a single
-// `<For>` each (For-item reads → no STRICT_READ). Custom function-form node/link
-// renderers ARE wired (element form is N/A — no cloneElement). `nameKey` resolves
-// through getValueByDataKey in the payload searcher (reference parity).
-// NON-GAPS: the reference Sankey has NO animation and hardcodes responsive={false}
-// on its wrapper (ResponsiveContainer sizing flows via the wrapper context).
-import { createEffect, createMemo, For, merge, Show } from "solid-js";
+// Solid deviations: `RegisterGraphicalItemId` -> `useUniqueId`; es-toolkit `maxBy`/`sumBy`/`get` -> inline;
+// nodes and links render by index, so that their elements survive a data, size or theme change;
+// the element forms of `node`, `link` and `label` are not supported (no cloneElement);
+// the default shapes carry the mouse handlers themselves, because `mouseenter` does not bubble to a
+// wrapping Layer when it is dispatched on the shape.
+import { createEffect, createMemo, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Surface } from "../container/Surface";
+import { AllZIndexPortals } from "../zIndex/ZIndexPortal";
 import { Layer } from "../container/Layer";
-import { Rectangle } from "../shape/Rectangle";
+import { Rectangle, type RectangleProps } from "../shape/Rectangle";
+import {
+  type CartesianLabelListEntry,
+  CartesianLabelListContextProvider,
+  type ImplicitLabelListType,
+  LabelListFromLabelProp,
+} from "../component/LabelList";
 import { RechartsWrapper } from "./RechartsWrapper";
 import { RechartsStoreProvider } from "../state/RechartsStoreProvider";
 import { ReportChartMargin, useChartHeight, useChartWidth } from "../context/chartLayoutContext";
@@ -30,8 +26,16 @@ import { ReportEventSettings } from "../state/ReportEventSettings";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import { useAppStore } from "../state/hooks";
 import { useUniqueId } from "../util/useUniqueId";
-import { isNotNil } from "../util/DataUtils";
+import { isNotNil, noop } from "../util/DataUtils";
+import { isPositiveNumber } from "../util/isWellBehavedNumber";
 import { getValueByDataKey } from "../util/ChartUtils";
+import { type RequiresDefaultProps, resolveDefaultProps } from "../util/resolveDefaultProps";
+import {
+  type CamelSvgProps,
+  svgPropertiesNoEvents,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+  svgPropertiesNoEventsKeepCase,
+} from "../util/svgPropertiesNoEvents";
 import type { ChartOptions } from "../state/optionsSlice";
 import type {
   TooltipIndex,
@@ -46,10 +50,47 @@ import type {
   Margin,
   MousePointer,
   Percent,
+  TrapezoidViewBox,
 } from "../util/types";
+import {
+  type ColorGraphicalItemStyle,
+  type ColorStyles2D,
+  getColorGraphicalItems,
+} from "../theme/themeFill";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import { getOwnStyles, hasOwnColors, withoutColors } from "../theme/dataEntryStyles";
+import type { RechartsFill, RechartsFillDefinition } from "../fill/RechartsFill";
+import { readEntryFill, useThemeFillObjects } from "../fill/fillDefinitions";
 
 // ---- Types ----
-interface LinkDataItem {
+type PathProps = Omit<
+  CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
+  "class" | "fill" | "stroke"
+> & {
+  class?: string;
+  fill?: string;
+  stroke?: string;
+};
+
+type RectProps = Omit<
+  CamelSvgProps<JSX.RectSVGAttributes<SVGRectElement>>,
+  "class" | "fill" | "stroke"
+> & {
+  name?: string;
+  class?: string;
+  fill?: string;
+  stroke?: string;
+};
+
+/**
+ * A link in the Sankey data.
+ *
+ * Valid SVG properties such as `stroke`, `strokeDasharray`, `opacity` or `class` are spread on the link path.
+ * `id` and `d` are not, because ids must be unique and Sankey computes the path itself.
+ * With a theme, a link that defines its own `fill` or `stroke` ignores the theme colors.
+ */
+interface LinkDataItem
+  extends ColorStyles2D, Omit<PathProps, keyof ColorStyles2D | "id" | "target" | "d"> {
   source: number;
   target: number;
   value: number;
@@ -84,21 +125,30 @@ export interface SankeyLink {
   ty: number;
 }
 
+/**
+ * @public
+ */
 export interface SankeyData {
   nodes: ReadonlyArray<{ name?: string; [k: string]: unknown }>;
   links: LinkDataItem[];
 }
 
-export interface NodeProps {
+/**
+ * @public
+ */
+export interface NodeProps extends Omit<RectProps, "height" | "width" | "x" | "y"> {
+  height: number;
+  width: number;
+  payload: SankeyNode;
+  index: number;
   x: number;
   y: number;
-  width: number;
-  height: number;
-  index: number;
-  payload: SankeyNode;
 }
 
-export interface LinkProps {
+/**
+ * @public
+ */
+export interface LinkProps extends Omit<PathProps, "targetX" | "targetY"> {
   sourceX: number;
   targetX: number;
   sourceY: number;
@@ -122,21 +172,47 @@ export interface LinkProps {
 
 export type SankeyNodeProps = NodeProps;
 export type SankeyLinkProps = LinkProps;
+
+/**
+ * @public
+ */
 export type SankeyElementType = "node" | "link";
 
 /**
- * The type of the Sankey `node` prop — recharts parity name. Upstream also accepts
- * a ReactElement / props-object form; the Solid port supports the function form.
+ * The `node` prop: a function that draws one node, or the props of the default {@link Rectangle}.
+ * The element form of recharts has no Solid equivalent.
+ *
+ * @public
  */
-export type SankeyNodeOptions = (props: NodeProps) => JSX.Element;
+export type SankeyNodeOptions = ((props: NodeProps) => JSX.Element) | RectangleProps;
 
-type SankeyVerticalAlign = "justify" | "top";
+/**
+ * The `link` prop: a function that draws one link, or the SVG props of the default path.
+ * The element form of recharts has no Solid equivalent.
+ *
+ * @public
+ */
+export type SankeyLinkOptions = ((props: LinkProps) => JSX.Element) | PathProps;
+
+/**
+ * @public
+ */
+export type SankeyVerticalAlign = "justify" | "top";
 type SankeyHorizontalAlign = "left" | "justify";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v != null;
 const isArr = (v: unknown): v is ReadonlyArray<unknown> => Array.isArray(v);
 
 // ---- Pure layout (ported verbatim) ----
+/**
+ * Stroke opacity of links that take their color from the theme.
+ *
+ * Links are painted in the color of their source node, so that a flow keeps its color
+ * from one end to the other. They are drawn with reduced opacity so that the nodes stand out,
+ * and so that overlapping links stay see-through.
+ */
+export const THEMED_LINK_STROKE_OPACITY = 0.4;
+
 const interpolationGenerator = (a: number, b: number) => {
   const ka = +a;
   const kb = b - ka;
@@ -201,46 +277,98 @@ const getSumWithWeightedTarget = (
 
 const ascendingY = (a: { y: number }, b: { y: number }): number => a.y - b.y;
 
-const searchTargetsAndSources = (links: LinkDataItem[], id: number) => {
-  const sourceNodes: number[] = [];
-  const sourceLinks: number[] = [];
-  const targetNodes: number[] = [];
-  const targetLinks: number[] = [];
-  for (let i = 0, len = links.length; i < len; i++) {
-    const link = links[i];
-    if (link?.source === id) {
-      targetNodes.push(link.target);
-      targetLinks.push(i);
-    }
-    if (link?.target === id) {
-      sourceNodes.push(link.source);
-      sourceLinks.push(i);
-    }
-  }
-  return { sourceNodes, sourceLinks, targetLinks, targetNodes };
+type NodeAdjacency = {
+  sourceNodes: number[];
+  sourceLinks: number[];
+  targetNodes: number[];
+  targetLinks: number[];
 };
 
-const updateDepthOfTargets = (tree: SankeyNode[], curNode: SankeyNode): void => {
+/**
+ * For every node, finds the links that point to it and the links that leave it, in one pass over the links.
+ * The indexes in each list are in the same order as the links. Links with a missing or out of range end are skipped.
+ *
+ * @param links all links
+ * @param nodeCount number of nodes
+ * @returns adjacency of each node, by node index
+ */
+const getAdjacencyOfNodes = (
+  links: ReadonlyArray<LinkDataItem>,
+  nodeCount: number,
+): NodeAdjacency[] => {
+  const result: NodeAdjacency[] = [];
+  for (let id = 0; id < nodeCount; id++) {
+    result.push({ sourceNodes: [], sourceLinks: [], targetNodes: [], targetLinks: [] });
+  }
+  const isNodeIndex = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= 0 && value < nodeCount;
+
+  for (let i = 0, len = links.length; i < len; i++) {
+    const link = links[i];
+    if (link == null) {
+      continue;
+    }
+    const { source, target } = link;
+    /*
+     * A link with one end outside the nodes is skipped on both ends. Recording the valid end alone
+     * would give that node a phantom source, so it would no longer count as a root of the layout.
+     */
+    if (!isNodeIndex(source) || !isNodeIndex(target)) {
+      continue;
+    }
+
+    const sourceAdjacency = result[source];
+    sourceAdjacency?.targetNodes.push(target);
+    sourceAdjacency?.targetLinks.push(i);
+
+    const targetAdjacency = result[target];
+    targetAdjacency?.sourceNodes.push(source);
+    targetAdjacency?.sourceLinks.push(i);
+  }
+
+  return result;
+};
+
+const updateDepthOfTargets = (
+  tree: SankeyNode[],
+  curNode: SankeyNode,
+  onPath: Set<SankeyNode> = new Set(),
+): void => {
   const { targetNodes } = curNode;
+
+  /*
+   * `onPath` holds the nodes on the current recursion path, so a link that points back to one of them
+   * is skipped instead of followed. Depth is the longest path to a node, so it grows on every trip
+   * around a cycle and the `newDepth > target.depth` guard below stays true forever: without this the
+   * recursion has no fixed point and exhausts the call stack.
+   *
+   * This tracks the current path and not every node already seen, because a node in a directed acyclic
+   * graph is legitimately reached again by a longer route, and that is the route whose depth wins.
+   */
+  onPath.add(curNode);
+
   for (let i = 0, len = targetNodes.length; i < len; i++) {
     const targetNode = targetNodes[i];
     if (targetNode == null) {
       continue;
     }
     const target = tree[targetNode];
-    if (target) {
+
+    if (target && !onPath.has(target)) {
       const newDepth = curNode.depth + 1;
       /*
-       * Only recurse when the depth grows. Depth is the longest path to a node, so once it stops
-       * increasing the subtree is already up to date; without this guard every path through the
-       * graph is walked separately, which explodes combinatorially on dense graphs.
+       * Only recurse when the depth grows. Depth is the longest path to a node, so once it stops increasing
+       * the subtree is already up to date; without this guard every path through the graph is walked
+       * separately, which explodes combinatorially on dense graphs.
        */
       if (newDepth > target.depth) {
         target.depth = newDepth;
-        updateDepthOfTargets(tree, target);
+        updateDepthOfTargets(tree, target, onPath);
       }
     }
   }
+
+  onPath.delete(curNode);
 };
 
 const getNodesTree = (
@@ -249,8 +377,14 @@ const getNodesTree = (
   nodeWidth: number,
   align: SankeyHorizontalAlign,
 ): { tree: SankeyNode[]; maxDepth: number } => {
+  const adjacencyOfNodes = getAdjacencyOfNodes(links, nodes.length);
   const tree: SankeyNode[] = nodes.map((entry, index): SankeyNode => {
-    const result = searchTargetsAndSources(links, index);
+    const result = adjacencyOfNodes[index] ?? {
+      sourceNodes: [],
+      sourceLinks: [],
+      targetNodes: [],
+      targetLinks: [],
+    };
     return {
       ...entry,
       ...result,
@@ -629,32 +763,269 @@ export const computeData = ({
   return { nodes: tree, links: linksWithDy };
 };
 
-const buildLinkProps = (
-  link: LinkDataItemDy,
-  nodes: ReadonlyArray<SankeyNode>,
-  left: number,
-  top: number,
-  i: number,
-  linkCurvature: number,
-): LinkProps | undefined => {
+/**
+ * SVG props read from a node or link data entry.
+ */
+type EntrySvgProps = Record<string, unknown>;
+
+type ResolvedStyles = {
+  /**
+   * Styles from the theme. Explicit props override these.
+   */
+  themeStyles: ColorStyles2D;
+  /**
+   * SVG props from the data entry. These override the explicit props.
+   */
+  ownStyles: EntrySvgProps;
+};
+
+type ResolvedNodeStyles = ResolvedStyles & {
+  /**
+   * The fill definition of the node: from its data entry, from the `node` prop, or from the theme.
+   */
+  fillDefinition: RechartsFillDefinition | undefined;
+};
+
+/**
+ * Picks the SVG props of an object. A class comes out as `class`, whether it is spelled `class` or `className`.
+ */
+function pickSvgProps(input: unknown): EntrySvgProps {
+  const svgProps = svgPropertiesNoEventsFromUnknownKeepCase(input) ?? {};
+  delete svgProps.className;
+  const classValue = isObj(input) ? (input.class ?? input.className) : undefined;
+  if (typeof classValue === "string") {
+    svgProps.class = classValue;
+  }
+  return svgProps;
+}
+
+/**
+ * Reads the SVG props that a node or link data entry applies to its shape.
+ *
+ * - `id` is removed, because ids must be unique on the page and the data entry is not the only place they could come from.
+ * - `target` is removed, because in a link it is the index of the target node, not the SVG `target` attribute.
+ * - `d` is removed, because Sankey computes the link path. Node position and size are set after these props for the same reason.
+ * @param entry entry from `data.nodes` or `data.links`
+ */
+function getEntrySvgProps(entry: unknown): EntrySvgProps {
+  const result: EntrySvgProps = {};
+  for (const [key, entryValue] of Object.entries(pickSvgProps(entry))) {
+    if (key === "id" || key === "target" || key === "d") {
+      continue;
+    }
+    // a fill object counts by its color; it paints through its definition
+    const value = key === "fill" ? readEntryFill(entry).color : entryValue;
+    // Skip null and undefined, so that `{ stroke: undefined }` keeps the stroke from props, the theme or the defaults.
+    if (value != null) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+/**
+ * SVG props of the object form of the `node` or `link` prop.
+ * @param content the `node` or `link` prop
+ */
+function getContentSvgProps(
+  content: SankeyNodeOptions | SankeyLinkOptions | undefined,
+): EntrySvgProps {
+  return typeof content === "object" && !("nodeType" in content) ? pickSvgProps(content) : {};
+}
+
+/**
+ * Resolves the theme and data styles of a single node.
+ *
+ * Valid SVG props from the data entry are always spread on the node, with or without a theme.
+ *
+ * With a theme, nodes take the theme colors by their index in `data.nodes`,
+ * so that a node keeps its color when the layout or sorting changes.
+ * A node whose data entry or `node` prop defines its own `fill` or `stroke` drops the theme fill and stroke together,
+ * and keeps the other theme styles.
+ * @param themeGraphicalItems graphicalItems of the active theme, or undefined if there is no theme
+ * @param themeFillObjects the fill object of each theme entry, from {@link useThemeFillObjects}
+ * @param dataNode entry from `data.nodes`
+ * @param index index of the node in `data.nodes`
+ * @param nodeContent the `node` prop
+ */
+function resolveNodeStyles(
+  themeGraphicalItems: ReadonlyArray<ColorGraphicalItemStyle> | undefined,
+  themeFillObjects: ReadonlyArray<RechartsFill | undefined>,
+  dataNode: unknown,
+  index: number,
+  nodeContent: SankeyNodeOptions | undefined,
+): ResolvedNodeStyles {
+  const ownStyles = getEntrySvgProps(dataNode);
+  const ownFillDefinition =
+    readEntryFill(dataNode).fillObject?.definition ??
+    readEntryFill(nodeContent).fillObject?.definition;
+  if (themeGraphicalItems == null) {
+    return { themeStyles: {}, ownStyles, fillDefinition: ownFillDefinition };
+  }
+  const themeItem =
+    themeGraphicalItems.length === 0
+      ? undefined
+      : themeGraphicalItems[index % themeGraphicalItems.length];
+  const hasExplicitColors =
+    hasOwnColors(ownStyles) || hasOwnColors(getContentSvgProps(nodeContent));
+  // Styles without a color of their own merge with the theme.
+  return {
+    themeStyles: getOwnStyles(hasExplicitColors ? withoutColors(themeItem) : themeItem),
+    ownStyles,
+    fillDefinition:
+      ownFillDefinition ??
+      (hasExplicitColors || themeFillObjects.length === 0
+        ? undefined
+        : themeFillObjects[index % themeFillObjects.length]?.definition),
+  };
+}
+
+/**
+ * Resolves the theme and data styles of a single link.
+ *
+ * Valid SVG props from the data entry are always spread on the link, with or without a theme.
+ *
+ * With a theme, links take the color of their source node, including colors from explicit props and from data,
+ * and draw it with {@link THEMED_LINK_STROKE_OPACITY}. Explicit `link` props override these field by field,
+ * so `link={{ stroke: 'red' }}` keeps the see-through links.
+ * A link whose data entry defines its own `fill` or `stroke` drops the theme color, and keeps the theme opacity.
+ * @param themeGraphicalItems graphicalItems of the active theme, or undefined if there is no theme
+ * @param dataLink entry from `data.links`
+ * @param sourceNodeProps resolved props of the source node
+ */
+function resolveLinkStyles(
+  themeGraphicalItems: ReadonlyArray<ColorGraphicalItemStyle> | undefined,
+  dataLink: unknown,
+  sourceNodeProps: NodeProps | undefined,
+): ResolvedStyles {
+  const ownStyles = getEntrySvgProps(dataLink);
+  if (themeGraphicalItems == null) {
+    return { themeStyles: {}, ownStyles };
+  }
+  if (hasOwnColors(ownStyles)) {
+    return { themeStyles: { strokeOpacity: THEMED_LINK_STROKE_OPACITY }, ownStyles };
+  }
+  const sourceColor =
+    getRenderedPaint(sourceNodeProps, "fill") ?? getRenderedPaint(sourceNodeProps, "stroke");
+  if (sourceColor == null) {
+    return { themeStyles: {}, ownStyles };
+  }
+  return {
+    themeStyles: { stroke: sourceColor, strokeOpacity: THEMED_LINK_STROKE_OPACITY },
+    ownStyles,
+  };
+}
+
+/**
+ * Returns true if the value is a color that paints something, as opposed to a missing color or `none`.
+ * @param value fill or stroke
+ */
+function isPaint(value: unknown): value is string {
+  return typeof value === "string" && value !== "none";
+}
+
+type PaintedProps = { fill?: unknown; stroke?: unknown; style?: unknown };
+
+/**
+ * Returns the color that a node or link is actually painted with.
+ * Inline `style` wins over the presentation attribute, same as in the browser.
+ * @param props resolved props of a node or link
+ * @param key which paint to read
+ * @returns the color, or undefined if the shape is not painted with a color
+ */
+function getRenderedPaint(
+  props: PaintedProps | undefined,
+  key: "fill" | "stroke",
+): string | undefined {
+  if (props == null) {
+    return undefined;
+  }
+  const { style } = props;
+  const fromStyle: unknown =
+    style != null && typeof style === "object" ? Reflect.get(style, key) : undefined;
+  if (fromStyle != null) {
+    return isPaint(fromStyle) ? fromStyle : undefined;
+  }
+  const fromAttribute = props[key];
+  return isPaint(fromAttribute) ? fromAttribute : undefined;
+}
+
+/**
+ * Link styles used when there is no theme. A themed Sankey does not use these at all.
+ */
+const legacyLinkStyles = { stroke: "#333", strokeOpacity: "0.2" } as const;
+
+/**
+ * Node styles used when there is no theme. A themed Sankey does not use these at all.
+ */
+const legacyNodeStyles = { fill: "#0088fe", fillOpacity: "0.8" } as const;
+
+/**
+ * The fill the node is actually rendered with.
+ *
+ * `SankeyNodeItem` puts the legacy default fill on the rectangle first and spreads the node props over
+ * it, so an explicit `fill` wins over the default. An inline `style.fill` wins over the `fill`
+ * attribute in the CSS cascade, so it wins over both.
+ *
+ * @param nodeProps resolved props of the node
+ * @param hasTheme true if a theme is active, in which case the legacy styles are not applied
+ * @returns the fill of the rendered node, undefined when the node has no fill of its own
+ */
+function getRenderedNodeFill(nodeProps: NodeProps, hasTheme: boolean): string | undefined {
+  const { style } = nodeProps;
+  const styleFill = isObj(style) ? style.fill : undefined;
+  if (typeof styleFill === "string") {
+    return styleFill;
+  }
+  if (typeof nodeProps.fill === "string") {
+    return nodeProps.fill;
+  }
+  if (!hasTheme) {
+    return legacyNodeStyles.fill;
+  }
+  return undefined;
+}
+
+const buildLinkProps = ({
+  link,
+  nodes,
+  left,
+  top,
+  i,
+  linkContent,
+  linkCurvature,
+  themeStyles,
+  ownStyles,
+}: {
+  link: LinkDataItemDy;
+  nodes: ReadonlyArray<SankeyNode>;
+  top: number;
+  left: number;
+  linkContent: SankeyLinkOptions | undefined;
+  i: number;
+  linkCurvature: number;
+} & ResolvedStyles): LinkProps | undefined => {
   const sourceNode = nodes[link.source];
   const targetNode = nodes[link.target];
   if (sourceNode == null || targetNode == null) {
     return undefined;
   }
-  const linkWidth = link.dy;
-  const sourceRelativeY = link.sy ?? 0;
-  const targetRelativeY = link.ty ?? 0;
+  const { sy: sourceRelativeY = 0, ty: targetRelativeY = 0, dy: linkWidth } = link;
   const sourceX = sourceNode.x + sourceNode.dx + left;
   const targetX = targetNode.x + left;
-  const interp = interpolationGenerator(sourceX, targetX);
+  const interpolationFunc = interpolationGenerator(sourceX, targetX);
+
+  // The geometry comes last, so that `targetX` and `targetY`, which are also valid SVG attributes, can't move the link.
   return {
+    ...themeStyles,
+    ...getContentSvgProps(linkContent),
+    ...ownStyles,
     sourceX,
     targetX,
     sourceY: sourceNode.y + sourceRelativeY + linkWidth / 2 + top,
     targetY: targetNode.y + targetRelativeY + linkWidth / 2 + top,
-    sourceControlX: interp(linkCurvature),
-    targetControlX: interp(1 - linkCurvature),
+    sourceControlX: interpolationFunc(linkCurvature),
+    targetControlX: interpolationFunc(1 - linkCurvature),
     sourceRelativeY,
     targetRelativeY,
     linkWidth,
@@ -663,13 +1034,40 @@ const buildLinkProps = (
   };
 };
 
-const buildNodeProps = (node: SankeyNode, left: number, top: number, i: number): NodeProps => ({
+const buildNodeProps = ({
+  node,
+  nodeContent,
+  top,
+  left,
+  i,
+  themeStyles,
+  ownStyles,
+}: {
+  node: SankeyNode;
+  nodeContent: SankeyNodeOptions | undefined;
+  top: number;
+  left: number;
+  i: number;
+} & ResolvedStyles): NodeProps => ({
+  ...themeStyles,
+  ...getContentSvgProps(nodeContent),
+  ...ownStyles,
   x: node.x + left,
   y: node.y + top,
   width: node.dx,
   height: node.dy,
   index: i,
   payload: node,
+});
+
+const getNodeCoordinateOfTooltip = (item: NodeProps): Coordinate => ({
+  x: item.x + item.width / 2,
+  y: item.y + item.height / 2,
+});
+
+const getLinkCoordinateOfTooltip = (item: LinkProps): Coordinate => ({
+  x: (item.sourceX + item.targetX) / 2,
+  y: (item.sourceY + item.targetY) / 2,
 });
 
 // activeIndex is `node-{i}` / `link-{i}`; resolve against the stored computed data.
@@ -704,57 +1102,201 @@ export const sankeyPayloadSearcher: TooltipPayloadSearcher = (
   const resolveName = (target: unknown): unknown =>
     getValueByDataKey(target, nameKey ?? "name", "");
   if (targetType === "node") {
-    return { payload, name: resolveName(payload), value: payload.value };
+    return {
+      payload,
+      name: resolveName(payload),
+      value: payload.value,
+      color: getRenderedPaint(item, "fill"),
+    };
   }
   const source = isObj(payload.source) ? resolveName(payload.source) : undefined;
   const target = isObj(payload.target) ? resolveName(payload.target) : undefined;
-  return { payload, name: `${String(source)} - ${String(target)}`, value: payload.value };
+  return {
+    payload,
+    name: `${String(source)} - ${String(target)}`,
+    value: payload.value,
+    color: getRenderedPaint(item, "stroke"),
+  };
 };
 
-export interface SankeyProps extends EventThrottlingProps {
-  class?: string;
-  style?: JSX.CSSProperties;
-  data: SankeyData;
-  width?: number | Percent;
-  height?: number | Percent;
-  responsive?: boolean;
+interface SankeyOwnProps extends EventThrottlingProps {
+  /**
+   * Name represents each sector in the tooltip.
+   * This allows you to extract the name from the data:
+   *
+   * - `string`: the name of the field in the data object;
+   * - `number`: the index of the field in the data;
+   * - `function`: a function that receives the data object and returns the name.
+   *
+   * @defaultValue name
+   */
   nameKey?: DataKey<unknown>;
+  /**
+   * dataKey prop in Sankey defines which key in the link objects represents the value of the link _in Tooltip only_.
+   *
+   * Unlike other charts where dataKey is used to extract values from the data array, in Sankey charts,
+   * the value of each link is directly taken from the 'value' property of the link objects.
+   *
+   * @default 'value'
+   */
   dataKey?: DataKey<unknown>;
+  /**
+   * The width of chart container.
+   * Can be a number or a percent string like "100%".
+   *
+   * @see {@link https://recharts.github.io/en-US/guide/sizes/ Chart sizing guide}
+   */
+  width?: number | Percent;
+  /**
+   * The height of chart container.
+   * Can be a number or a percent string like "100%".
+   *
+   * @see {@link https://recharts.github.io/en-US/guide/sizes/ Chart sizing guide}
+   */
+  height?: number | Percent;
+  /**
+   * The source data, including the array of nodes, and the relationships, represented by links.
+   *
+   * Note that Sankey requires a specific data structure.
+   * Each node should have a unique index in the nodes array, and each link should reference these nodes by their indices.
+   * This is different from other chart types in Recharts, which accept arbitrary data.
+   *
+   * @example
+   * nodes: [
+   *   { name: 'Visit' },
+   *   { name: 'Direct-Favourite' },
+   *   { name: 'Page-Click' },
+   *   { name: 'Detail-Favourite' },
+   *   { name: 'Lost' },
+   * ],
+   * links: [
+   *   { source: 0, target: 1, value: 3728.3 },
+   *   { source: 0, target: 2, value: 354170 },
+   *   { source: 2, target: 3, value: 62429 },
+   *   { source: 2, target: 4, value: 291741 },
+   * ],
+   */
+  data: SankeyData;
+  /**
+   * The padding between the nodes
+   * @default 10
+   */
   nodePadding?: number;
+  /**
+   * The width of node
+   * @default 10
+   */
   nodeWidth?: number;
+  /**
+   * The curvature of width
+   * @default 0.5
+   */
   linkCurvature?: number;
+  /**
+   * The number of the iterations between the links
+   * @default 32
+   */
   iterations?: number;
-  margin?: Partial<Margin>;
-  sort?: boolean;
-  align?: SankeyHorizontalAlign;
-  verticalAlign?: SankeyVerticalAlign;
-  /** Turn on accessibility support for keyboard-only and screen reader users. @defaultValue true */
+  /**
+   * If set an object, the option is the configuration of nodes.
+   * If set a function, it draws the node.
+   *
+   * @example <Sankey node={MyCustomComponent} />
+   * @example <Sankey node={{stroke: '#77c878', strokeWidth: 2}} />
+   */
+  node?: SankeyNodeOptions;
+  /**
+   * Renders one label for each node. Options:
+   * - `true`: renders default labels with the node name;
+   * - `false`: no labels are rendered;
+   * - `object`: the props of LabelList component;
+   * - `function`: a render function of custom label.
+   *
+   * @defaultValue false
+   *
+   * @example <Sankey label />
+   * @example <Sankey label={{ position: 'right', fill: '#333' }} />
+   * @example <Sankey><LabelList position="inside" /></Sankey>
+   */
+  label?: ImplicitLabelListType;
+  /**
+   * If set an object, the option is the configuration of links.
+   * If set a function, it draws the link.
+   *
+   * @example <Sankey link={MyCustomComponent} />
+   * @example <Sankey link={{ fill: '#77c878' }} />
+   */
+  link?: SankeyLinkOptions;
+  /** Whether the chart measures its container. */
+  responsive?: boolean;
+  style?: JSX.CSSProperties;
+  class?: string;
+  children?: JSX.Element;
+  /**
+   * Turn on accessibility support for keyboard-only and screen reader users.
+   *
+   * @defaultValue true
+   */
   accessibilityLayer?: boolean;
   title?: string;
   desc?: string;
-  role?: JSX.AriaAttributes["role"];
-  tabIndex?: number;
-  /** Custom node renderer (function form). Receives the laid-out node props. */
-  node?: SankeyNodeOptions;
-  /** Custom link renderer (function form). Receives the laid-out link props. */
-  link?: (props: LinkProps) => JSX.Element;
-  onMouseEnter?: (item: NodeProps | LinkProps, type: SankeyElementType, e: MousePointer) => void;
-  onMouseLeave?: (item: NodeProps | LinkProps, type: SankeyElementType, e: MousePointer) => void;
+  /**
+   * Empty space around the container.
+   *
+   * @defaultValue {"top":5,"right":5,"bottom":5,"left":5}
+   */
+  margin?: Partial<Margin>;
+  /**
+   * The customized event handler of click on the area in this group
+   */
   onClick?: (item: NodeProps | LinkProps, type: SankeyElementType, e: MousePointer) => void;
-  // Accepted (from the SVG container in recharts) but intentionally not wired —
-  // the Sankey only dispatches enter/leave/click on nodes and links.
-  onMouseMove?: (e: MousePointer) => void;
-  onTouchMove?: (e: TouchEvent) => void;
-  onTouchEnd?: (e: TouchEvent) => void;
-  children?: JSX.Element;
-  id?: string;
+  /**
+   * The customized event handler of mouseenter on the area in this group
+   */
+  onMouseEnter?: (item: NodeProps | LinkProps, type: SankeyElementType, e: MousePointer) => void;
+  /**
+   * The customized event handler of mouseleave on the area in this group
+   */
+  onMouseLeave?: (item: NodeProps | LinkProps, type: SankeyElementType, e: MousePointer) => void;
+  /**
+   * Whether to sort the nodes on the y axis, or to display them as user-defined.
+   * @default true
+   */
+  sort?: boolean;
+  /**
+   * Controls the vertical spacing of nodes within a depth. 'justify' distributes nodes evenly and balances link paths, while 'top' positions the group starting from the top edge of the chart.
+   * @default 'justify'
+   */
+  verticalAlign?: SankeyVerticalAlign;
+  /**
+   * If set to 'justify', the start nodes will be aligned to the left edge of the chart and the end nodes will be aligned to the right edge of the chart. If set to 'left', the start nodes will be aligned to the left edge of the chart.
+   * @default 'justify'
+   */
+  align?: SankeyHorizontalAlign;
 }
+
+/**
+ * @public
+ */
+export type SankeyProps = Omit<
+  CamelSvgProps<JSX.SvgSVGAttributes<SVGSVGElement>>,
+  keyof SankeyOwnProps | "fill" | "stroke" | "name" | "role" | "id" | "tabIndex"
+> &
+  SankeyOwnProps & {
+    fill?: string;
+    stroke?: string;
+    name?: string;
+    role?: JSX.AriaAttributes["role"];
+    id?: string;
+    tabIndex?: number;
+  };
 
 export const sankeyDefaultProps = {
   accessibilityLayer: true,
   align: "justify",
   dataKey: "value",
   iterations: 32,
+  label: false,
   linkCurvature: 0.5,
   margin: { top: 5, right: 5, bottom: 5, left: 5 },
   nameKey: "name",
@@ -773,211 +1315,334 @@ const sankeyOptions: ChartOptions = {
   eventEmitter: undefined,
 };
 
-const SankeyImpl = (props: SankeyProps & { id: string }): JSX.Element => {
+type ResolvedSankeyProps = RequiresDefaultProps<SankeyProps, typeof sankeyDefaultProps>;
+
+type SankeyLayout = {
+  nodes: ReadonlyArray<NodeProps>;
+  links: ReadonlyArray<LinkProps>;
+  /**
+   * The fill definition of each node, by index.
+   */
+  nodeFillDefinitions: ReadonlyArray<RechartsFillDefinition | undefined>;
+};
+
+type ItemEvents = {
+  onMouseEnter: (e: MousePointer) => void;
+  onMouseLeave: (e: MousePointer) => void;
+  onClick: (e: MousePointer) => void;
+};
+
+function SankeyLinkItem(props: {
+  link: LinkProps;
+  content: SankeyLinkOptions | undefined;
+  hasTheme: boolean;
+  events: ItemEvents;
+}): JSX.Element {
+  const renderLink = createMemo(() =>
+    typeof props.content === "function" ? props.content : undefined,
+  );
+  const svgProps = createMemo(() =>
+    svgPropertiesNoEvents(
+      omit(
+        {
+          ...(props.hasTheme ? undefined : legacyLinkStyles),
+          strokeWidth: props.link.linkWidth,
+          ...props.link,
+        },
+        "targetX",
+        "targetY",
+      ),
+    ),
+  );
+  return (
+    <Show
+      when={renderLink()}
+      fallback={
+        <Layer>
+          <path
+            d={`
+          M${props.link.sourceX},${props.link.sourceY}
+          C${props.link.sourceControlX},${props.link.sourceY} ${props.link.targetControlX},${props.link.targetY} ${props.link.targetX},${props.link.targetY}
+        `}
+            fill="none"
+            {...svgProps()}
+            class={["recharts-sankey-link", props.link.class]}
+            {...props.events}
+          />
+        </Layer>
+      }
+    >
+      {(render) => (
+        <Layer
+          onMouseEnter={props.events.onMouseEnter}
+          onMouseLeave={props.events.onMouseLeave}
+          onClick={props.events.onClick}
+        >
+          {render()(props.link)}
+        </Layer>
+      )}
+    </Show>
+  );
+}
+
+function SankeyNodeItem(props: {
+  node: NodeProps;
+  /** The fill definition of the node, if it paints with one. It gets the color of the node. */
+  fillDefinition: RechartsFillDefinition | undefined;
+  content: SankeyNodeOptions | undefined;
+  hasTheme: boolean;
+  events: ItemEvents;
+}): JSX.Element {
+  const renderNode = createMemo(() =>
+    typeof props.content === "function" ? props.content : undefined,
+  );
+  const rectangleProps = createMemo<RectangleProps>(() => {
+    const definition = props.fillDefinition;
+    return {
+      ...(props.hasTheme ? undefined : legacyNodeStyles),
+      ...svgPropertiesNoEventsKeepCase({ ...props.node }),
+      ...(definition == null
+        ? undefined
+        : { fill: { color: getRenderedNodeFill(props.node, props.hasTheme), definition } }),
+    };
+  });
+  return (
+    <Show
+      when={renderNode()}
+      fallback={
+        <Layer>
+          <Rectangle
+            {...rectangleProps()}
+            class={["recharts-sankey-node", props.node.class]}
+            {...props.events}
+          />
+        </Layer>
+      }
+    >
+      {(render) => (
+        <Layer
+          onMouseEnter={props.events.onMouseEnter}
+          onMouseLeave={props.events.onMouseLeave}
+          onClick={props.events.onClick}
+        >
+          {render()(props.node)}
+        </Layer>
+      )}
+    </Show>
+  );
+}
+
+/**
+ * One label per node. The entry value is the node name read through `nameKey`, so labels honor the
+ * same accessor as the tooltip. The entry fill is the fill the node renders with,
+ * so a label without an explicit fill inherits the color of its node.
+ *
+ * A label that is drawn on top of a node swallows the hover and the click of that node, so the labels
+ * of a Sankey do not take pointer events. A `pointerEvents` on the LabelList wins over the entry.
+ */
+function getNodeLabelEntry(
+  nodeProps: NodeProps,
+  nameKey: DataKey<unknown>,
+  hasTheme: boolean,
+): CartesianLabelListEntry & { pointerEvents: string } {
+  const viewBox: TrapezoidViewBox = {
+    x: nodeProps.x,
+    y: nodeProps.y,
+    width: nodeProps.width,
+    lowerWidth: nodeProps.width,
+    upperWidth: nodeProps.width,
+    height: nodeProps.height,
+  };
+  return {
+    ...viewBox,
+    value: getValueByDataKey(nodeProps.payload, nameKey, ""),
+    payload: nodeProps.payload,
+    parentViewBox: undefined,
+    viewBox,
+    fill: getRenderedNodeFill(nodeProps, hasTheme),
+    pointerEvents: "none",
+  };
+}
+
+const SankeyImpl = (props: { chartProps: ResolvedSankeyProps; id: string }): JSX.Element => {
   const store = useAppStore();
-  const merged = merge(sankeyDefaultProps, props);
   const width = useChartWidth();
   const height = useChartHeight();
+  const theme = useRechartsTheme();
+  const hasTheme = createMemo(() => theme() != null);
+  const themeFillObjects = useThemeFillObjects();
 
-  const dims = (): { width: number; height: number } | undefined => {
+  const size = createMemo<{ width: number; height: number } | undefined>(() => {
     const w = width();
     const h = height();
-    return w != null && h != null && w > 0 && h > 0 ? { width: w, height: h } : undefined;
-  };
+    const { data } = props.chartProps;
+    return isPositiveNumber(w) && isPositiveNumber(h) && data?.links && data.nodes
+      ? { width: w, height: h }
+      : undefined;
+  });
 
-  const computed = createMemo<{ nodes: NodeProps[]; links: LinkProps[] }>(() => {
-    const d = dims();
-    const data = merged.data;
-    if (d == null || data == null || !data.links || !data.nodes) {
+  // The layout is expensive, and it does not depend on styles.
+  const computed = createMemo(() => {
+    const chartSize = size();
+    if (chartSize == null) {
       return { nodes: [], links: [] };
     }
-    const margin = merged.margin;
-    const contentWidth = d.width - (margin.left ?? 0) - (margin.right ?? 0);
-    const contentHeight = d.height - (margin.top ?? 0) - (margin.bottom ?? 0);
-    const layout = computeData({
+    const { data, margin, iterations, nodeWidth, nodePadding, sort, verticalAlign, align } =
+      props.chartProps;
+    return computeData({
       data,
-      width: contentWidth,
-      height: contentHeight,
-      iterations: merged.iterations,
-      nodeWidth: merged.nodeWidth,
-      nodePadding: merged.nodePadding,
-      sort: merged.sort,
-      verticalAlign: merged.verticalAlign,
-      align: merged.align,
+      width: chartSize.width - (margin.left ?? 0) - (margin.right ?? 0),
+      height: chartSize.height - (margin.top ?? 0) - (margin.bottom ?? 0),
+      iterations,
+      nodeWidth,
+      nodePadding,
+      sort,
+      verticalAlign,
+      align,
     });
-    const top = margin.top ?? 0;
-    const left = margin.left ?? 0;
-    const links = layout.links
-      .map((l, i) => buildLinkProps(l, layout.nodes, left, top, i, merged.linkCurvature))
+  });
+
+  const layout = createMemo<SankeyLayout>(() => {
+    const { data, margin, node, link, linkCurvature } = props.chartProps;
+    const themeGraphicalItems = getColorGraphicalItems(theme()?.graphicalItems);
+    const top = margin.top || 0;
+    const left = margin.left || 0;
+    const nodeFillDefinitions: Array<RechartsFillDefinition | undefined> = [];
+    const nodes = computed().nodes.map((n, i) => {
+      const { themeStyles, ownStyles, fillDefinition } = resolveNodeStyles(
+        themeGraphicalItems,
+        themeFillObjects(),
+        data.nodes[i],
+        i,
+        node,
+      );
+      nodeFillDefinitions.push(fillDefinition);
+      return buildNodeProps({ node: n, nodeContent: node, i, top, left, themeStyles, ownStyles });
+    });
+    const links = computed()
+      .links.map((l, i) => {
+        const { themeStyles, ownStyles } = resolveLinkStyles(
+          themeGraphicalItems,
+          data.links[i],
+          nodes[l.source],
+        );
+        return buildLinkProps({
+          link: l,
+          nodes: computed().nodes,
+          i,
+          top,
+          left,
+          linkContent: link,
+          linkCurvature,
+          themeStyles,
+          ownStyles,
+        });
+      })
       .filter(isNotNil);
-    const nodes = layout.nodes.map((n, i) => buildNodeProps(n, left, top, i));
-    return { nodes, links };
+    return { nodes, links, nodeFillDefinitions };
   });
 
   // Publish the computed data so the tooltip searcher can resolve node-/link-N.
   createEffect(
-    () => ({ nodes: computed().nodes, links: computed().links }),
-    (cd) => store?.actions.chartData.setComputedData(cd),
+    () => ({ nodes: layout().nodes, links: layout().links }),
+    (computedData) => store?.actions.chartData.setComputedData(computedData),
   );
 
-  const dispatchEnter = (index: TooltipIndex, coord: Coordinate): void => {
-    store?.actions.tooltip.setActiveMouseOverItemIndex({
-      activeIndex: index,
-      activeDataKey: merged.dataKey,
-      activeCoordinate: coord,
+  const labelListEntries = createMemo(
+    () =>
+      layout().nodes.map((node) => getNodeLabelEntry(node, props.chartProps.nameKey, hasTheme())),
+    { lazy: true },
+  );
+
+  const createItemEvents = (
+    type: SankeyElementType,
+    getItem: () => NodeProps | LinkProps,
+    getActiveCoordinate: () => Coordinate,
+    position: number,
+  ): ItemEvents => {
+    const getActivePayload = () => ({
+      activeIndex: `${type}-${position}`,
+      activeDataKey: props.chartProps.dataKey,
+      activeCoordinate: getActiveCoordinate(),
       activeGraphicalItemId: props.id,
     });
+    return {
+      onMouseEnter: (e) => {
+        store?.actions.tooltip.setActiveMouseOverItemIndex(getActivePayload());
+        props.chartProps.onMouseEnter?.(getItem(), type, e);
+      },
+      onMouseLeave: (e) => {
+        store?.actions.tooltip.mouseLeaveItem();
+        props.chartProps.onMouseLeave?.(getItem(), type, e);
+      },
+      onClick: (e) => {
+        store?.actions.tooltip.setActiveClickItemIndex(getActivePayload());
+        props.chartProps.onClick?.(getItem(), type, e);
+      },
+    };
   };
-  const dispatchClick = (index: TooltipIndex, coord: Coordinate): void => {
-    store?.actions.tooltip.setActiveClickItemIndex({
-      activeIndex: index,
-      activeDataKey: merged.dataKey,
-      activeCoordinate: coord,
-      activeGraphicalItemId: props.id,
-    });
-  };
 
-  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => ({
-    dataDefinedOnItem: merged.data,
-    getPosition: (index) => {
-      const key = String(index);
-      const nodes = computed().nodes;
-      const node = nodes.find((n) => `node-${n.index}` === key) ?? nodes[Number(key)];
-      if (node == null) {
-        return undefined;
-      }
-      return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
-    },
-    settings: {
-      stroke: undefined,
-      strokeWidth: undefined,
-      fill: "#0088fe",
-      nameKey: merged.nameKey,
-      dataKey: merged.dataKey,
-      name: undefined,
-      hide: false,
-      type: undefined,
-      color: "#0088fe",
-      unit: "",
-      graphicalItemId: props.id,
-    },
-  }));
-
-  const layerClass = (): string =>
-    ["recharts-sankey", merged.class].filter((c): c is string => Boolean(c)).join(" ");
-
-  const role = (): JSX.AriaAttributes["role"] =>
-    props.role ?? (merged.accessibilityLayer ? "application" : undefined);
-  const tabIndex = (): number | undefined =>
-    typeof props.tabIndex === "number" ? props.tabIndex : merged.accessibilityLayer ? 0 : undefined;
+  const surfaceProps = createMemo(() => {
+    const svgProps = omit(props.chartProps, "children", "class", "style", "id");
+    const { accessibilityLayer, role, tabIndex } = props.chartProps;
+    return {
+      ...svgPropertiesNoEventsKeepCase({ ...svgProps }),
+      role: typeof role === "string" ? role : accessibilityLayer ? "application" : undefined,
+      tabIndex: typeof tabIndex === "number" ? tabIndex : accessibilityLayer ? 0 : undefined,
+    } as const;
+  });
 
   return (
-    <Show when={dims()}>
-      {(d) => (
+    <Show when={size()}>
+      {(s) => (
         <Surface
-          width={d().width}
-          height={d().height}
-          style={props.style}
-          title={props.title}
-          desc={props.desc}
-          role={role()}
-          tabIndex={tabIndex()}
+          {...surfaceProps()}
+          title={props.chartProps.title}
+          desc={props.chartProps.desc}
+          width={s().width}
+          height={s().height}
         >
-          <Layer class={layerClass()}>
-            <Layer class="recharts-sankey-links">
-              <For each={computed().links}>
-                {(lp) => {
-                  const coord: Coordinate = {
-                    x: (lp.sourceX + lp.targetX) / 2,
-                    y: (lp.sourceY + lp.targetY) / 2,
-                  };
-                  const onMouseEnter = (e: MousePointer): void => {
-                    merged.onMouseEnter?.(lp, "link", e);
-                    dispatchEnter(`link-${lp.index}`, coord);
-                  };
-                  const onMouseLeave = (e: MousePointer): void => {
-                    merged.onMouseLeave?.(lp, "link", e);
-                    store?.actions.tooltip.mouseLeaveItem();
-                  };
-                  const onClick = (e: MousePointer): void => {
-                    merged.onClick?.(lp, "link", e);
-                    dispatchClick(`link-${lp.index}`, coord);
-                  };
-                  return typeof merged.link === "function" ? (
-                    <g
-                      class="recharts-sankey-link"
-                      onMouseEnter={onMouseEnter}
-                      onMouseLeave={onMouseLeave}
-                      onClick={onClick}
-                    >
-                      {merged.link(lp)}
-                    </g>
-                  ) : (
-                    <path
-                      class="recharts-sankey-link"
-                      d={`M${lp.sourceX},${lp.sourceY}C${lp.sourceControlX},${lp.sourceY} ${lp.targetControlX},${lp.targetY} ${lp.targetX},${lp.targetY}`}
-                      fill="none"
-                      stroke="#333"
-                      stroke-width={lp.linkWidth}
-                      stroke-opacity="0.2"
-                      onMouseEnter={onMouseEnter}
-                      onMouseLeave={onMouseLeave}
-                      onClick={onClick}
+          <AllZIndexPortals isPanorama={false}>
+            <CartesianLabelListContextProvider value={labelListEntries}>
+              {props.chartProps.children}
+              <Layer class="recharts-sankey-links">
+                <For each={layout().links} keyed={false}>
+                  {(link, i) => (
+                    <SankeyLinkItem
+                      link={link()}
+                      content={props.chartProps.link}
+                      hasTheme={hasTheme()}
+                      events={createItemEvents(
+                        "link",
+                        link,
+                        () => getLinkCoordinateOfTooltip(link()),
+                        i,
+                      )}
                     />
-                  );
-                }}
-              </For>
-            </Layer>
-            <Layer class="recharts-sankey-nodes">
-              <For each={computed().nodes}>
-                {(np) => {
-                  const coord: Coordinate = {
-                    x: np.x + np.width / 2,
-                    y: np.y + np.height / 2,
-                  };
-                  const onMouseEnter = (e: MousePointer): void => {
-                    merged.onMouseEnter?.(np, "node", e);
-                    dispatchEnter(`node-${np.index}`, coord);
-                  };
-                  const onMouseLeave = (e: MousePointer): void => {
-                    merged.onMouseLeave?.(np, "node", e);
-                    store?.actions.tooltip.mouseLeaveItem();
-                  };
-                  const onClick = (e: MousePointer): void => {
-                    merged.onClick?.(np, "node", e);
-                    dispatchClick(`node-${np.index}`, coord);
-                  };
-                  // Custom function-form node: render its output inside an
-                  // event-handling <g> (events stay on the wrapper, mirroring recharts).
-                  return typeof merged.node === "function" ? (
-                    <g
-                      class="recharts-sankey-node"
-                      onMouseEnter={onMouseEnter}
-                      onMouseLeave={onMouseLeave}
-                      onClick={onClick}
-                    >
-                      {merged.node(np)}
-                    </g>
-                  ) : (
-                    <Rectangle
-                      class="recharts-sankey-node"
-                      fill="#0088fe"
-                      fill-opacity="0.8"
-                      x={np.x}
-                      y={np.y}
-                      width={np.width}
-                      height={np.height}
-                      onMouseEnter={onMouseEnter}
-                      onMouseLeave={onMouseLeave}
-                      onClick={onClick}
+                  )}
+                </For>
+              </Layer>
+              <Layer class="recharts-sankey-nodes">
+                <For each={layout().nodes} keyed={false}>
+                  {(node, i) => (
+                    <SankeyNodeItem
+                      node={node()}
+                      fillDefinition={layout().nodeFillDefinitions[i]}
+                      content={props.chartProps.node}
+                      hasTheme={hasTheme()}
+                      events={createItemEvents(
+                        "node",
+                        node,
+                        () => getNodeCoordinateOfTooltip(node()),
+                        i,
+                      )}
                     />
-                  );
-                }}
-              </For>
-            </Layer>
-          </Layer>
-          <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-          {merged.children}
+                  )}
+                </For>
+              </Layer>
+              <LabelListFromLabelProp label={props.chartProps.label} pointerEvents="none" />
+            </CartesianLabelListContextProvider>
+          </AllZIndexPortals>
         </Surface>
       )}
     </Show>
@@ -985,29 +1650,54 @@ const SankeyImpl = (props: SankeyProps & { id: string }): JSX.Element => {
 };
 
 /**
- * A flow diagram: value-weighted ribbons connect nodes laid out by an iterative
- * relaxation, conveying how quantities split and merge across stages.
+ * Flow diagram in which the width of the arrows is proportional to the flow rate.
+ * It is typically used to visualize energy or material or cost transfers between processes.
+ *
+ * @consumes ResponsiveContainerContext
+ * @provides TooltipEntrySettings
+ * @public
  */
-export const Sankey = (props: SankeyProps): JSX.Element => {
+export const Sankey = (outsideProps: SankeyProps): JSX.Element => {
+  const props = resolveDefaultProps(outsideProps, sankeyDefaultProps);
   const id = useUniqueId("recharts-sankey", () => props.id);
-  const margin = (): Partial<Margin> => props.margin ?? sankeyDefaultProps.margin;
+  const tooltipEntrySettings = createMemo<TooltipPayloadConfiguration>(() => ({
+    dataDefinedOnItem: props.data,
+    getPosition: noop,
+    settings: {
+      stroke: props.stroke,
+      strokeWidth: props.strokeWidth,
+      fill: props.fill,
+      dataKey: props.dataKey,
+      name: props.name,
+      nameKey: props.nameKey,
+      hide: false,
+      type: undefined,
+      color: props.fill,
+      unit: "",
+      graphicalItemId: id,
+    },
+  }));
   return (
     <RechartsStoreProvider
       preloadedState={{ options: sankeyOptions } satisfies Partial<RechartsRootState>}
     >
-      <ReportChartMargin margin={margin()} />
+      <ReportChartMargin margin={props.margin} />
       <ReportEventSettings
         throttleDelay={props.throttleDelay}
         throttledEvents={props.throttledEvents}
       />
       <RechartsWrapper
         class={props.class}
+        style={props.style}
         width={props.width}
         height={props.height}
-        responsive={props.responsive ?? false}
+        responsive={props.responsive}
       >
-        <SankeyImpl {...props} id={id} />
+        <SetTooltipEntrySettings tooltipEntrySettings={tooltipEntrySettings()} />
+        <SankeyImpl chartProps={props} id={id} />
       </RechartsWrapper>
     </RechartsStoreProvider>
   );
 };
+
+Sankey.displayName = "Sankey";

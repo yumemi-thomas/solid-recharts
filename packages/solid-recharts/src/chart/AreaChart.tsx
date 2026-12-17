@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/chart/AreaChart.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/chart/AreaChart.tsx.
 // `forwardRef` → `ref` prop; thin user-facing wrapper over CartesianChart
 // (mirrors LineChart — differs only in chartName / allowed tooltip event types).
 import type { JSX } from "@solidjs/web";

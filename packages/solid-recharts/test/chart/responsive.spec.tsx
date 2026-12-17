@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
+import { mockHTMLElementProperty } from "../helper/mockHTMLElementProperty";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { PageData } from "../_data";
 import { ComposedChart, Line, ResponsiveContainer, useChartHeight, useChartWidth } from "../../src";
 
 /*
- * Ported from recharts 3.8.1 test/chart/responsive.spec.tsx.
+ * Ported from recharts 3.11.3 test/chart/responsive.spec.tsx.
  * Solid adaptations: JSX render factory, hook accessors, and flush instead of act.
  * `style` is Solid's kebab-case JSX.CSSProperties with string lengths: the cases that
  * pass `style={{ width: 600 }}` (a React number = px) pass `"600px"` here, and since a
@@ -439,7 +440,10 @@ describe("responsive prop", () => {
       expect(svg).toHaveAttribute("height", "400");
       expect(result.getByTestId("chart-size").textContent).toBe("500x400");
 
-      resizeObserverCallback([{ contentRect: { width: 300, height: 200 } } as ResizeObserverEntry]);
+      // The chart reads its size from the DOM, the entry only tells it to measure again
+      mockHTMLElementProperty("clientWidth", 300);
+      mockHTMLElementProperty("clientHeight", 200);
+      resizeObserverCallback([]);
       flush();
 
       expect(svg).toHaveAttribute("width", "300");
@@ -555,7 +559,10 @@ describe("responsive prop", () => {
       expect(svg).toHaveAttribute("height", "400");
       expect(result.getByTestId("chart-size").textContent).toBe("500x400");
 
-      resizeObserverCallback([{ contentRect: { width: 300, height: 200 } } as ResizeObserverEntry]);
+      // The chart reads its size from the DOM, the entry only tells it to measure again
+      mockHTMLElementProperty("clientWidth", 300);
+      mockHTMLElementProperty("clientHeight", 200);
+      resizeObserverCallback([]);
       flush();
 
       expect(svg).toHaveAttribute("width", "300");

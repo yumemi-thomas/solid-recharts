@@ -98,11 +98,16 @@ describe("is functions", () => {
 
 describe("uniqueId", () => {
   test("should return unique ID independent of prefix", () => {
-    expect(uniqueId()).toEqual("1");
-    expect(uniqueId(undefined)).toEqual("2");
-    expect(uniqueId("")).toEqual("3");
-    expect(uniqueId("myprefix")).toEqual("myprefix4");
-    expect(uniqueId()).toEqual("5");
+    const first = Number(uniqueId());
+    const second = Number(uniqueId(undefined));
+    const third = Number(uniqueId(""));
+    const prefixed = uniqueId("myprefix");
+    const fifth = Number(uniqueId());
+
+    expect(second).toBe(first + 1);
+    expect(third).toBe(second + 1);
+    expect(prefixed).toBe(`myprefix${third + 1}`);
+    expect(fifth).toBe(third + 2);
   });
 });
 
@@ -148,6 +153,21 @@ describe("hasDuplicate", () => {
 
   it("[1, 12] should return false", () => {
     expect(hasDuplicate([1, 12])).toBe(false);
+  });
+
+  it.each(["constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "__proto__"])(
+    "a single %s should return false",
+    (key) => {
+      expect(hasDuplicate([key])).toBe(false);
+    },
+  );
+
+  it("should still find a duplicate among Object.prototype keys", () => {
+    expect(hasDuplicate(["constructor", "toString", "constructor"])).toBe(true);
+  });
+
+  it("should not treat a category named like an Object.prototype key as a duplicate", () => {
+    expect(hasDuplicate(["apples", "constructor", "pears"])).toBe(false);
   });
 });
 

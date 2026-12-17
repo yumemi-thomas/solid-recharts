@@ -1,4 +1,4 @@
-// Ported from recharts 3.9.0 test/cartesian/Funnel.animation.spec.tsx.
+// Ported from recharts 3.11.3 test/cartesian/Funnel.animation.spec.tsx.
 //
 // <Funnel> animates on the v3.9 engine: it wraps the trapezoids in AnimatedItems +
 // AnimationController and interpolates each one's geometry from a collapsed center
@@ -26,6 +26,8 @@ import { render, fireEvent } from "@solidjs/testing-library";
 import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
 import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
 import { Funnel, FunnelChart } from "../../src";
+import { inSequence } from "../helper/inSequence";
+import type { ShapeAnimationProps } from "../../src/util/types";
 import { PageData } from "../_data";
 
 const smallerData = PageData.slice(0, 2);
@@ -126,15 +128,123 @@ describe("Funnel animation", () => {
       expect(paths[0]).not.toEqual(settled);
       expect(onAnimationEnd).toHaveBeenCalledTimes(1);
     });
+
+    // https://github.com/recharts/recharts/issues/8229
+    it("should update the same trapezoid elements instead of remounting them on every frame", async () => {
+      const manager = new MockProgressAnimationManager("funnel-anim");
+      const { container } = render(() => (
+        <AnimationControllerProvider value={manager.factory}>
+          <FunnelChart width={500} height={300}>
+            <Funnel data={smallerData} dataKey="uv" isAnimationActive />
+          </FunnelChart>
+        </AnimationControllerProvider>
+      ));
+      flush();
+
+      await manager.setAnimationProgress(0.1);
+      flush();
+      const initialPaths = getFunnelPaths(container);
+      expect(initialPaths).toHaveLength(2);
+
+      await inSequence([0.3, 0.6, 0.9], async (progress) => {
+        await manager.setAnimationProgress(progress);
+        flush();
+        const currentPaths = getFunnelPaths(container);
+        expect(currentPaths).toHaveLength(initialPaths.length);
+        currentPaths.forEach((path, index) => {
+          expect(path).toBe(initialPaths[index]);
+        });
+      });
+
+      await manager.completeAnimation();
+      flush();
+      const finalPaths = getFunnelPaths(container);
+      expect(finalPaths).toHaveLength(initialPaths.length);
+      finalPaths.forEach((path, index) => {
+        expect(path).toBe(initialPaths[index]);
+      });
+    });
   });
 
-  // NOT ported: "when changing dataKey prop" re-animation. Swapping the `dataKey`
-  // prop trips a STRICT_READ_UNTRACKED inside <Funnel>: the item-tooltip dispatch
-  // hooks read `merged.dataKey` at the component-body top level
-  // (useMouseEnterItemDispatch/useMouseClickItemDispatch in Funnel.tsx), which only
-  // warns when dataKey actually changes. The data-array-change case below proves the
-  // same re-animation mechanism without touching dataKey. (Fixing the dataKey read
-  // is a Funnel-source dispatch-hook refactor outside this cluster.)
+  describe("shape prop", () => {
+    function CustomShape(props: ShapeAnimationProps) {
+      return (
+        <path
+          class="custom-funnel-shape"
+          data-t={props.animationElapsedTime}
+          data-is-animating={String(props.isAnimating)}
+          data-is-entrance={String(props.isEntrance)}
+        />
+      );
+    }
+
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape", async () => {
+      const manager = new MockProgressAnimationManager("funnel-anim");
+      const { container } = render(() => (
+        <AnimationControllerProvider value={manager.factory}>
+          <FunnelChart width={500} height={300}>
+            <Funnel
+              data={smallerData}
+              dataKey="uv"
+              isAnimationActive
+              animationEasing="linear"
+              shape={CustomShape}
+            />
+          </FunnelChart>
+        </AnimationControllerProvider>
+      ));
+      flush();
+
+      await manager.setAnimationProgress(0.5);
+      flush();
+      const during = container.querySelector(".custom-funnel-shape");
+      expect(during).toHaveAttribute("data-t", "0.5");
+      expect(during).toHaveAttribute("data-is-animating", "true");
+      expect(during).toHaveAttribute("data-is-entrance", "true");
+
+      await manager.completeAnimation();
+      flush();
+      const after = container.querySelector(".custom-funnel-shape");
+      expect(after).toHaveAttribute("data-t", "1");
+      expect(after).toHaveAttribute("data-is-animating", "false");
+      expect(after).toHaveAttribute("data-is-entrance", "false");
+    });
+  });
+
+  describe("when changing dataKey prop", () => {
+    function renderTestCase(manager: MockProgressAnimationManager) {
+      const [dataKey, setDataKey] = createSignal("uv");
+      const { container } = render(() => (
+        <AnimationControllerProvider value={manager.factory}>
+          <FunnelChart width={500} height={300}>
+            <Funnel data={smallerData} dataKey={dataKey()} isAnimationActive />
+          </FunnelChart>
+        </AnimationControllerProvider>
+      ));
+      flush();
+      const changeDataKey = (): void => {
+        setDataKey("pv");
+        flush();
+      };
+      return { container, changeDataKey };
+    }
+
+    it("should animate the trapezoids after the initial animation completes", async () => {
+      const manager = new MockProgressAnimationManager("funnel-anim");
+      const { container, changeDataKey } = renderTestCase(manager);
+      await manager.completeAnimation();
+      flush();
+      const before = getFunnelPathStrings(container);
+
+      changeDataKey();
+
+      const frames = await expectAnimatedFunnelPaths(container, manager, 3);
+      const settled = frames[frames.length - 1];
+      expect(settled).not.toEqual(before);
+      expect(frames[0]).not.toEqual(before);
+      expect(frames[0]).not.toEqual(settled);
+    });
+  });
 
   describe("tests that change data array", () => {
     it("should animate from 2 to 3 trapezoids", async () => {

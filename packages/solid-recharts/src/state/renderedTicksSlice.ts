@@ -6,6 +6,7 @@
 // ticks to actually render; this slice stores those so a hook can return them.
 import { createStore } from "solid-js";
 import { TickItem } from "../util/types";
+import { areRenderedTicksEqual } from "../util/propsAreEqual";
 import { AxisId } from "./cartesianAxisSlice";
 
 type RenderedTicksAxisState = {
@@ -47,6 +48,9 @@ export function createRenderedTicksSlice(
   const actions: RenderedTicksActions = {
     setRenderedTicks({ axisType, axisId, ticks }) {
       setState((s) => {
+        if (areRenderedTicksEqual(s[axisType][axisId], ticks)) {
+          return;
+        }
         s[axisType][axisId] = ticks;
       });
     },

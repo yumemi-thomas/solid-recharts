@@ -5,18 +5,17 @@
 // lt/isint/toNumber, and log(10).
 //
 // Parity notes vs decimal.js-light (the byte-exact tick spec matrix guards this):
-//  - add/sub/mul/mod are EXACT here. decimal.js-light rounds results to its
-//    20-significant-digit precision, but every operand in this pipeline comes
-//    from a double (≤17 significant digits) and the chains stay well under 20
-//    digits before `toNumber()`, so the results are identical.
-//  - div rounds to 20 significant digits, ROUND_HALF_UP — decimal.js-light's
-//    defaults — when the quotient does not terminate.
+//  - add/sub/mul/div round to 20 significant digits, ROUND_HALF_UP —
+//    decimal.js-light's defaults. `rangeStep` relies on it: a step that is too
+//    small to change the number at this precision must leave it as it was.
+//  - mod is EXACT here. Its operands stay well under 20 digits.
 //  - log(10) is only ever consumed as `Math.floor(…toNumber()) + 1` (digit
 //    count), so it returns the EXACT integer `floor(log10(|x|))` computed from
 //    the decimal representation. Any return value with the same floor is
 //    behavior-identical, and the exact floor avoids transcendental rounding.
 
 const PRECISION = 20;
+const PRECISION_LIMIT = 10n ** BigInt(PRECISION);
 
 const parseRe = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i;
 
@@ -65,6 +64,19 @@ export default class Decimal {
     return nm === 0n ? d : new Decimal(`${nm}e${ne}`);
   }
 
+  /** Keeps PRECISION significant digits, half-up. */
+  private static rounded(m: bigint, e: number): Decimal {
+    const negative = m < 0n;
+    const abs = negative ? -m : m;
+    if (abs < PRECISION_LIMIT) {
+      return Decimal.of(m, e);
+    }
+    const extra = abs.toString().length - PRECISION;
+    const scale = 10n ** BigInt(extra);
+    const kept = abs / scale + ((abs % scale) * 2n >= scale ? 1n : 0n);
+    return Decimal.of(negative ? -kept : kept, e + extra);
+  }
+
   /** Both operands scaled to the smaller exponent: [am, bm, exp]. */
   private static aligned(a: Decimal, b: Decimal): [bigint, bigint, number] {
     const e = Math.min(a.e, b.e);
@@ -74,18 +86,18 @@ export default class Decimal {
   add(other: number | Decimal): Decimal {
     const o = other instanceof Decimal ? other : new Decimal(other);
     const [am, bm, e] = Decimal.aligned(this, o);
-    return Decimal.of(am + bm, e);
+    return Decimal.rounded(am + bm, e);
   }
 
   sub(other: number | Decimal): Decimal {
     const o = other instanceof Decimal ? other : new Decimal(other);
     const [am, bm, e] = Decimal.aligned(this, o);
-    return Decimal.of(am - bm, e);
+    return Decimal.rounded(am - bm, e);
   }
 
   mul(other: number | Decimal): Decimal {
     const o = other instanceof Decimal ? other : new Decimal(other);
-    return Decimal.of(this.m * o.m, this.e + o.e);
+    return Decimal.rounded(this.m * o.m, this.e + o.e);
   }
 
   div(other: number | Decimal): Decimal {
@@ -96,31 +108,13 @@ export default class Decimal {
     if (this.m === 0n) {
       return new Decimal(0);
     }
-    // Compute PRECISION+1 quotient digits, then round half-up to PRECISION.
+    // Compute at least PRECISION+1 quotient digits.
     const digitsA = (this.m < 0n ? -this.m : this.m).toString().length;
     const digitsB = (o.m < 0n ? -o.m : o.m).toString().length;
     const shift = PRECISION + 1 + Math.max(0, digitsB - digitsA);
     const num = this.m * 10n ** BigInt(shift);
-    let q = num / o.m;
-    const r = num % o.m;
-    if (r === 0n) {
-      return Decimal.of(q, this.e - o.e - shift);
-    }
-    // Non-terminating: keep exactly PRECISION significant digits, half-up.
-    const negative = q < 0n;
-    let qa = negative ? -q : q;
-    let e = this.e - o.e - shift;
-    const extra = qa.toString().length - PRECISION;
-    if (extra > 0) {
-      const scale = 10n ** BigInt(extra);
-      const rem = qa % scale;
-      qa /= scale;
-      e += extra;
-      if (rem * 2n >= scale) {
-        qa += 1n;
-      }
-    }
-    return Decimal.of(negative ? -qa : qa, e);
+    // The digits after these can not change the half-up rounding, so truncating them is safe.
+    return Decimal.rounded(num / o.m, this.e - o.e - shift);
   }
 
   /** Truncated-division remainder (sign follows the dividend), exact. */

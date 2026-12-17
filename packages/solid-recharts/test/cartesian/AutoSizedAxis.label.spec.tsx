@@ -72,4 +72,73 @@ describe("auto-sized axes with a label", () => {
     assertNotNull(line);
     expect(line).toHaveAttribute("width", "73");
   });
+
+  it("drops the label size when the value of an object label becomes null", () => {
+    mockGetBoundingClientRect({ width: 30, height: 80 });
+    const [value, setValue] = createSignal<string | null>("Pages");
+    const { container } = render(() => (
+      <BarChart width={400} height={300} data={data}>
+        <XAxis dataKey="name" height="auto" label={{ value: value() ?? undefined }} />
+        <Bar dataKey="amt" />
+      </BarChart>
+    ));
+    flush();
+    const height = (): string | null | undefined =>
+      container.querySelector(".xAxis line")?.getAttribute("height");
+    expect(height()).toBe("173");
+
+    setValue(null);
+    flush();
+    expect(container.querySelector(".recharts-label")).not.toBeInTheDocument();
+    expect(height()).toBe("88");
+
+    setValue("Pages");
+    flush();
+    expect(height()).toBe("173");
+  });
+
+  it("drops the label size when a stable label object changes its value to null", () => {
+    mockGetBoundingClientRect({ width: 30, height: 80 });
+    const [value, setValue] = createSignal<string | undefined>("Pages");
+    const label = {
+      get value() {
+        return value();
+      },
+    };
+    const { container } = render(() => (
+      <BarChart width={400} height={300} data={data}>
+        <XAxis dataKey="name" height="auto" label={label} />
+        <Bar dataKey="amt" />
+      </BarChart>
+    ));
+    flush();
+    const height = (): string | null | undefined =>
+      container.querySelector(".xAxis line")?.getAttribute("height");
+    expect(height()).toBe("173");
+
+    setValue(undefined);
+    flush();
+    expect(container.querySelector(".recharts-label")).not.toBeInTheDocument();
+    expect(height()).toBe("88");
+  });
+
+  it("keeps the label element when the axis moves", () => {
+    mockGetBoundingClientRect({ width: 30, height: 80 });
+    const [width, setWidth] = createSignal(400);
+    const { container } = render(() => (
+      <BarChart width={width()} height={300} data={data}>
+        <XAxis dataKey="name" height="auto" label="Pages" />
+        <Bar dataKey="amt" />
+      </BarChart>
+    ));
+    flush();
+    const label = container.querySelector(".recharts-label");
+    assertNotNull(label);
+    const x = label.getAttribute("x");
+
+    setWidth(600);
+    flush();
+    expect(container.querySelector(".recharts-label")).toBe(label);
+    expect(label.getAttribute("x")).not.toBe(x);
+  });
 });

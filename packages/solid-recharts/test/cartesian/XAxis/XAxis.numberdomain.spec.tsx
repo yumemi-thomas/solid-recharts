@@ -939,7 +939,7 @@ describe("numerical domain", () => {
           <ExpectAxisDomain assert={reduxDomainSpyB} axisType="xAxis" axisId="xb" />
         </LineChart>
       ));
-      const allXAxes = container.querySelectorAll(".recharts-xAxis");
+      const allXAxes = container.querySelectorAll(".recharts-xAxis-tick-labels");
       expect(allXAxes).toHaveLength(2);
       expectXAxisTicks(allXAxes[0]!, [
         {
@@ -1015,7 +1015,7 @@ describe("numerical domain", () => {
           <ExpectAxisDomain assert={reduxDomainSpyB} axisType="xAxis" axisId="xb" />
         </LineChart>
       ));
-      const allXAxes = container.querySelectorAll(".recharts-xAxis");
+      const allXAxes = container.querySelectorAll(".recharts-xAxis-tick-labels");
       expect(allXAxes).toHaveLength(2);
       expectXAxisTicks(allXAxes[0]!, [
         { textContent: "90", x: "5", y: "243" },

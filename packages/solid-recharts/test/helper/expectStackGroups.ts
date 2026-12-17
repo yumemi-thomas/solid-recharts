@@ -1,7 +1,10 @@
 // Ported from recharts 3.8.1 test/helper/expectStackGroups.ts (commit 7a23854).
 import { expect } from "vitest";
 import { StackDataPoint, StackSeries } from "../../src/util/stacks/stackTypes";
-import { MaybeStackedGraphicalItem } from "../../src/state/types/StackedGraphicalItem";
+import type { AreaSettings } from "../../src/state/types/AreaSettings";
+import type { BarSettings } from "../../src/state/types/BarSettings";
+import type { RadialBarSettings } from "../../src/state/types/RadialBarSettings";
+import type { StackedGraphicalItem } from "../../src/state/types/StackedGraphicalItem";
 
 interface SyncExpectationResult {
   pass: boolean;
@@ -137,7 +140,7 @@ declare module "vitest" {
  * Vitest helpers are typed to return `any` which disables type checking in the whole test if used.
  */
 export function expectGraphicalItemSettings(
-  expected: MaybeStackedGraphicalItem,
-): MaybeStackedGraphicalItem {
+  expected: Partial<AreaSettings | BarSettings | RadialBarSettings>,
+): StackedGraphicalItem {
   return expect.objectContaining(expected);
 }

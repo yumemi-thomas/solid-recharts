@@ -1228,6 +1228,7 @@ describe("Tooltip visibility", () => {
               dataKey: "uv",
               fill: "#8884d8",
               graphicalItemId: "my-item-id",
+              ignoreDataEntryColors: true,
               hide: false,
               name: "Mike",
               nameKey: undefined,
@@ -1320,6 +1321,7 @@ describe("Tooltip visibility", () => {
               dataKey: "uv",
               fill: "#8884d8",
               graphicalItemId: "my-item-id",
+              ignoreDataEntryColors: true,
               hide: false,
               name: "Mike",
               nameKey: undefined,
@@ -1677,7 +1679,7 @@ describe("Tooltip visibility", () => {
           "3 : 2400",
           "5 : 2400",
           "stature : 2400cm",
-          "weight : 2400kg",
+          "weight : 400kg",
         ]);
       });
     });
@@ -1887,5 +1889,86 @@ describe("Cursor visibility", () => {
 
       expect(container.querySelector(".recharts-tooltip-cursor")).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("Tooltip visibility after mouseleave with a pending throttled mousemove", () => {
+  beforeEach(() => {
+    mockGetBoundingClientRect({ width: 100, height: 100 });
+  });
+
+  test("should stay hidden when mouseleave arrives before the throttled mousemove runs", () => {
+    const { container } = render(() => (
+      <LineChart width={400} height={400} data={PageData}>
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Tooltip isAnimationActive={false} />
+        <Line dataKey="uv" isAnimationActive={false} />
+      </LineChart>
+    ));
+    showTooltip(container, lineChartMouseHoverTooltipSelector);
+    expect(getTooltip(container)).toBeVisible();
+
+    const wrapper = container.querySelector(lineChartMouseHoverTooltipSelector);
+    assertNotNull(wrapper);
+    fireEvent.mouseMove(wrapper, { clientX: 150, clientY: 200 });
+    fireEvent.mouseLeave(wrapper);
+    vi.runOnlyPendingTimers();
+    flush();
+
+    expectTooltipNotVisible(container);
+  });
+});
+
+describe("Tooltip visibility when the chart mouse handlers update a signal", () => {
+  // https://github.com/recharts/recharts/issues/3956
+  beforeEach(() => {
+    mockGetBoundingClientRect({ width: 100, height: 100 });
+  });
+
+  const ChartThatUpdatesStateOnHover = () => {
+    const [hoverEvents, setHoverEvents] = createSignal(0);
+
+    return (
+      <>
+        <LineChart
+          width={400}
+          height={400}
+          data={PageData}
+          onMouseEnter={() => setHoverEvents((count) => count + 1)}
+          onMouseMove={() => setHoverEvents((count) => count + 1)}
+        >
+          <XAxis dataKey="name" />
+          <YAxis />
+          <Tooltip isAnimationActive={false} />
+          <Line dataKey="uv" isAnimationActive={false} />
+        </LineChart>
+        <output aria-label="hover events">{hoverEvents()}</output>
+      </>
+    );
+  };
+
+  test("should hide the tooltip after mouseleave", () => {
+    const { container } = render(() => <ChartThatUpdatesStateOnHover />);
+    showTooltip(container, lineChartMouseHoverTooltipSelector);
+    expect(getTooltip(container)).toBeVisible();
+
+    const wrapper = container.querySelector(lineChartMouseHoverTooltipSelector);
+    assertNotNull(wrapper);
+    const hoverEvents = () => Number(container.querySelector("output")?.textContent);
+    const hoverEventsBeforeMove = hoverEvents();
+    fireEvent.mouseMove(wrapper, { clientX: 150, clientY: 200 });
+    vi.runOnlyPendingTimers();
+    flush();
+    // The mouse move updated the parent...
+    expect(hoverEvents()).toBeGreaterThan(hoverEventsBeforeMove);
+    // ...and the tooltip is still open, so the check below shows that mouseleave closes it.
+    expect(getTooltip(container)).toBeVisible();
+
+    fireEvent.mouseLeave(wrapper);
+    vi.runOnlyPendingTimers();
+    flush();
+
+    expectTooltipNotVisible(container);
   });
 });

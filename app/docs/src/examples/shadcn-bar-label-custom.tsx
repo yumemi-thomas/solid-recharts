@@ -42,7 +42,7 @@ const chartConfig = {
     color: "var(--chart-2)",
   },
   label: {
-    color: "var(--background)",
+    color: "var(--color-background)",
   },
 } satisfies ChartConfig;
 
@@ -83,14 +83,14 @@ export default function ShadcnBarLabelCustom() {
                 dataKey="month"
                 position="insideLeft"
                 offset={8}
-                class="fill-(--color-label)"
+                class="fill-(--color-label)!"
                 fontSize={12}
               />
               <LabelList
                 dataKey="desktop"
                 position="right"
                 offset={8}
-                class="fill-foreground"
+                class="fill-foreground!"
                 fontSize={12}
               />
             </Bar>

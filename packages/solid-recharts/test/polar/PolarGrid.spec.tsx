@@ -276,6 +276,51 @@ describe("<PolarGrid />", () => {
       expect(container.querySelectorAll(".recharts-polar-grid-concentric-circle")).toHaveLength(4);
     });
 
+    test("Resolves percentage radii relative to the outer radius", () => {
+      const { container } = render(() => (
+        <Surface width={500} height={500}>
+          <PolarGrid
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            gridType="circle"
+            polarAngles={polarAngles}
+            polarRadius={["25%", "50%", 120, "100%"]}
+          />
+        </Surface>
+      ));
+
+      expectPolarGridCircles(container, [
+        { cx: 250, cy: 250, r: 50 },
+        { cx: 250, cy: 250, r: 100 },
+        { cx: 250, cy: 250, r: 120 },
+        { cx: 250, cy: 250, r: 200 },
+      ]);
+    });
+
+    test("Draws the background with the largest resolved percentage radius", () => {
+      const { container } = render(() => (
+        <Surface width={500} height={500}>
+          <PolarGrid
+            cx={250}
+            cy={250}
+            innerRadius={0}
+            outerRadius={200}
+            gridType="circle"
+            fill="red"
+            polarAngles={polarAngles}
+            polarRadius={[150, "100%"]}
+          />
+        </Surface>
+      ));
+
+      const background = container.querySelector(
+        '.recharts-polar-grid-concentric-circle[fill="red"]',
+      );
+      expect(background?.getAttribute("r")).toBe("200");
+    });
+
     test("Don't render any path when outerRadius is smaller than 0", () => {
       const { container } = render(() => (
         <Surface width={500} height={500}>
@@ -298,6 +343,21 @@ describe("<PolarGrid />", () => {
   });
 
   describe("as a child of RadarChart", () => {
+    test("Resolves percentage radii relative to the outer radius of the chart", () => {
+      const { container } = render(() => (
+        <RadarChart width={500} height={500} data={exampleRadarData} outerRadius={200}>
+          <Radar dataKey="value" />
+          <PolarGrid gridType="circle" polarRadius={["10%", "50%", "100%"]} />
+        </RadarChart>
+      ));
+
+      expect(
+        Array.from(container.querySelectorAll(".recharts-polar-grid-concentric-circle")).map(
+          (circle) => Number(circle.getAttribute("r")),
+        ),
+      ).toEqual([20, 100, 200]);
+    });
+
     test("Renders polar radius axis with RadarChart", () => {
       const { container } = render(() => (
         <RadarChart width={500} height={500} data={exampleRadarData}>
@@ -348,6 +408,28 @@ describe("<PolarGrid />", () => {
       ]);
 
       expectPolarGridCircles(container, []);
+    });
+
+    test("Does not repeat the angle where a full circle numerical axis wraps around", () => {
+      const { container } = render(() => (
+        <RadarChart width={300} height={300} data={pageData}>
+          <Radar dataKey="uv" />
+          <PolarAngleAxis type="number" />
+          <PolarGrid />
+        </RadarChart>
+      ));
+
+      const endpoints = Array.from(
+        container.querySelectorAll<SVGLineElement>(".recharts-polar-grid-angle line"),
+      ).map(
+        (line) =>
+          `${Math.round(Number(line.getAttribute("x2")))},${Math.round(Number(line.getAttribute("y2")))}`,
+      );
+
+      expect(new Set(endpoints).size).toBe(endpoints.length);
+      expect(endpoints).toHaveLength(
+        container.querySelectorAll(".recharts-polar-angle-axis-tick").length,
+      );
     });
   });
 
@@ -564,38 +646,82 @@ describe("<PolarGrid />", () => {
     it("should select angle ticks", () => {
       const { spy } = renderTestCase((state) => selectPolarAxisTicks(state, "angleAxis", 0, false));
       expectLastCalledWith(spy, [
-        { index: 0, coordinate: 0, value: 0, offset: -0 },
-        { index: 1, coordinate: 40, value: 1, offset: -0 },
-        { index: 2, coordinate: 80, value: 2, offset: -0 },
-        { index: 3, coordinate: 120, value: 3, offset: -0 },
-        { index: 4, coordinate: 160, value: 4, offset: -0 },
-        { index: 5, coordinate: 200, value: 5, offset: -0 },
-        { index: 6, coordinate: 240, value: 6, offset: -0 },
-        { index: 7, coordinate: 280, value: 7, offset: -0 },
-        { index: 8, coordinate: 320, value: 8, offset: -0 },
-        { index: 9, coordinate: 360, value: 9, offset: -0 },
+        { index: 0, coordinate: 0, value: 0, offset: 0 },
+        { index: 1, coordinate: 40, value: 1, offset: 0 },
+        { index: 2, coordinate: 80, value: 2, offset: 0 },
+        { index: 3, coordinate: 120, value: 3, offset: 0 },
+        { index: 4, coordinate: 160, value: 4, offset: 0 },
+        { index: 5, coordinate: 200, value: 5, offset: 0 },
+        { index: 6, coordinate: 240, value: 6, offset: 0 },
+        { index: 7, coordinate: 280, value: 7, offset: 0 },
+        { index: 8, coordinate: 320, value: 8, offset: 0 },
+        { index: 9, coordinate: 360, value: 9, offset: 0 },
       ]);
     });
 
     it("should select grid angles", () => {
       const { spy } = renderTestCase((state) => selectPolarGridAngles(state, 0));
-      expectLastCalledWith(spy, [0, 40, 80, 120, 160, 200, 240, 280, 320, 360]);
+      expectLastCalledWith(spy, [0, 40, 80, 120, 160, 200, 240, 280, 320]);
     });
 
     it("should render lines", () => {
       const { container } = renderTestCase();
 
       expectPolarGridLines(container, [
-        { x1: "150", x2: "266", y1: "150", y2: "150" },
-        { x1: "150", x2: "238.86115540180145", y1: "150", y2: "75.43663727636145" },
-        { x1: "150", x2: "170.14318860936393", y1: "150", y2: "35.76230065058387" },
-        { x1: "150", x2: "92.00000000000003", y1: "150", y2: "49.54105316100511" },
-        { x1: "150", x2: "40.99565598883464", y1: "150", y2: "110.32566337422242" },
-        { x1: "150", x2: "40.99565598883463", y1: "150", y2: "189.67433662577756" },
-        { x1: "150", x2: "91.99999999999994", y1: "150", y2: "250.45894683899485" },
-        { x1: "150", x2: "170.14318860936388", y1: "150", y2: "264.2376993494162" },
-        { x1: "150", x2: "238.86115540180143", y1: "150", y2: "224.5633627236386" },
-        { x1: "150", x2: "266", y1: "150", y2: "150.00000000000003" },
+        {
+          x1: "150",
+          x2: "266",
+          y1: "150",
+          y2: "150",
+        },
+        {
+          x1: "150",
+          x2: "238.86115540180145",
+          y1: "150",
+          y2: "75.43663727636145",
+        },
+        {
+          x1: "150",
+          x2: "170.14318860936393",
+          y1: "150",
+          y2: "35.76230065058387",
+        },
+        {
+          x1: "150",
+          x2: "92.00000000000003",
+          y1: "150",
+          y2: "49.54105316100511",
+        },
+        {
+          x1: "150",
+          x2: "40.99565598883464",
+          y1: "150",
+          y2: "110.32566337422242",
+        },
+        {
+          x1: "150",
+          x2: "40.99565598883463",
+          y1: "150",
+          y2: "189.67433662577756",
+        },
+        {
+          x1: "150",
+          x2: "91.99999999999994",
+          y1: "150",
+          y2: "250.45894683899485",
+        },
+        {
+          x1: "150",
+          x2: "170.14318860936388",
+          y1: "150",
+          y2: "264.2376993494162",
+        },
+        {
+          x1: "150",
+          x2: "238.86115540180143",
+          y1: "150",
+          y2: "224.5633627236386",
+        },
       ]);
     });
   });
@@ -639,9 +765,18 @@ describe("<PolarGrid />", () => {
         const { container } = renderTestCase();
 
         expectPolarGridLines(container, [
-          { x1: "150", x2: "266", y1: "150", y2: "150" },
-          { x1: "150", x2: "34", y1: "150", y2: "150" },
-          { x1: "150", x2: "266", y1: "150", y2: "150.00000000000003" },
+          {
+            x1: "150",
+            x2: "266",
+            y1: "150",
+            y2: "150",
+          },
+          {
+            x1: "150",
+            x2: "34",
+            y1: "150",
+            y2: "150",
+          },
         ]);
       });
 
@@ -650,16 +785,31 @@ describe("<PolarGrid />", () => {
           selectPolarAxisTicks(state, "angleAxis", "axis-pv", false),
         );
         const expected: ReadonlyArray<TickItem> = [
-          { coordinate: 0, offset: -0, value: 0, index: 0 },
-          { coordinate: 180, offset: -0, value: 600, index: 1 },
-          { coordinate: 360, offset: -0, value: 1200, index: 2 },
+          {
+            coordinate: 0,
+            offset: 0,
+            value: 0,
+            index: 0,
+          },
+          {
+            coordinate: 180,
+            offset: 0,
+            value: 600,
+            index: 1,
+          },
+          {
+            coordinate: 360,
+            offset: 0,
+            value: 1200,
+            index: 2,
+          },
         ];
         expectLastCalledWith(spy, expected);
       });
 
       it("should select angles", () => {
         const { spy } = renderTestCase((state) => selectPolarGridAngles(state, "axis-pv"));
-        expectLastCalledWith(spy, [0, 180, 360]);
+        expectLastCalledWith(spy, [0, 180]);
       });
     });
 
@@ -715,14 +865,14 @@ describe("<PolarGrid />", () => {
           selectPolarAxisTicks(state, "angleAxis", "axis-uv", false),
         );
         expectLastCalledWith(spy, [
-          { index: 0, coordinate: 0, offset: -0, value: 0 },
-          { index: 1, coordinate: 47.368421052631575, offset: -0, value: 200 },
-          { index: 2, coordinate: 94.73684210526315, offset: -0, value: 400 },
-          { index: 3, coordinate: 142.10526315789474, offset: -0, value: 600 },
-          { index: 4, coordinate: 189.4736842105263, offset: -0, value: 800 },
-          { index: 5, coordinate: 236.84210526315792, offset: -0, value: 1000 },
-          { index: 6, coordinate: 284.2105263157895, offset: -0, value: 1200 },
-          { index: 7, coordinate: 331.57894736842104, offset: -0, value: 1400 },
+          { index: 0, coordinate: 0, offset: 0, value: 0 },
+          { index: 1, coordinate: 47.368421052631575, offset: 0, value: 200 },
+          { index: 2, coordinate: 94.73684210526315, offset: 0, value: 400 },
+          { index: 3, coordinate: 142.10526315789474, offset: 0, value: 600 },
+          { index: 4, coordinate: 189.4736842105263, offset: 0, value: 800 },
+          { index: 5, coordinate: 236.84210526315792, offset: 0, value: 1000 },
+          { index: 6, coordinate: 284.2105263157895, offset: 0, value: 1200 },
+          { index: 7, coordinate: 331.57894736842104, offset: 0, value: 1400 },
         ]);
       });
 
@@ -766,37 +916,37 @@ describe("<PolarGrid />", () => {
           {
             cx: 150,
             cy: 150,
-            d: "M 158.28571428571428,150L 141.71428571428572,150L 158.28571428571428,150Z",
+            d: "M 158.28571428571428,150L 141.71428571428572,150Z",
           },
           {
             cx: 150,
             cy: 150,
-            d: "M 174.85714285714286,150L 125.14285714285714,150L 174.85714285714286,150Z",
+            d: "M 174.85714285714286,150L 125.14285714285714,150Z",
           },
           {
             cx: 150,
             cy: 150,
-            d: "M 191.42857142857142,150L 108.57142857142858,150L 191.42857142857142,150Z",
+            d: "M 191.42857142857142,150L 108.57142857142858,150Z",
           },
           {
             cx: 150,
             cy: 150,
-            d: "M 208,150L 92,150L 208,150Z",
+            d: "M 208,150L 92,150Z",
           },
           {
             cx: 150,
             cy: 150,
-            d: "M 224.57142857142856,150L 75.42857142857143,150L 224.57142857142856,150.00000000000003Z",
+            d: "M 224.57142857142856,150L 75.42857142857143,150Z",
           },
           {
             cx: 150,
             cy: 150,
-            d: "M 241.14285714285717,150L 58.85714285714285,150L 241.14285714285717,150.00000000000003Z",
+            d: "M 241.14285714285717,150L 58.85714285714285,150Z",
           },
           {
             cx: 150,
             cy: 150,
-            d: "M 257.7142857142857,150L 42.28571428571426,150L 257.7142857142857,150.00000000000003Z",
+            d: "M 257.7142857142857,150L 42.28571428571426,150Z",
           },
         ]);
         expectPolarGridCircles(container, []);

@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/component/DefaultTooltipContent.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/component/DefaultTooltipContent.tsx.
 //
 // The type half seeded the tooltip slice/selectors early; the component lands now.
 // Deviations: `Payload` does NOT extend `Omit<SVGProps<SVGElement>, 'name'>`
@@ -7,12 +7,15 @@
 // `ReactNode` → `Element`, `CSSProperties` → `JSX.CSSProperties`; `className` →
 // `class`, `clsx(...)` → `class={[...]}` array form (no clsx dep); `React.isValid-
 // Element` check dropped (Solid renders an Element or a string uniformly).
-import { For, Show, createMemo, merge } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { Element } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { isNullish, isNumOrStr } from "../util/DataUtils";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
 import { DataKey, TooltipType } from "../util/types";
 import type { TooltipPayload, TooltipPayloadEntry } from "../state/tooltipSlice";
+import type { RechartsTheme, TextStyles } from "../theme/RechartsTheme";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
 
 export type ValueType = number | string | ReadonlyArray<number | string>;
 export type NameType = number | string;
@@ -72,8 +75,7 @@ export interface Props<TValue extends ValueType = ValueType, TName extends NameT
   accessibilityLayer?: boolean;
 }
 
-export const defaultDefaultTooltipContentProps = {
-  separator: " : ",
+const legacyTooltipStyles = {
   // Deviation: recharts uses React CSSProperties (numbers auto-px); csstype (Solid
   // JSX.CSSProperties) requires explicit string lengths, so px values are spelled out.
   contentStyle: {
@@ -89,7 +91,13 @@ export const defaultDefaultTooltipContentProps = {
     "padding-bottom": "4px",
     color: "#000",
   },
-  labelStyle: {},
+  labelStyle: {
+    margin: 0,
+  },
+} as const satisfies NonNullable<RechartsTheme["tooltip"]>;
+
+export const defaultDefaultTooltipContentProps = {
+  separator: " : ",
   accessibilityLayer: false,
 } as const satisfies Partial<Props>;
 
@@ -151,7 +159,21 @@ function lodashLikeSortBy(
  * `content` prop to customize.
  */
 export const DefaultTooltipContent = (props: Props): JSX.Element => {
-  const merged = merge(defaultDefaultTooltipContentProps, props);
+  const merged = resolveDefaultProps(props, defaultDefaultTooltipContentProps);
+
+  const theme = useRechartsTheme();
+  // A theme without tooltip styles leaves the tooltip unstyled; the legacy styles are for charts without a theme.
+  const themeStyles = createMemo(
+    (): {
+      typography: TextStyles | undefined;
+      tooltip: RechartsTheme["tooltip"];
+    } => {
+      const activeTheme = theme();
+      return activeTheme == null
+        ? { typography: undefined, tooltip: legacyTooltipStyles }
+        : { typography: activeTheme.typography, tooltip: activeTheme.tooltip };
+    },
+  );
 
   const sortedPayload = createMemo<TooltipPayload>(() => {
     const payload = props.payload;
@@ -198,8 +220,9 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
     });
 
     const itemStyle = (): JSX.CSSProperties => ({
-      ...defaultDefaultTooltipContentProps.itemStyle,
-      color: itemProps.entry.color ?? defaultDefaultTooltipContentProps.itemStyle.color,
+      ...themeStyles().typography,
+      ...themeStyles().tooltip?.itemStyle,
+      ...(itemProps.entry.color ? { color: itemProps.entry.color } : {}),
       ...props.itemStyle,
     });
 
@@ -220,10 +243,15 @@ export const DefaultTooltipContent = (props: Props): JSX.Element => {
   };
 
   const finalStyle = (): JSX.CSSProperties => ({
-    ...defaultDefaultTooltipContentProps.contentStyle,
+    ...themeStyles().typography,
+    ...themeStyles().tooltip?.contentStyle,
     ...props.contentStyle,
   });
-  const finalLabelStyle = (): JSX.CSSProperties => ({ margin: 0, ...props.labelStyle });
+  const finalLabelStyle = (): JSX.CSSProperties => ({
+    ...themeStyles().typography,
+    ...themeStyles().tooltip?.labelStyle,
+    ...props.labelStyle,
+  });
 
   return (
     <div

@@ -1,10 +1,9 @@
-// Ported from recharts 3.8.1 src/cartesian/YAxis.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/YAxis.tsx.
 //
 // Registration + visual — see XAxis.tsx for the Solid deviations (registration
 // via createEffect + defaults resolved like recharts' resolveDefaultProps); the
 // visual `<CartesianAxis>` IS rendered at the bottom of this file.
-import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { createEffect, createMemo, Show, type Accessor } from "solid-js";
+import { createEffect, createMemo, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import {
@@ -21,12 +20,16 @@ import {
   selectYAxisPosition,
   selectYAxisSize,
 } from "../state/selectors/axisSelectors";
-import { CartesianAxis, type CartesianTickEventHandler } from "./CartesianAxis";
+import {
+  type AxisSvgProps,
+  CartesianAxis,
+  type CartesianAxisProps,
+  type CartesianTickEventHandler,
+} from "./CartesianAxis";
 import { getCalculatedYAxisWidth } from "../util/YAxisUtils";
-import { createAxisLabelRef, mountedLabel } from "./axisLabelRef";
+import { createAxisElementRef, mountedElement, readLabel } from "./axisLabelRef";
 import { isLabelContentAFunction } from "../component/Label";
 import type { ImplicitLabelType } from "../component/Label";
-import { RenderedTicksReporter } from "./RenderedTicksReporter";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useCartesianChartLayout } from "../context/chartLayoutContext";
 import { getAxisTypeBasedOnLayout } from "../util/getAxisTypeBasedOnLayout";
@@ -38,6 +41,7 @@ import {
   DataKey,
   ScaleType,
   type CartesianTickContentProps,
+  type CartesianTickSettings,
   type CartesianTickItem,
   type Size,
   TickFormatter,
@@ -46,7 +50,10 @@ import {
 import { CustomScaleDefinition } from "../util/scale/CustomScaleDefinition";
 import { registerInStore } from "../state/registerInStore";
 
-export interface YAxisProps<DataPointType = unknown, DataValueType = unknown> {
+export interface YAxisProps<DataPointType = unknown, DataValueType = unknown> extends Omit<
+  AxisSvgProps,
+  "width" | "orientation" | "scale" | "type"
+> {
   yAxisId?: string | number;
   type?: AxisDomainTypeInput;
   dataKey?: DataKey<DataPointType, DataValueType>;
@@ -58,7 +65,7 @@ export interface YAxisProps<DataPointType = unknown, DataValueType = unknown> {
     | CustomScaleDefinition<number>
     | CustomScaleDefinition<Date>;
   ticks?: ReadonlyArray<AxisTick>;
-  tick?: TickProp<CartesianTickContentProps>;
+  tick?: CartesianTickSettings | TickProp<CartesianTickContentProps>;
   tickCount?: number;
   tickFormatter?: TickFormatter;
   padding?: YAxisPadding;
@@ -78,24 +85,17 @@ export interface YAxisProps<DataPointType = unknown, DataValueType = unknown> {
   unit?: string;
   /** Extra CSS class(es) for the axis layer (recharts: `className`). */
   class?: string;
-  /**
-   * Font size of the tick text; also feeds the tick-width measurement used to
-   * decide how many ticks render without overlapping (recharts `fontSize`).
-   */
-  fontSize?: number | string;
-  /** Letter spacing of the tick text; measured together with `fontSize`. */
-  letterSpacing?: number | string;
-  /** Axis line / tick color (forwarded to CartesianAxis). */
+  /** Color of the axis line, the tick lines and the tick labels. */
   stroke?: string;
-  strokeOpacity?: number | string;
   /** Toggle/style the axis line. boolean or SVG props object. @defaultValue true */
-  axisLine?: boolean | CamelSvgProps<JSX.LineSVGAttributes<SVGLineElement>>;
-  tickLine?: boolean;
+  axisLine?: CartesianAxisProps["axisLine"];
+  /** Toggle/style the tick lines. boolean or SVG props object. @defaultValue true */
+  tickLine?: CartesianAxisProps["tickLine"];
   /** Length of the tick line. @defaultValue 6 */
   tickSize?: number;
   /** Gap between the tick line and the tick text. @defaultValue 2 */
   tickMargin?: number;
-  /** When set, relocates the axis into that z-index portal (unset = inline). */
+  /** @defaultValue 500 */
   zIndex?: number;
   /** Per-tick pointer handlers, called props-first `(tickItem, index, event)`. */
   onClick?: CartesianTickEventHandler<MouseEvent>;
@@ -155,11 +155,11 @@ function YAxisAutoWidth(props: {
   axisId: AxisId;
   ticks: ReadonlyArray<CartesianTickItem>;
   size: Size;
-  layer: () => SVGGElement | null;
+  tickLabels: SVGGElement | undefined;
   tickSize: number;
   tickMargin: number;
   label: ImplicitLabelType | undefined;
-  labelElement: Accessor<SVGTextElement | undefined>;
+  labelElement: SVGTextElement | undefined;
 }): JSX.Element {
   const store = useAppStore();
   createEffect(
@@ -170,27 +170,27 @@ function YAxisAutoWidth(props: {
       tickSize: props.tickSize,
       tickMargin: props.tickMargin,
       // Re-measure when the label is added, replaced or removed.
-      label: props.label,
-      labelElement: props.labelElement(),
+      label: readLabel(props.label),
+      labelElement: props.labelElement,
+      tickLabels: props.tickLabels,
     }),
     (inputs) => {
-      const layer = props.layer();
-      if (layer == null || store == null) {
-        return;
-      }
-      const tickNodes = layer.getElementsByClassName("recharts-cartesian-axis-tick-value");
-      if (tickNodes.length === 0) {
+      const tickNodes = mountedElement(inputs.tickLabels)?.getElementsByClassName(
+        "recharts-cartesian-axis-tick-value",
+      );
+      // An axis without ticks, for example before the data arrives, keeps its last size.
+      if (tickNodes == null || tickNodes.length === 0) {
         return;
       }
       const updatedYAxisWidth = getCalculatedYAxisWidth({
         ticks: tickNodes,
-        label: inputs.label ? mountedLabel(inputs.labelElement) : undefined,
+        label: inputs.label ? mountedElement(inputs.labelElement) : undefined,
         labelGapWithTick: 5,
         tickSize: inputs.tickSize,
         tickMargin: inputs.tickMargin,
       });
       if (Math.round(inputs.size.width) !== Math.round(updatedYAxisWidth)) {
-        store.actions.cartesianAxis.updateYAxisWidth({ id: inputs.id, width: updatedYAxisWidth });
+        store?.actions.cartesianAxis.updateYAxisWidth({ id: inputs.id, width: updatedYAxisWidth });
       }
     },
   );
@@ -282,57 +282,40 @@ export function YAxis<DataPointType = unknown, DataValueType = unknown>(
     return { position: p, size: s, ticks: ticks() ?? [] };
   });
 
-  let layerEl: SVGGElement | null = null;
-  const axisLabel = createAxisLabelRef();
+  const tickLabels = createAxisElementRef<SVGGElement>();
+  const axisLabel = createAxisElementRef<SVGTextElement>();
+  const axisProps = omit(props, "children", "dataKey", "domain", "width", "scale", "ticks", "type");
 
   return (
     <Show when={!isPanorama && !hide() && axisRender()}>
       {(ar) => (
         <>
-          <RenderedTicksReporter axisType="yAxis" axisId={yAxisId()} ticks={ar().ticks} />
           <CartesianAxis
+            {...axisProps}
             axisType="yAxis"
-            layerRef={(el) => {
-              layerEl = el;
-            }}
+            axisId={yAxisId()}
+            layerRef={tickLabels.ref}
             labelRef={axisLabel.ref}
             x={ar().position.x}
             y={ar().position.y}
+            tickTextProps={{
+              width:
+                props.width === "auto"
+                  ? undefined
+                  : withDefault(props.width, yAxisDefaultProps.width),
+            }}
             width={ar().size.width}
             height={ar().size.height}
             orientation={orientation()}
             ticks={ar().ticks}
+            tick={tick()}
             tickFormatter={tickFormatter()}
             interval={withDefault(props.interval, yAxisDefaultProps.interval)}
             minTickGap={withDefault(props.minTickGap, yAxisDefaultProps.minTickGap)}
             unit={unit()}
             mirror={mirror()}
-            class={props.class}
-            fontSize={props.fontSize}
-            letterSpacing={props.letterSpacing}
-            label={props.label}
-            tick={tick()}
-            name={props.name}
-            stroke={props.stroke}
-            strokeOpacity={props.strokeOpacity}
-            axisLine={props.axisLine ?? true}
-            tickLine={props.tickLine ?? true}
-            tickSize={props.tickSize ?? 6}
-            tickMargin={props.tickMargin ?? 2}
-            zIndex={props.zIndex}
-            onClick={props.onClick}
-            onMouseEnter={props.onMouseEnter}
-            onMouseLeave={props.onMouseLeave}
-            onMouseOver={props.onMouseOver}
-            onMouseOut={props.onMouseOut}
-            onMouseMove={props.onMouseMove}
-            onMouseDown={props.onMouseDown}
-            onMouseUp={props.onMouseUp}
-            onTouchStart={props.onTouchStart}
-            onTouchMove={props.onTouchMove}
-            onTouchEnd={props.onTouchEnd}
-            angle={props.angle}
-            padding={props.padding}
+            padding={withDefault(props.padding, yAxisDefaultProps.padding)}
+            angle={withDefault(props.angle, yAxisDefaultProps.angle)}
           >
             {props.children}
           </CartesianAxis>
@@ -341,11 +324,11 @@ export function YAxis<DataPointType = unknown, DataValueType = unknown>(
               axisId={yAxisId()}
               ticks={ar().ticks}
               size={ar().size}
-              layer={() => layerEl}
+              tickLabels={tickLabels.element()}
               tickSize={props.tickSize ?? 6}
               tickMargin={props.tickMargin ?? 2}
               label={props.label}
-              labelElement={axisLabel.element}
+              labelElement={axisLabel.element()}
             />
           </Show>
         </>

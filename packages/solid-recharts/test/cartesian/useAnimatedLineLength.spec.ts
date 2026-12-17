@@ -39,6 +39,17 @@ describe("useAnimatedLineLength", () => {
       const { getVisibleLength } = useAnimatedLineLength();
       expect(getVisibleLength(1, 100)).toBeNull();
     });
+
+    it("should treat animationElapsedTime=1 as fully visible when totalLength has more than 4 decimals", () => {
+      const { markDataChange, getVisibleLength } = useAnimatedLineLength();
+      markDataChange(pointsA);
+      // visibleLength is rounded to 4 decimals: round(100.00004) is 100, short of 100.00004
+      expect(getVisibleLength(1, 100.00004)).toBeNull();
+
+      // the line is fully drawn, so a later data change must not mask it again
+      markDataChange(pointsB);
+      expect(getVisibleLength(0, 120)).toBeNull();
+    });
   });
 
   describe("after data change mid-animation (interrupted)", () => {

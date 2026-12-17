@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, test } from "vitest";
-import { flush } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
+import { fireEvent, render } from "@solidjs/testing-library";
 
 import { createRechartsStore } from "../../../src/state/store";
 import {
@@ -31,6 +32,7 @@ import {
   getTooltip,
   hideTooltip,
   showTooltip,
+  showTooltipOnCoordinate,
 } from "./tooltipTestHelpers";
 import {
   areaChartMouseHoverTooltipSelector,
@@ -299,6 +301,182 @@ describe("Tooltip synchronization", () => {
         expectTooltipNotVisible(wrapperB);
       });
     });
+  });
+
+  describe("when a synchronised chart unmounts", () => {
+    beforeEach(() => {
+      mockGetBoundingClientRect({ width: 100, height: 100 });
+    });
+
+    function renderCharts(activeA?: boolean) {
+      const [show, setShow] = createSignal({ a: true, b: true });
+      const Chart = (props: { class: string; active?: boolean }): JSX.Element => (
+        <div class={props.class}>
+          <LineChart width={400} height={400} data={PageData} syncId="unmount-sync">
+            <XAxis dataKey="name" />
+            <Line isAnimationActive={false} dataKey="uv" />
+            <Tooltip active={props.active} />
+          </LineChart>
+        </div>
+      );
+      const { container } = render(() => (
+        <>
+          <Show when={show().a}>
+            <Chart class="chart-a" active={activeA} />
+          </Show>
+          <Show when={show().b}>
+            <Chart class="chart-b" />
+          </Show>
+          <Chart class="chart-c" />
+        </>
+      ));
+      return { container, setShow };
+    }
+
+    function getChart(container: Element, className: string): Element {
+      const chart = container.querySelector(`.${className}`);
+      assertNotNull(chart);
+      return chart;
+    }
+
+    it("should hide the tooltip and cursor in the other charts when the hovered chart unmounts", () => {
+      const { container, setShow } = renderCharts();
+      showTooltip(getChart(container, "chart-a"), lineChartMouseHoverTooltipSelector);
+      expectTooltipPayload(getChart(container, "chart-b"), "Page C", ["uv : 300"]);
+      expect(
+        getChart(container, "chart-b").querySelector(".recharts-tooltip-cursor"),
+      ).toBeVisible();
+
+      // the pointer is still over chart A when it goes away, so it never gets a mouseleave
+      setShow((show) => ({ ...show, a: false }));
+      flush();
+
+      expectTooltipNotVisible(getChart(container, "chart-b"));
+      expectTooltipNotVisible(getChart(container, "chart-c"));
+      expect(container.querySelector(".recharts-tooltip-cursor")).not.toBeInTheDocument();
+    });
+
+    it("should keep the synchronised tooltip when a chart that only receives it unmounts", () => {
+      const { container, setShow } = renderCharts();
+      showTooltip(getChart(container, "chart-a"), lineChartMouseHoverTooltipSelector);
+
+      setShow((show) => ({ ...show, b: false }));
+      flush();
+
+      expectTooltipPayload(getChart(container, "chart-a"), "Page C", ["uv : 300"]);
+      expectTooltipPayload(getChart(container, "chart-c"), "Page C", ["uv : 300"]);
+    });
+
+    it("should keep the tooltip of the current source when a chart that sent one earlier unmounts", () => {
+      const { container, setShow } = renderCharts(true);
+      showTooltip(getChart(container, "chart-a"), lineChartMouseHoverTooltipSelector);
+      hideTooltip(getChart(container, "chart-a"), lineChartMouseHoverTooltipSelector);
+      showTooltipOnCoordinate(getChart(container, "chart-c"), lineChartMouseHoverTooltipSelector, {
+        clientX: 100,
+        clientY: 100,
+      });
+      expectTooltipPayload(getChart(container, "chart-b"), "Page B", ["uv : 300"]);
+
+      setShow((show) => ({ ...show, a: false }));
+      flush();
+
+      expectTooltipPayload(getChart(container, "chart-b"), "Page B", ["uv : 300"]);
+      expect(
+        getChart(container, "chart-b").querySelector(".recharts-tooltip-cursor"),
+      ).toBeVisible();
+    });
+  });
+});
+
+describe("Cursor alignment between charts with different scales", () => {
+  beforeEach(() => {
+    mockGetBoundingClientRect({ width: 100, height: 100 });
+  });
+
+  function getBarCursor(barChartWrapper: Element): {
+    x: number;
+    width: number;
+    y: number;
+    height: number;
+  } {
+    const cursor = barChartWrapper.querySelector(".recharts-tooltip-cursor");
+    assertNotNull(cursor);
+    return {
+      x: Number(cursor.getAttribute("x")),
+      y: Number(cursor.getAttribute("y")),
+      width: Number(cursor.getAttribute("width")),
+      height: Number(cursor.getAttribute("height")),
+    };
+  }
+
+  it("should render the BarChart cursor in the same place when hovering directly and when synchronised from a LineChart", () => {
+    const { container } = render(() => (
+      <>
+        <LineChart width={400} height={300} data={PageData} syncId="alignment">
+          <XAxis dataKey="name" />
+          <Line dataKey="uv" />
+          <Tooltip />
+        </LineChart>
+        <BarChart width={400} height={300} data={PageData} syncId="alignment">
+          <XAxis dataKey="name" />
+          <Bar dataKey="uv" />
+          <Tooltip />
+        </BarChart>
+      </>
+    ));
+    const [lineChartWrapper, barChartWrapper] = Array.from(
+      container.querySelectorAll(".recharts-wrapper"),
+    );
+    assertNotNull(lineChartWrapper);
+    assertNotNull(barChartWrapper);
+
+    showTooltipOnCoordinate(barChartWrapper, undefined, { clientX: 230, clientY: 100 });
+    const directCursor = getBarCursor(barChartWrapper);
+    expect(barChartWrapper.querySelector(".recharts-tooltip-label")?.textContent).toBe("Page D");
+    fireEvent.mouseLeave(barChartWrapper);
+    flush();
+
+    showTooltipOnCoordinate(lineChartWrapper, undefined, { clientX: 230, clientY: 100 });
+    expect(barChartWrapper.querySelector(".recharts-tooltip-label")?.textContent).toBe("Page D");
+    const synchronisedCursor = getBarCursor(barChartWrapper);
+
+    expect(synchronisedCursor).toEqual(directCursor);
+  });
+
+  it("should render the vertical BarChart cursor in the same place when hovering directly and when synchronised from a LineChart", () => {
+    const { container } = render(() => (
+      <>
+        <LineChart layout="vertical" width={400} height={300} data={PageData} syncId="alignment">
+          <XAxis type="number" />
+          <YAxis dataKey="name" type="category" />
+          <Line dataKey="uv" />
+          <Tooltip />
+        </LineChart>
+        <BarChart layout="vertical" width={400} height={300} data={PageData} syncId="alignment">
+          <XAxis type="number" />
+          <YAxis dataKey="name" type="category" />
+          <Bar dataKey="uv" />
+          <Tooltip />
+        </BarChart>
+      </>
+    ));
+    const [lineChartWrapper, barChartWrapper] = Array.from(
+      container.querySelectorAll(".recharts-wrapper"),
+    );
+    assertNotNull(lineChartWrapper);
+    assertNotNull(barChartWrapper);
+
+    showTooltipOnCoordinate(barChartWrapper, undefined, { clientX: 200, clientY: 150 });
+    const directCursor = getBarCursor(barChartWrapper);
+    expect(barChartWrapper.querySelector(".recharts-tooltip-label")?.textContent).toBe("Page D");
+    fireEvent.mouseLeave(barChartWrapper);
+    flush();
+
+    showTooltipOnCoordinate(lineChartWrapper, undefined, { clientX: 200, clientY: 150 });
+    expect(barChartWrapper.querySelector(".recharts-tooltip-label")?.textContent).toBe("Page D");
+    const synchronisedCursor = getBarCursor(barChartWrapper);
+
+    expect(synchronisedCursor).toEqual(directCursor);
   });
 });
 

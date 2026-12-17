@@ -15,6 +15,8 @@ import {
 } from "./axisSelectors";
 import { ScatterSettings } from "../types/ScatterSettings";
 import { GraphicalItemId } from "../graphicalItemsSlice";
+import { selectChartLayout } from "../../context/chartLayoutContext";
+import type { UnthemedColors } from "../../theme/dataEntryStyles";
 
 const selectSynchronisedScatterSettings = (
   state: RechartsRootState,
@@ -32,6 +34,9 @@ export const selectScatterPoints = (
   id: GraphicalItemId,
   isPanorama: boolean,
   cells?: ReadonlyArray<CellProps>,
+  seriesFill?: string,
+  seriesStroke?: string,
+  unthemedColors?: UnthemedColors,
 ): ReadonlyArray<ScatterPointItem> | undefined => {
   const scatterSettings = selectSynchronisedScatterSettings(state, id);
   if (scatterSettings == null) {
@@ -73,5 +78,9 @@ export const selectScatterPoints = (
     xAxisTicks,
     yAxisTicks,
     cells,
+    layout: selectChartLayout(state),
+    seriesFill,
+    seriesStroke,
+    unthemedColors,
   });
 };

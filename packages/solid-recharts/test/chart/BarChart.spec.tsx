@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffect, createSignal, flush } from "solid-js";
 import { render, fireEvent } from "@solidjs/testing-library";
 import { BarChart, Bar, ComposedChart, Rectangle, Tooltip, XAxis, YAxis } from "../../src";
-import type { BarChartProps, BarProps, BarRectangleItem } from "../../src";
+import type { BarChartProps, BarRectangleItem } from "../../src";
 import { PageData, boxPlotData } from "../_data";
 import {
   useChartHeight,
@@ -215,7 +215,7 @@ describe("<BarChart />", () => {
             // the ported BarShapeProps types only the geometry/presentation subset,
             // so cast the object-form activeBar to the prop type (the extra SVG
             // attrs flow through to the rendered Rectangle just as in recharts).
-            activeBar={{ strokeWidth: 4, fill: "green" } as BarProps["activeBar"]}
+            activeBar={{ strokeWidth: 4, fill: "green" }}
           />
           <Tooltip />
         </BarChart>
@@ -1273,6 +1273,7 @@ describe("in horizontal chart", () => {
           zAxisId: 0,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
         },
         {
@@ -1289,6 +1290,7 @@ describe("in horizontal chart", () => {
           zAxisId: 0,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
         },
       ];
@@ -1303,6 +1305,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 50,
           data: undefined,
@@ -1325,6 +1328,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 30,
           data: undefined,
@@ -1430,6 +1434,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: undefined,
           data: undefined,
@@ -1446,6 +1451,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: undefined,
           data: undefined,
@@ -1469,6 +1475,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: undefined,
           data: undefined,
@@ -1485,6 +1492,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: undefined,
           data: undefined,
@@ -1508,6 +1516,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: undefined,
           data: undefined,
@@ -1525,6 +1534,7 @@ describe("in horizontal chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: undefined,
           data: undefined,
@@ -1723,6 +1733,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 40,
           data: undefined,
@@ -1739,6 +1750,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 30,
           data: undefined,
@@ -1762,6 +1774,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 40,
           data: undefined,
@@ -1778,6 +1791,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 30,
           data: undefined,
@@ -1801,6 +1815,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 40,
           data: undefined,
@@ -1818,6 +1833,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 30,
           data: undefined,
@@ -1938,6 +1954,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 30,
           data: undefined,
@@ -1954,6 +1971,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 20,
           data: undefined,
@@ -1977,6 +1995,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 30,
           data: undefined,
@@ -1999,6 +2018,7 @@ describe("in vertical chart", () => {
           isPanorama: false,
           maxBarSize: undefined,
           minPointSize: 0,
+          strokeWidth: undefined,
           hasCustomShape: false,
           barSize: 20,
           data: undefined,
@@ -2715,6 +2735,7 @@ describe("rendering bar rectangles", () => {
       isPanorama: false,
       maxBarSize: undefined,
       minPointSize: 0,
+      strokeWidth: undefined,
       hasCustomShape: false,
       barSize: undefined,
       data: undefined,
@@ -3288,16 +3309,37 @@ describe("rendering bar rectangles", () => {
     expect(container.querySelectorAll('[data-testid="custom-shape"]')).toHaveLength(2);
   });
 
-  test("renders nothing if barSize is not specified in a numerical XAxis", () => {
+  test("renders a bar inside the plot area if barSize is not specified in a numerical XAxis", () => {
     const { container } = render(() => (
       <BarChart width={100} height={50} data={onePointData}>
-        <XAxis dataKey="number" type="number" />
+        <XAxis dataKey="number" type="number" domain={[0, 2]} />
         <Bar dataKey="uv" name="uv" isAnimationActive={false} />
       </BarChart>
     ));
     flush();
-    expectBars(container, []);
+
+    // plot area spans x=5..95, the tick sits in the middle, so the bar takes the full band minus the category gap
+    expectBars(container, [
+      { d: "M 14,5 h 72 v 10 h -72 Z", height: "10", radius: "0", width: "72", x: "14", y: "5" },
+    ]);
   });
+
+  test.each<{ edge: string; domain: [number, number] }>([
+    { edge: "left", domain: [1, 2] },
+    { edge: "right", domain: [0, 1] },
+  ])(
+    "renders nothing instead of an overflowing bar if the only tick is on the $edge edge",
+    ({ domain }) => {
+      const { container } = render(() => (
+        <BarChart width={100} height={50} data={onePointData}>
+          <XAxis dataKey="number" type="number" domain={domain} />
+          <Bar dataKey="uv" name="uv" isAnimationActive={false} />
+        </BarChart>
+      ));
+      flush();
+      expectBars(container, []);
+    },
+  );
 
   test("renders bars of default size if barSize is not set in categorical XAxis", () => {
     const { container } = render(() => (

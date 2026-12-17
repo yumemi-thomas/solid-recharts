@@ -3,6 +3,8 @@ import type { Element } from "solid-js";
 import type * as d3Scales from "d3-scale";
 import type { DotProps } from "../shape/Dot";
 import type { ExternalMouseEvents } from "../chart/types";
+import type { RechartsFill } from "../fill/RechartsFill";
+import type { CamelSvgProps } from "./svgPropertiesNoEvents";
 
 // Minimal seed of recharts 3.8.1 src/util/types.ts (commit 7a23854).
 //
@@ -11,9 +13,7 @@ import type { ExternalMouseEvents } from "../chart/types";
 // NOT port it whole — only the geometry/value types the currently-ported units
 // reference, growing this file as later units need more ("declare/stub then
 // backfill"). Definitions are copied faithfully; the sole
-// deviation is `ChartCoordinate`'s `any` fields → `unknown` (this repo bans
-// `any`; the type is `@deprecated` and those fields aren't read structurally by
-// current consumers).
+// deviation is `any` → `unknown` (this repo bans `any`).
 
 export type CartesianLayout = "horizontal" | "vertical";
 export type PolarLayout = "centric" | "radial";
@@ -61,26 +61,6 @@ export type ChartOffsetInternal = {
   height: number;
   brushBottom: number;
 };
-
-/**
- * @deprecated do not use: too many properties, mixing too many concepts, cartesian and polar together, everything optional.
- * Instead, use either `Coordinate` or `PolarCoordinate`.
- */
-export interface ChartCoordinate extends Coordinate {
-  xAxis?: unknown;
-  yAxis?: unknown;
-  width?: unknown;
-  height?: unknown;
-  offset?: ChartOffsetInternal;
-  angle?: number;
-  radius?: number;
-  cx?: number;
-  cy?: number;
-  startAngle?: number;
-  endAngle?: number;
-  innerRadius?: number;
-  outerRadius?: number;
-}
 
 export type PolarCoordinate = Coordinate & {
   angle: number;
@@ -550,6 +530,12 @@ export type D3ScaleType = Extract<keyof typeof d3Scales, `scale${string}`>;
 export type TickProp<T> = JSX.Element | ((props: T) => Element);
 
 /**
+ * The settings-object form of `tick` (e.g. `tick={{ class: "custom", fontSize: 12 }}`):
+ * SVG props for the default tick label.
+ */
+export type CartesianTickSettings = CamelSvgProps<JSX.TextSVGAttributes<SVGTextElement>>;
+
+/**
  * The props a CartesianAxis passes to a function-form `tick` renderer
  * (`tick={(props) => <text .../>}`). Mirrors recharts' XAxis/YAxisTickContentProps.
  * Anchor/orientation literals are inlined to keep this in the low-level types module
@@ -569,7 +555,8 @@ export interface CartesianTickContentProps {
   index: number;
   visibleTicksCount: number;
   class: string;
-  fill: string;
+  /** The stroke of the axis. Undefined if the theme has no axis stroke. */
+  fill: string | undefined;
   stroke: string;
   textAnchor: "start" | "middle" | "end" | "inherit";
   verticalAnchor: "start" | "middle" | "end";
@@ -653,6 +640,19 @@ export type DotItemDotProps = DotProps & {
   value: unknown;
 };
 
+/**
+ * Lets the object form of `dot` and `activeDot` draw a predefined symbol instead of a circle.
+ */
+export interface DotSymbolOption {
+  /**
+   * Name of a predefined symbol to draw instead of a circle, the same names as in `legendType`.
+   * The symbol is sized from `r`, so that it spans the same diameter as a circle with that radius would.
+   *
+   * @example <Line dot={{ symbol: 'diamond', r: 6 }} />
+   */
+  symbol?: SymbolType;
+}
+
 export type ActiveDotProps = DotProps & {
   payload: unknown;
   index: number;
@@ -661,7 +661,7 @@ export type ActiveDotProps = DotProps & {
   cy: number | undefined;
   r: number | string | undefined;
   fill: string;
-  strokeWidth: number;
+  strokeWidth: number | string;
   stroke: string;
   value: unknown;
 };
@@ -669,9 +669,25 @@ export type ActiveDotProps = DotProps & {
 // Deviation: recharts also allows a raw `ReactElement<SVGProps>` dot. In Solid a
 // custom dot is passed as a render function (the idiom), and `JSX.Element` is the
 // broad renderable union (it subsumes `boolean` and muddies narrowing), so the
-// raw-element constituent is dropped — `boolean | render-fn | props-object` is
-// cleanly discriminable by `typeof`.
-export type DotType = boolean | ((props: DotItemDotProps) => Element) | Partial<DotProps>;
+// raw-element constituent is dropped — `boolean | render-fn | props-object | symbol
+// name` is cleanly discriminable by `typeof`.
+export type DotType =
+  | boolean
+  | ((props: DotItemDotProps) => Element)
+  /**
+   * Props appended to the default dot. Set `symbol` to draw one of the predefined
+   * symbols instead of a circle, and `r` to change its size.
+   *
+   * @example <Line dot={{ symbol: 'diamond', r: 6 }} />
+   */
+  | (Partial<DotProps> & DotSymbolOption)
+  /**
+   * One of the predefined symbols, the same as in Legend and Scatter, sized to fit the
+   * default dot. The legend icon shows the same symbol, unless `legendType` says otherwise.
+   *
+   * @example <Line dot="diamond" />
+   */
+  | SymbolType;
 
 /**
  * Animation metadata forwarded to custom chart shapes (v3.9).
@@ -701,6 +717,20 @@ export interface ShapeAnimationProps {
 }
 
 /**
+ * The object form of a shape option, where `fill` can be a {@link RechartsFill} object too.
+ * Recharts renders these options with its shape components, which paint fill objects with
+ * their own definition.
+ *
+ * @since 3.11
+ */
+export type WithFillObject<T> = Omit<T, "fill"> & {
+  /**
+   * A color, or a {@link RechartsFill} object with an SVG definition, such as a pattern or a gradient.
+   */
+  fill?: string | RechartsFill;
+};
+
+/**
  * A customizable shape prop. Deviation: recharts' first constituent is a
  * `ReactElement` (cloned with injected props) — dropped here (same as DotType),
  * since Solid has no cloneElement; a function (render prop), a partial-props
@@ -708,10 +738,43 @@ export interface ShapeAnimationProps {
  */
 export type ActiveShape<PropsType = Record<string, unknown>, _ElementType = SVGElement> =
   | ((props: PropsType, index?: string | number) => Element)
-  | Partial<PropsType>
+  | WithFillObject<Partial<PropsType>>
   | boolean;
 
 export type ActiveDotType =
   | boolean
   | ((props: ActiveDotProps) => Element)
-  | Partial<ActiveDotProps>;
+  /**
+   * Props appended to the default active dot. Set `symbol` to draw one of the predefined
+   * symbols instead of a circle, and `r` to change its size.
+   *
+   * @example <Line activeDot={{ symbol: 'diamond', r: 8 }} />
+   */
+  | (WithFillObject<Partial<ActiveDotProps>> & DotSymbolOption)
+  /**
+   * One of the predefined symbols, the same as in Legend and Scatter, sized to fit the
+   * default active dot.
+   *
+   * @example <Line activeDot="diamond" />
+   */
+  | SymbolType;
+
+/**
+ * `dataKey` of graphical items that display their value on an axis and so can inherit
+ * the `dataKey` from that axis.
+ */
+export interface ValueAxisDataConsumer<DataPointType, DataValueType> {
+  /**
+   * Decides how to extract the value from the data:
+   * - `string`: the name of the field in the data object;
+   * - `number`: the index of the field in the data;
+   * - `function`: a function that receives the data object and returns the value.
+   *
+   * If undefined, this component uses the `dataKey` of its value axis.
+   * The chart layout decides which axis that is, regardless of the axis `type`:
+   * YAxis in horizontal layout, XAxis in vertical layout,
+   * PolarRadiusAxis in centric layout, and PolarAngleAxis in radial layout.
+   * If both this component and the axis define a `dataKey`, this component wins.
+   */
+  dataKey?: DataKey<DataPointType, DataValueType>;
+}

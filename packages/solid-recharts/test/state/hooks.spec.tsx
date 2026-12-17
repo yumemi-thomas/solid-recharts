@@ -12,10 +12,10 @@
 //   - the store's actions are reachable inside the provider.
 // The provider is supplied via renderHook's `wrapper`; reactive reads are
 // asserted after `flush()` (Solid batches writes on microtasks).
-import { describe, expect, it } from "vitest";
-import { flush } from "solid-js";
+import { describe, expect, it, vi } from "vitest";
+import { createMemo, flush } from "solid-js";
 import { renderHook } from "@solidjs/testing-library";
-import { useAppSelector, useAppStore } from "../../src/state/hooks";
+import { useAppSelector, useAppStateReader, useAppStore } from "../../src/state/hooks";
 import { RechartsStoreProvider } from "../../src/state/RechartsStoreProvider";
 
 describe("useAppSelector", () => {
@@ -51,6 +51,48 @@ describe("useAppSelector", () => {
     flush();
 
     expect(result.chartData()).toEqual([]);
+  });
+});
+
+describe("useAppStateReader", () => {
+  it("should return a function that returns undefined when used outside of the store context", () => {
+    const { result } = renderHook(() => useAppStateReader());
+    expect(result()).toBeUndefined();
+  });
+
+  it("should not throw an error when used outside of the store context", () => {
+    expect(() => renderHook(() => useAppStateReader()()).result).not.toThrow();
+  });
+
+  it("should return a function that reads the current state when inside the store provider", () => {
+    const { result } = renderHook(() => useAppStateReader(), { wrapper: RechartsStoreProvider });
+    expect(result()).not.toBeUndefined();
+  });
+
+  it("should read the latest state on demand without subscribing to updates", () => {
+    const computeSpy = vi.fn();
+    const { result } = renderHook(
+      () => {
+        const store = useAppStore();
+        const readState = createMemo(() => {
+          computeSpy();
+          return useAppStateReader();
+        });
+        return { store, readState };
+      },
+      { wrapper: RechartsStoreProvider },
+    );
+
+    expect(computeSpy).toHaveBeenCalledTimes(1);
+    expect(result.readState()()?.chartData.chartData).toBe(undefined);
+
+    result.store?.actions.chartData.setChartData([{ value: 1 }]);
+    flush();
+
+    // The reader is not subscribed, so the store update must not run the memo again...
+    expect(computeSpy).toHaveBeenCalledTimes(1);
+    // ...but calling it afterwards must still return the latest state.
+    expect(result.readState()()?.chartData.chartData).toEqual([{ value: 1 }]);
   });
 });
 

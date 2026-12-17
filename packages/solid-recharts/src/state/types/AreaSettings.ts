@@ -12,6 +12,6 @@ export type AreaSettings = BaseCartesianGraphicalItemSettings &
     type: "area";
     connectNulls: boolean;
     baseValue: BaseValue | undefined;
-    dataKey: DataKey<unknown>;
+    dataKey: DataKey<unknown> | undefined;
     data: ChartData | undefined;
   };

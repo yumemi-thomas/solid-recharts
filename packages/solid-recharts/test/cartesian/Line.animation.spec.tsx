@@ -371,6 +371,29 @@ describe("Line animation", () => {
       });
     });
 
+    describe("when the initial animation ends with its final frame and onAnimationEnd in one render", () => {
+      it("should not mask the line again when the data changes", async () => {
+        const { container, animationManager, changeData } = renderDataSwitch();
+        flush();
+        await animationManager.setAnimationProgress(0.9);
+        flush();
+        expect(getLine(container)).toHaveAttribute("stroke-dasharray", "90px 100px");
+
+        // what the browser does: the final frame and the end of the animation in one batch
+        await animationManager.finishAnimationInOneFrame();
+        flush();
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+
+        changeData();
+
+        // the line was fully drawn: the new animation must not draw it in again from 90px
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+        await animationManager.setAnimationProgress(0.5);
+        flush();
+        expect(getLine(container)).not.toHaveAttribute("stroke-dasharray");
+      });
+    });
+
     describe("interaction after initial animation completes", () => {
       const prime = async (
         container: Element,

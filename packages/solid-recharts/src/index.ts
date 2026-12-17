@@ -1,10 +1,21 @@
 export type { EasingInput } from "./animation/easing";
 export type { CartesianPosition } from "./cartesian/getCartesianPosition";
 export type { RechartsTheme } from "./theme/RechartsTheme";
-export { RechartsThemeProvider } from "./theme/RechartsThemeContext";
-export { darkTheme } from "./theme/darkTheme";
-export { lightTheme } from "./theme/lightTheme";
-export { legacyTheme } from "./theme/legacyTheme";
+export { RechartsThemeProvider, useRechartsTheme } from "./theme/RechartsThemeContext";
+export { darkPalette, darkTheme } from "./theme/darkTheme";
+export { lightPalette, lightTheme } from "./theme/lightTheme";
+export { emptyTheme } from "./theme/emptyTheme";
+export { autoPalette, autoTheme } from "./theme/autoTheme";
+export type {
+  RechartsFill,
+  RechartsFillDefinitionProps,
+  RechartsGradientStop,
+  RechartsLinearGradient,
+  RechartsPattern,
+} from "./fill/RechartsFill";
+export type { WithFillObject } from "./util/types";
+export { gradients, patterns } from "./fill/RechartsFill";
+export { linearGradient, pattern } from "./fill/fillDefinitions";
 export { LineChart } from "./chart/LineChart";
 export type { LineChartProps } from "./chart/LineChart";
 export { AreaChart } from "./chart/AreaChart";
@@ -36,6 +47,8 @@ export type {
   SankeyLinkProps,
   SankeyElementType,
   SankeyNodeOptions,
+  SankeyLinkOptions,
+  SankeyVerticalAlign,
 } from "./chart/Sankey";
 export { PieChart } from "./chart/PieChart";
 export type { PieChartProps } from "./chart/PieChart";
@@ -54,7 +67,7 @@ export type { SectorProps } from "./shape/Sector";
 export { Rectangle } from "./shape/Rectangle";
 export type { RectangleProps, RectRadius } from "./shape/Rectangle";
 export { Symbols } from "./shape/Symbols";
-export type { SymbolsProps } from "./shape/Symbols";
+export type { SymbolsProps, SizeType } from "./shape/Symbols";
 export { Trapezoid } from "./shape/Trapezoid";
 export type { TrapezoidProps } from "./shape/Trapezoid";
 export { Global } from "./util/Global";
@@ -87,13 +100,17 @@ export type { FunnelProps, FunnelTrapezoidItem } from "./cartesian/Funnel";
 export { FunnelTrapezoid, defaultFunnelShape } from "./util/FunnelUtils";
 export type { FunnelTrapezoidProps } from "./util/FunnelUtils";
 export { Brush } from "./cartesian/Brush";
-export type { BrushProps } from "./cartesian/Brush";
+export type { BrushProps, BrushTravellerProps, BrushTravellerType } from "./cartesian/Brush";
 export { Pie } from "./polar/Pie";
 export type { PieProps, PieShape } from "./polar/Pie";
 export { PolarAngleAxis } from "./polar/PolarAngleAxis";
 export type { PolarAngleAxisProps, PolarAngleTickContentProps } from "./polar/PolarAngleAxis";
 export { PolarRadiusAxis } from "./polar/PolarRadiusAxis";
-export type { PolarRadiusAxisProps, PolarRadiusTickContentProps } from "./polar/PolarRadiusAxis";
+export type {
+  PolarRadiusAxisProps,
+  PolarRadiusTickContentProps,
+  TickOrientation,
+} from "./polar/PolarRadiusAxis";
 export { Radar } from "./polar/Radar";
 export type { RadarProps } from "./polar/Radar";
 export { PolarGrid } from "./polar/PolarGrid";
@@ -126,7 +143,12 @@ export {
   PolarLabelContextProvider,
   PolarLabelFromLabelProp,
 } from "./component/Label";
-export type { Props as LabelProps, ImplicitLabelType, LabelPosition } from "./component/Label";
+export type {
+  Props as LabelProps,
+  ImplicitLabelType,
+  LabelContentType,
+  LabelPosition,
+} from "./component/Label";
 export { LabelList, LabelListFromLabelProp } from "./component/LabelList";
 export type {
   ImplicitLabelListType,
@@ -135,9 +157,13 @@ export type {
   LabelListPropsWithPosition,
 } from "./component/LabelList";
 export { CartesianAxis } from "./cartesian/CartesianAxis";
-export type { CartesianAxisProps } from "./cartesian/CartesianAxis";
+export type { CartesianAxisProps, Orientation, Unit } from "./cartesian/CartesianAxis";
 export { CartesianGrid } from "./cartesian/CartesianGrid";
-export type { CartesianGridProps } from "./cartesian/CartesianGrid";
+export type {
+  CartesianGridProps,
+  GridLineType,
+  GridLineTypeFunctionProps,
+} from "./cartesian/CartesianGrid";
 export { Legend } from "./component/Legend";
 export type { LegendProps } from "./component/Legend";
 export {
@@ -152,7 +178,11 @@ export { useChartHeight, useChartWidth } from "./context/chartLayoutContext";
 export { DefaultLegendContent } from "./component/DefaultLegendContent";
 export type {
   LegendPayload,
+  LegendPayloadDot,
   Props as DefaultLegendContentProps,
+  ContentType as LegendContentType,
+  HorizontalAlignmentType,
+  VerticalAlignmentType,
 } from "./component/DefaultLegendContent";
 export type {
   TooltipItemSorter,
@@ -224,17 +254,24 @@ export { DefaultTooltipContent } from "./component/DefaultTooltipContent";
 // Public type re-exports — match the recharts main-entry type surface.
 // ---------------------------------------------------------------------------
 export type { BarShapeProps } from "./cartesian/Bar";
-export type { ScatterPointItem, ScatterPointNode, ScatterShapeProps } from "./cartesian/Scatter";
+export type {
+  ScatterCustomizedShape,
+  ScatterPointItem,
+  ScatterPointNode,
+  ScatterShapeProps,
+} from "./cartesian/Scatter";
 export type { LabelListEntry } from "./component/LabelList";
 export type {
   RenderableText,
   TextAnchor,
+  TextBackgroundProps,
   TextVerticalAnchor,
   Props as TextProps,
 } from "./component/Text";
-export type { TooltipContentProps } from "./component/Tooltip";
+export type { TooltipContentProps, ContentType as TooltipContentType } from "./component/Tooltip";
 export type {
   PieLabel,
+  PieLabelLine,
   PieLabelRenderProps,
   PieSectorDataItem,
   PieSectorShapeProps,
@@ -248,10 +285,11 @@ export type {
   XAxisPadding,
   YAxisOrientation,
   YAxisPadding,
+  YAxisWidth,
 } from "./state/cartesianAxisSlice";
 export type { AxisRange } from "./state/selectors/axisSelectors";
 export type { TooltipIndex, TooltipPayload, TooltipPayloadEntry } from "./state/tooltipSlice";
-export type { ActiveLabel, MouseHandlerDataParam } from "./synchronisation/types";
+export type { ActiveLabel, MouseHandlerDataParam, SyncMethod } from "./synchronisation/types";
 export type { ChartOffset, PlotArea } from "./types";
 export type { RadialBarSectorProps } from "./util/RadialBarUtils";
 export type {
@@ -266,16 +304,26 @@ export type {
   TypedRadialChartContext,
 } from "./util/createPolarCharts";
 export type { CustomScaleDefinition } from "./util/scale/CustomScaleDefinition";
+export type { MinPointSize } from "./util/BarUtils";
+export type { StackId } from "./util/ChartUtils";
+export type { UniqueOption } from "./util/payload/getUniqPayload";
+export type { TooltipTrigger } from "./chart/types";
 export type { BandPosition } from "./util/scale/RechartsScale";
 export type {
   ActiveDotProps,
+  ActiveDotType,
+  ActiveShape,
+  AxisDomain,
   AxisDomainItem,
+  AxisDomainTypeInput,
   AxisInterval,
+  BaseValue,
   CartesianLayout,
   CartesianTickItem,
   Coordinate,
   DataKey,
   DotItemDotProps,
+  DotType,
   HTMLMousePointer,
   HTMLTouchPointer,
   LayoutType,
@@ -288,7 +336,10 @@ export type {
   RelativePointer,
   SVGMousePointer,
   SVGTouchPointer,
+  StackOffsetType,
   SymbolType,
   TickItem,
+  TickProp,
   TouchPointer,
+  ViewBox,
 } from "./util/types";

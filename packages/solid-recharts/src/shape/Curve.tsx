@@ -19,6 +19,8 @@
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { Show, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { useShapeFill } from "../fill/fillDefinitions";
 import {
   area as shapeArea,
   type Area as D3AreaCurve,
@@ -147,9 +149,6 @@ export const getPath = ({
   connectNulls = defaultCurveProps.connectNulls,
 }: GetPathProps): string | null => {
   const curveFactory = getCurveFactory(type, layout);
-  const formatPoints: ReadonlyArray<NullableCoordinate> = connectNulls
-    ? points.filter(defined)
-    : points;
 
   // When dealing with an area chart (where `baseLine` is an array),
   // we need to pair points with their corresponding `baseLine` points first.
@@ -201,6 +200,9 @@ export const getPath = ({
     return nullableLineFunction(finalPoints);
   }
 
+  const formatPoints: ReadonlyArray<NullableCoordinate> = connectNulls
+    ? points.filter(defined)
+    : points;
   let lineFunction: D3LineCurve<Coordinate> | D3AreaCurve<Coordinate>;
   if (layout === "vertical" && isNumber(baseLine)) {
     lineFunction = shapeArea<Coordinate>().y(getY).x1(getX).x0(baseLine);
@@ -223,6 +225,15 @@ export const getPath = ({
 // ---------------------------------------------------------------------------
 
 interface CurveOwnProps {
+  /**
+   * The fill of the curve. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * Set the `color` of the fill object: there is no theme color to fall back to.
+   *
+   * @since 3.11
+   * @example <Curve fill={{ color: "blue", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
   class?: string;
   /**
    * The interpolation type of curve. Allows custom interpolation function.
@@ -267,7 +278,10 @@ interface CurveOwnProps {
   strokeDasharray?: string | number;
 }
 
-export type CurveProps = Omit<CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>, "class"> &
+export type CurveProps = Omit<
+  CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
+  "class" | "fill"
+> &
   CurveOwnProps;
 
 // ---------------------------------------------------------------------------
@@ -313,7 +327,11 @@ export const Curve = (props: CurveProps): JSX.Element => {
     "path",
     "pathRef",
   );
-  const others = (): Record<string, unknown> => ({ ...rest });
+  const fill = useShapeFill(() => props.fill);
+  const others = (): Record<string, unknown> => ({ ...rest, fill: fill.paint() });
+  // Handlers get the `fill` that the curve paints with, never a fill object.
+  const handlerProps = (): object =>
+    typeof props.fill === "object" ? { ...props, fill: fill.paint() } : props;
 
   // recharts Curve spreads `svgPropertiesNoEvents(props)` for attributes and
   // `adaptEventHandlers(props)` for events — the latter rewraps each handler to be
@@ -321,14 +339,17 @@ export const Curve = (props: CurveProps): JSX.Element => {
   // from `others()` (the manual omit), events from the FULL props so handlers
   // receive the complete curve props as recharts does (Line.spec relies on this).
   return (
-    <Show when={hasPoints() || hasPath()}>
-      <path
-        {...svgPropertiesNoEvents(others())}
-        {...(adaptEventHandlers(props) ?? {})}
-        class={["recharts-curve", props.class]}
-        d={dAttr()}
-        ref={props.pathRef}
-      />
-    </Show>
+    <>
+      {fill.renderDefinition()}
+      <Show when={hasPoints() || hasPath()}>
+        <path
+          {...svgPropertiesNoEvents(others())}
+          {...(adaptEventHandlers(handlerProps()) ?? {})}
+          class={["recharts-curve", props.class]}
+          d={dAttr()}
+          ref={props.pathRef}
+        />
+      </Show>
+    </>
   );
 };

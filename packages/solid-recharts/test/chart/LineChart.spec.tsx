@@ -26,7 +26,7 @@ import { describe, expect, it, test, vi } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { render, fireEvent } from "@solidjs/testing-library";
 import { Brush, CartesianGrid, Legend, Line, LineChart, Tooltip, XAxis, YAxis } from "../../src";
-import type { CurveType } from "../../src/shape/Curve";
+import type { CurveType, DataKey } from "../../src";
 import type { LabelContentType } from "../../src/component/Label";
 import { PageData, pageData, generateMockData } from "../_data";
 import { assertNotNull } from "../helper/assertNotNull";
@@ -399,9 +399,9 @@ describe("<LineChart />", () => {
     labels.forEach((l) => {
       expect(Array.from(l.getAttributeNames()).sort()).toEqual([
         "class",
-        "fill",
         "height",
         "offset",
+        "style",
         "text-anchor",
         "width",
         "x",
@@ -410,7 +410,8 @@ describe("<LineChart />", () => {
       expect(l).toHaveAttribute("offset", "5");
       expect(l).toHaveAttribute("class", "recharts-text recharts-label");
       expect(l).toHaveAttribute("text-anchor", "middle");
-      expect(l).toHaveAttribute("fill", "#808080");
+      expect(l).not.toHaveAttribute("fill", "#808080");
+      expect(l).toHaveStyle({ fill: "#808080" });
     });
 
     expect(labels[0]).toHaveAttribute("x", "20");
@@ -923,4 +924,42 @@ describe("<LineChart /> with dataKey as a function", () => {
     flush();
     expectLines(container, [{ d: "M5,5L150,101.667L295,198.333" }]);
   });
+});
+
+describe("<LineChart /> with repeated categories and allowDuplicatedCategory=false", () => {
+  type MyDataType = {
+    name: string;
+    category: { name: string };
+    0: string;
+    value: number;
+  };
+  const data: ReadonlyArray<MyDataType> = ["A", "B", "A"].map((name, index) => ({
+    name,
+    category: { name },
+    0: name,
+    value: index + 1,
+  }));
+
+  const accessors: ReadonlyArray<[string, DataKey<MyDataType, string>]> = [
+    ["a flat key", "name"],
+    // @ts-expect-error the dot syntax of lodash is not typed well
+    ["a nested key", "category.name"],
+    ["a function", (entry) => entry.category.name],
+    ["the numeric key 0", 0],
+  ];
+
+  test.each(accessors)(
+    "places every point on its category tick when XAxis dataKey is %s",
+    (_, dataKey) => {
+      const { container } = render(() => (
+        <LineChart width={500} height={300} data={data}>
+          <XAxis dataKey={dataKey} allowDuplicatedCategory={false} />
+          <Line dataKey="value" isAnimationActive={false} />
+        </LineChart>
+      ));
+
+      const dots = Array.from(container.querySelectorAll(".recharts-line-dot"));
+      expect(dots.map((dot) => dot.getAttribute("cx"))).toEqual(["5", "495", "5"]);
+    },
+  );
 });

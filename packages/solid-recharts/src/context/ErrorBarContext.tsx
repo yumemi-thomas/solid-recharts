@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/context/ErrorBarContext.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/context/ErrorBarContext.tsx.
 //
 // The graphical item provides its data + a point formatter + axis ids via this
 // context; ErrorBar consumes it to draw whiskers, and ReportErrorBarSettings
@@ -23,6 +23,11 @@ export interface ErrorBarContextValue {
   yAxisId: AxisId;
   dataPointFormatter: ErrorBarDataPointFormatter;
   errorBarOffset: number;
+  /**
+   * The clip path of the parent graphical item, or undefined if the item is not clipped.
+   * ErrorBar renders in its own zIndex layer so it does not inherit the clip path from the item's DOM.
+   */
+  clipPath: string | undefined;
 }
 
 const initialContextState: ErrorBarContextValue = {
@@ -31,6 +36,7 @@ const initialContextState: ErrorBarContextValue = {
   yAxisId: 0,
   dataPointFormatter: () => ({ x: 0, y: 0, value: 0 }),
   errorBarOffset: 0,
+  clipPath: undefined,
 };
 
 const ErrorBarContext = createContext<Accessor<ErrorBarContextValue>>(() => initialContextState);
@@ -44,6 +50,7 @@ export function SetErrorBarContext(
     yAxisId: props.yAxisId,
     dataPointFormatter: props.dataPointFormatter,
     errorBarOffset: props.errorBarOffset,
+    clipPath: props.clipPath,
   });
   return <ErrorBarContext value={value}>{props.children}</ErrorBarContext>;
 }

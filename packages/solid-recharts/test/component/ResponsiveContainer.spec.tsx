@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
 import { ResponsiveContainer, useResponsiveContainerContext } from "../../src";
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
+import { mockHTMLElementProperty } from "../helper/mockHTMLElementProperty";
 import { assertNotNull } from "../helper/assertNotNull";
 
 /*
- * Ported from recharts 3.8.1 test/component/ResponsiveContainer.spec.tsx.
+ * Ported from recharts 3.11.3 test/component/ResponsiveContainer.spec.tsx.
  * Solid adaptations: className -> class, ref prop instead of forwardRef, and
  * React rerender -> signal update.
  */
@@ -26,7 +27,16 @@ describe("<ResponsiveContainer />", () => {
     resizeObserverMock = vi.fn(function ResizeObserverMock(
       callback: (arg: ResizeObserverEntry[]) => void,
     ) {
-      notifyResizeObserverChange = callback;
+      notifyResizeObserverChange = (entries) => {
+        // ResponsiveContainer reads its size from the DOM, not from the entry, so resize the DOM first
+        const contentRect = entries[0]?.contentRect;
+        if (contentRect != null) {
+          mockHTMLElementProperty("clientWidth", contentRect.width);
+          mockHTMLElementProperty("clientHeight", contentRect.height);
+        }
+        callback(entries);
+        flush();
+      };
 
       return {
         observe: vi.fn(),
@@ -390,6 +400,26 @@ describe("<ResponsiveContainer />", () => {
     ));
     expect(container.querySelector(".recharts-responsive-container")).not.toBeInTheDocument();
     expect(screen.getByTestId("inside")).toHaveStyle({ width: "100px", height: "100px" });
+  });
+
+  it("should exclude padding and border from the first measurement", () => {
+    // The border box: a 400x200 content box with 15px of padding and 5px of border on every side
+    mockGetBoundingClientRect({ width: 440, height: 240 });
+    // The client size excludes the border
+    mockHTMLElementProperty("clientWidth", 430);
+    mockHTMLElementProperty("clientHeight", 230);
+
+    render(() => (
+      <ResponsiveContainer
+        width="100%"
+        height="100%"
+        style={{ padding: "15px", border: "5px solid black" }}
+      >
+        <DimensionSpy />
+      </ResponsiveContainer>
+    ));
+
+    expect(screen.getByTestId("inside")).toHaveStyle({ width: "400px", height: "200px" });
   });
 
   it("should not warn on initial render before dimensions are measured", () => {

@@ -8,12 +8,12 @@
 // DEVIATION: `selectAllPolarAppliedNumericalValues` (an exported-but-internally-
 // unused helper returning the applied-value+errorDomain array) is omitted — the
 // numerical domain calls `combineDomainOfAllAppliedNumericalValuesIncludingErrorValues`
-// directly, so the helper is dead weight. Polar charts have no error bars.
+// directly, so the helper is dead weight.
 import { RechartsRootState } from "../store";
 import { AxisId } from "../cartesianAxisSlice";
 import { PolarGraphicalItemSettings } from "../graphicalItemsSlice";
 import { AppliedChartData, ChartData } from "../chartDataSlice";
-import { CategoricalDomain, NumberDomain } from "../../util/types";
+import { CategoricalDomain, NumberDomain, StackOffsetType } from "../../util/types";
 import { selectChartLayout } from "../../context/chartLayoutContext";
 import {
   selectChartDataAndAlwaysIgnoreIndexes,
@@ -35,6 +35,7 @@ import {
   combineNiceTicks,
   combineNumericalDomain,
   combineStackGroups,
+  combineStackOffsetTypeOfAxis,
   itemAxisPredicate,
   selectAllErrorBarSettings,
   selectBaseAxis,
@@ -44,7 +45,7 @@ import {
   selectRenderableAxisSettings,
   selectTooltipAxis,
 } from "./axisSelectors";
-import { isStacked } from "../types/StackedGraphicalItem";
+import { isStackedGraphicalItem } from "../types/StackedGraphicalItem";
 import { combineDisplayedStackedData } from "./combiners/combineDisplayedStackedData";
 import type { AllStackGroups } from "../../util/stacks/stackTypes";
 
@@ -96,6 +97,8 @@ export const selectPolarAppliedValues = (
     selectPolarDisplayedData(state, axisType, axisId),
     selectBaseAxis(state, axisType, axisId),
     selectPolarItemsSettings(state, axisType, axisId),
+    selectChartLayout(state),
+    pickAxisType(state, axisType),
   );
 
 const selectDomainOfAllPolarAppliedNumericalValues = (
@@ -110,6 +113,7 @@ const selectDomainOfAllPolarAppliedNumericalValues = (
     selectAllErrorBarSettings(state),
     pickAxisType(state, axisType),
     selectChartDataSliceIgnoringIndexes(state),
+    selectChartLayout(state),
   );
 
 const selectPolarNumericalDomain = (
@@ -128,6 +132,7 @@ const selectPolarNumericalDomain = (
       selectChartDataWithIndexes(state),
       axisType,
       selectDomainFromUserPreference(state, axisType, axisId),
+      selectAllErrorBarSettings(state),
     ),
     selectDomainOfAllPolarAppliedNumericalValues(state, axisType, axisId),
     // Reference elements are unsupported in polar charts.
@@ -136,17 +141,18 @@ const selectPolarNumericalDomain = (
     pickAxisType(state, axisType),
   );
 
-// Stacked RadialBars sharing this polar axis → displayed stacked data → d3 stack
-// groups (reference selectStackedRadialBars/selectStackGroups, shared by the
-// numeric-domain selector above and selectRadialBarSectors).
+/**
+ * Stack groups are groups of polar graphical items that stack on each other.
+ * Graphical items without a stack ID are not present in the stack groups.
+ */
 export const selectPolarStackGroups = (
   state: RechartsRootState,
   axisType: PolarAxisType,
   axisId: AxisId,
 ): AllStackGroups | undefined => {
-  const stackedItems = selectPolarItemsSettings(state, axisType, axisId)
-    .filter((item) => item.type === "radialBar")
-    .filter(isStacked);
+  const stackedItems = selectPolarItemsSettings(state, axisType, axisId).filter(
+    isStackedGraphicalItem,
+  );
   if (stackedItems.length === 0) {
     return undefined;
   }
@@ -162,6 +168,17 @@ export const selectPolarStackGroups = (
   );
 };
 
+const selectPolarStackOffsetTypeOfAxis = (
+  state: RechartsRootState,
+  axisType: PolarAxisType,
+  polarAxisId: AxisId,
+): StackOffsetType =>
+  combineStackOffsetTypeOfAxis(
+    selectStackOffsetType(state),
+    selectUnfilteredPolarItems(state),
+    selectAxisPredicate(state, axisType, polarAxisId),
+  );
+
 export const selectPolarAxisDomain = (
   state: RechartsRootState,
   axisType: PolarAxisType,
@@ -172,7 +189,7 @@ export const selectPolarAxisDomain = (
     selectChartLayout(state),
     selectPolarDisplayedData(state, axisType, polarAxisId),
     selectPolarAppliedValues(state, axisType, polarAxisId),
-    selectStackOffsetType(state),
+    selectPolarStackOffsetTypeOfAxis(state, axisType, polarAxisId),
     pickAxisType(state, axisType),
     selectPolarNumericalDomain(state, axisType, polarAxisId),
   );

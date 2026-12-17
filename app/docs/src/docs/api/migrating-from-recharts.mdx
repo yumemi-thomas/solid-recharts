@@ -63,6 +63,21 @@ return, not in early returns.
 <Bar dataKey="uv" shape={(props) => <Rectangle {...props} radius={[6, 6, 0, 0]} />} />
 ```
 
+## Styling chart text with CSS
+
+Since recharts 3.11, two things changed for stylesheets that color chart text:
+
+- Axis tick labels live in their own group: select `.recharts-cartesian-axis-tick-label text` instead of
+  `.recharts-cartesian-axis-tick text`.
+- Text carries its color as an inline style, so a stylesheet rule needs `!important` (with Tailwind:
+  `fill-foreground!`). The `fill` prop and a [theme](/docs/theming) work without it.
+
+```css
+.recharts-cartesian-axis-tick-label text {
+  fill: var(--muted) !important;
+}
+```
+
 ## Not ported
 
 - `Customized` component (use a plain child component instead)

@@ -20,7 +20,7 @@
 //     synchronously in the CSSTransitionAnimation constructor. So the transition key and
 //     the `onStart`-set `from` value appear one cadence earlier than the reference. The
 //     load-bearing contracts (fresh `from`, settled `to`, gating) are asserted.
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { render, fireEvent } from "@solidjs/testing-library";
 import { CSSTransitionAnimate } from "../../src/animation/CSSTransitionAnimate";
@@ -37,6 +37,13 @@ describe("CSSTransitionAnimate timing", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.useFakeTimers({
+      toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+    });
   });
 
   describe("with animation steps as strings", () => {

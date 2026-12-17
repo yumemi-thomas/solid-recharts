@@ -212,7 +212,7 @@ describe("XAxis barSize", () => {
       },
     ]);
 
-    expect(barBandSizeSpy).toHaveBeenLastCalledWith(0);
+    expect(barBandSizeSpy).toHaveBeenLastCalledWith(184);
 
     expect(barPositionsSpy).toHaveBeenLastCalledWith([
       {

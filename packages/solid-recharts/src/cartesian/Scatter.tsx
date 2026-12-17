@@ -1,16 +1,8 @@
-// Ported from recharts 3.8.1 src/cartesian/Scatter.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/Scatter.tsx.
 //
-// MINIMAL PORT — a point cloud: one <Symbols> per data point at (cx, cy), sized
-// from the (optional) Z axis. Deferred (documented): element-form shape and
-// mirroring into the Brush panorama. zIndex relayering IS wired: the whole
-// `.recharts-scatter` Layer is wrapped in <ZIndexLayer> (default
-// DefaultZIndexes.scatter = 600). (Animation, Cells —
-// per-point fill/stroke/class via <Cell> children — the function-form custom
-// `shape` render prop, ErrorBar, labels, clip, and ScatterLine (the connecting
-// joint/fitting line) are wired.) Solid deviations:
-// resolveDefaultProps→merge; effect-dispatch registration → createEffect/onCleanup;
-// the `@ts-expect-error`-laden value plumbing is replaced with typed coercion.
-import { createMemo, For, merge, Show } from "solid-js";
+// Solid deviations: a custom `shape`, `activeShape` or `line` is a render function, not an element;
+// children (<ErrorBar>, <LabelList>) mount once outside of the points, see the end of the file.
+import { createMemo, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useIsPanorama } from "../context/PanoramaContext";
@@ -18,6 +10,7 @@ import { useUniqueId } from "../util/useUniqueId";
 import { useCartesianChartLayout } from "../context/chartLayoutContext";
 import {
   AnimatedItems,
+  type AnimatedItemsFrame,
   type AnimationInterpolateFn,
   useAnimationCallbacks,
 } from "../animation/AnimatedItems";
@@ -25,18 +18,53 @@ import { matchAppend, type AnimationMatchByProp } from "../animation/matchBy";
 import type { MutableRef } from "../animation/useAnimationStartSnapshot";
 import type { EasingInput } from "../animation/easing";
 import { Layer } from "../container/Layer";
-import { Symbols } from "../shape/Symbols";
+import { type InnerSymbolsProp, Symbols } from "../shape/Symbols";
 import { Curve, type CurveProps, type CurveType } from "../shape/Curve";
-import { svgPropertiesNoEventsFromUnknown } from "../util/svgPropertiesNoEvents";
+import {
+  type CamelSvgProps,
+  pickSvgPropertiesKeepCase,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+} from "../util/svgPropertiesNoEvents";
+import { adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME } from "../util/Constants";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { useCells } from "../util/useCells";
+import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
+import type { RechartsFill } from "../fill/RechartsFill";
+import {
+  EntryFillDefinitions,
+  FillObjectDefinition,
+  getEntryFillId,
+  getFillUrl,
+  getSeriesFillId,
+  hasEntryFillObjects,
+  readEntryFill,
+  splitFill,
+  withEntryFillColor,
+} from "../fill/fillDefinitions";
+import type { ColorStyles2D } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import { getActiveStyleOverrides, useThemedActiveStyles } from "../theme/activeStyles";
+import {
+  useGraphicalItemIdentity,
+  useGraphicalItemThemeFill,
+} from "../theme/useGraphicalItemIdentity";
+import {
+  type DataLabelColors,
+  DataLabelColorsContextProvider,
+  DataLabelThemeContextProvider,
+  useSeriesLabelThemeResolver,
+} from "../theme/labelTheme";
 import { GraphicalItemClipPath, useNeedsClip } from "./GraphicalItemClipPath";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
-import { type CellProps, collectCells } from "../component/Cell";
+import type { CellProps } from "../component/Cell";
 import {
   type CartesianLabelListEntry,
   CartesianLabelListContextProvider,
   type ImplicitLabelListType,
   LabelListFromLabelProp,
+  SetLabelListClipArea,
 } from "../component/LabelList";
 import { selectScatterPoints } from "../state/selectors/scatterSelectors";
 import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
@@ -60,6 +88,14 @@ import {
   useMouseLeaveItemDispatch,
 } from "../context/tooltipContext";
 import { AxisId } from "../state/cartesianAxisSlice";
+import { getDataKeyOnAxis } from "../state/selectors/effectiveDataKeySelectors";
+import {
+  getEntryShapeColors,
+  getEntryStyleOverrides,
+  hasOwnColors,
+  type UnthemedColors,
+  useUnthemedColors,
+} from "../theme/dataEntryStyles";
 import { ChartData } from "../state/chartDataSlice";
 import {
   AnimationDuration,
@@ -67,6 +103,7 @@ import {
   Coordinate,
   DataKey,
   ActiveShape,
+  LayoutType,
   LegendType,
   NullableCoordinate,
   type ShapeAnimationProps,
@@ -76,7 +113,7 @@ import {
   TrapezoidViewBox,
 } from "../util/types";
 import { getCateCoordinateOfLine, getTooltipNameProp, getValueByDataKey } from "../util/ChartUtils";
-import { getLinearRegression, interpolate, isNullish, isNumOrStr } from "../util/DataUtils";
+import { getLinearRegression, interpolate, isNan, isNullish, isNumOrStr } from "../util/DataUtils";
 import { BaseAxisWithScale, implicitZAxis, ZAxisWithScale } from "../state/selectors/axisSelectors";
 import type { Formatter, ValueType } from "../component/DefaultTooltipContent";
 import { registerInStore } from "../state/registerInStore";
@@ -88,48 +125,88 @@ export interface ScatterPointNode {
   z?: number | string;
 }
 
+/**
+ * The point also carries the other properties of its data entry, except for `id`.
+ *
+ * The coordinates are nullable because the value can be out of the domain. The default symbols
+ * do not render such points, custom shapes receive them.
+ */
 export interface ScatterPointItem {
+  /** The x coordinate of the point center in pixels. */
   cx: number | undefined;
+  /** The y coordinate of the point center in pixels. */
   cy: number | undefined;
+  /** The x coordinate (in pixels) of the top-left corner of the rectangle that wraps the point. */
   x: number | undefined;
+  /** The y coordinate (in pixels) of the top-left corner of the rectangle that wraps the point. */
   y: number | undefined;
+  /**
+   * ScatterPointItem size is an abstract number that is used to calculate the radius of the point.
+   * It's not the radius itself, but rather a value that is used to calculate the radius.
+   * Interacts with the zAxis range.
+   */
   size: number;
+  /** Width of the point in pixels. */
   width: number;
+  /** Height of the point in pixels. */
   height: number;
   node: ScatterPointNode;
   payload?: unknown;
   tooltipPayload?: TooltipPayload;
   tooltipPosition: Coordinate;
-  /** Fill read implicitly from the data row's `fill` property (recharts spreads `...entry`). */
-  fill?: string | undefined;
-  /** Name read implicitly from the data row's `name` property (recharts spreads `...entry`). */
-  name?: string | number | undefined;
-  /** Per-point presentation overrides from a matching <Cell> child (if any). */
-  cell?: CellProps | undefined;
 }
 
-/**
- * Props the shape/activeShape renderer receives: a point's geometry plus the
- * presentation/active flags. Solid-idiomatic `class` (recharts' React prop is
- * `className`).
- */
-export type ScatterShapeProps = ScatterPointItem & {
-  isActive?: boolean;
-  index?: number;
-  type?: SymbolType;
-  sizeType?: "area";
-  class?: string;
-  fillOpacity?: number | string;
-  stroke?: string;
-};
+/** The props that a custom `shape` or `activeShape` receives. */
+export type ScatterShapeProps = ScatterPointItem &
+  ShapeAnimationProps & {
+    isActive: boolean;
+    index: number;
+    fill?: string;
+    fillOpacity?: number | string;
+    stroke?: string;
+    [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: string;
+  };
+
+type ScatterSymbolShapeProps = ScatterShapeProps & InnerSymbolsProp;
+
+export type ScatterCustomizedShape =
+  | ActiveShape<ScatterSymbolShapeProps, SVGPathElement>
+  | SymbolType;
 
 export type ScatterMouseEvent = MouseEnterLeaveEvent<ScatterPointItem>;
+
+/** Handlers of any other pointer event of a point, called with the point and its index. */
+type ScatterPointerEvent = (
+  data: ScatterPointItem,
+  index: number,
+  event: MouseEvent | TouchEvent,
+) => void;
 
 const coerceNode = (value: unknown): number | string | undefined =>
   isNumOrStr(value) ? value : undefined;
 
 const tooltipValue = (value: unknown): ValueType | undefined =>
   isNumOrStr(value) ? value : undefined;
+
+/** The color a point is rendered with, so that the Tooltip shows the same color as the symbol. */
+export function getScatterEntryColor(
+  entry: unknown,
+  seriesFill: string | undefined,
+  seriesStroke: string | undefined,
+  unthemedColors: UnthemedColors | undefined,
+): string | undefined {
+  // When the entry defines its own colors, the theme is suppressed for that entry at render time,
+  // and the explicit Scatter props fill in the rest (see getEntryStyleOverrides).
+  const series =
+    unthemedColors != null && hasOwnColors(entry)
+      ? unthemedColors
+      : { fill: seriesFill, stroke: seriesStroke };
+  const rawFill = getValueByDataKey(entry, "fill");
+  const fill = typeof rawFill === "string" ? rawFill : undefined;
+  const rawStroke = getValueByDataKey(entry, "stroke");
+  const stroke = typeof rawStroke === "string" ? rawStroke : undefined;
+  return fill ?? series.fill ?? stroke ?? series.stroke;
+}
 
 export function computeScatterPoints({
   displayedData,
@@ -140,6 +217,10 @@ export function computeScatterPoints({
   xAxisTicks,
   yAxisTicks,
   cells,
+  layout,
+  seriesFill,
+  seriesStroke,
+  unthemedColors,
 }: {
   displayedData: ReadonlyArray<unknown>;
   xAxis: BaseAxisWithScale;
@@ -150,9 +231,16 @@ export function computeScatterPoints({
   yAxisTicks: ReadonlyArray<TickItem> | undefined;
   /** Per-point <Cell> presentation props, indexed by displayed-data position. */
   cells?: ReadonlyArray<CellProps> | undefined;
+  layout: LayoutType | undefined;
+  seriesFill: string | undefined;
+  seriesStroke: string | undefined;
+  unthemedColors: UnthemedColors | undefined;
 }): ReadonlyArray<ScatterPointItem> {
-  const xAxisDataKey = isNullish(xAxis.dataKey) ? scatterSettings.dataKey : xAxis.dataKey;
-  const yAxisDataKey = isNullish(yAxis.dataKey) ? scatterSettings.dataKey : yAxis.dataKey;
+  // Scatter reads from two axes so it has two dataKeys.
+  // On the value axis, the Scatter dataKey wins and the axis is the fallback - same as all other
+  // graphical items. On the other axis, the axis dataKey wins.
+  const xAxisDataKey = getDataKeyOnAxis(scatterSettings.dataKey, xAxis.dataKey, layout, "xAxis");
+  const yAxisDataKey = getDataKeyOnAxis(scatterSettings.dataKey, yAxis.dataKey, layout, "yAxis");
   const zAxisDataKey = zAxis && zAxis.dataKey;
   const defaultRangeZ = zAxis ? zAxis.range : implicitZAxis.range;
   const defaultZ = defaultRangeZ && defaultRangeZ[0];
@@ -162,41 +250,45 @@ export function computeScatterPoints({
   return displayedData.map((entry: unknown, index): ScatterPointItem => {
     const x: unknown = getValueByDataKey(entry, xAxisDataKey);
     const y: unknown = getValueByDataKey(entry, yAxisDataKey);
-    const z: unknown = (!isNullish(zAxisDataKey) && getValueByDataKey(entry, zAxisDataKey)) || "-";
+    const rawZ: unknown = getValueByDataKey(entry, zAxisDataKey);
+    const z: unknown = isNullish(rawZ) || isNan(rawZ) ? "-" : rawZ;
+    const pointColor = getScatterEntryColor(entry, seriesFill, seriesStroke, unthemedColors);
 
     const tooltipPayload: Array<TooltipPayloadEntry> = [
       {
-        name: isNullish(xAxis.dataKey)
-          ? scatterSettings.name
-          : (xAxis.name ?? String(xAxis.dataKey)),
+        name: isNullish(xAxis.dataKey) ? scatterSettings.name : xAxis.name || String(xAxisDataKey),
         unit: xAxis.unit ?? "",
         value: tooltipValue(x),
         payload: entry,
         dataKey: xAxisDataKey,
         type: scatterSettings.tooltipType,
         graphicalItemId: scatterSettings.id,
+        color: pointColor,
+        fill: pointColor,
       },
       {
-        name: isNullish(yAxis.dataKey)
-          ? scatterSettings.name
-          : (yAxis.name ?? String(yAxis.dataKey)),
+        name: isNullish(yAxis.dataKey) ? scatterSettings.name : yAxis.name || String(yAxisDataKey),
         unit: yAxis.unit ?? "",
         value: tooltipValue(y),
         payload: entry,
         dataKey: yAxisDataKey,
         type: scatterSettings.tooltipType,
         graphicalItemId: scatterSettings.id,
+        color: pointColor,
+        fill: pointColor,
       },
     ];
     if (z !== "-" && zAxis != null) {
       tooltipPayload.push({
-        name: zAxis.name ?? (typeof zAxis.dataKey === "string" ? zAxis.dataKey : undefined),
+        name: zAxis.name || (typeof zAxis.dataKey === "string" ? zAxis.dataKey : undefined),
         unit: zAxis.unit ?? "",
         value: tooltipValue(z),
         payload: entry,
         dataKey: zAxisDataKey,
         type: scatterSettings.tooltipType,
         graphicalItemId: scatterSettings.id,
+        color: pointColor,
+        fill: pointColor,
       });
     }
 
@@ -219,7 +311,12 @@ export function computeScatterPoints({
     const size = z !== "-" && zAxis != null ? (zAxis.scale.map(z) ?? defaultZ) : defaultZ;
     const radius = size == null ? 0 : Math.sqrt(Math.max(size, 0) / Math.PI);
 
-    return {
+    // An `id` in the data would be repeated on the rendered elements. It stays available in `payload`.
+    const entryWithoutId: Record<string, unknown> =
+      typeof entry === "object" && entry !== null ? { ...entry } : {};
+    delete entryWithoutId.id;
+    const point: ScatterPointItem = {
+      ...entryWithoutId,
       cx: cx ?? undefined,
       cy: cy ?? undefined,
       x: cx == null ? undefined : cx - radius,
@@ -231,26 +328,13 @@ export function computeScatterPoints({
       tooltipPayload,
       tooltipPosition: { x: cx ?? 0, y: cy ?? 0 },
       payload: entry,
-      // recharts spreads `...entry` into the point, so a data row's `fill` rides
-      // through and the symbol picks it up below.
-      fill: ((): string | undefined => {
-        const f = getValueByDataKey(entry, "fill");
-        return typeof f === "string" ? f : undefined;
-      })(),
-      name: ((): string | number | undefined => {
-        const n = getValueByDataKey(entry, "name");
-        return typeof n === "string" || typeof n === "number" ? n : undefined;
-      })(),
-      cell: cells?.[index],
+      ...cells?.[index],
     };
+    return withEntryFillColor(point, entry);
   });
 }
 
-// Default per-frame interpolation for Scatter points (the `animationInterpolateFn`
-// the new AnimatedItems engine drives). Mirrors recharts 3.9
-// `defaultScatterAnimateItems`: matched points tween cx/cy/size between prev/next;
-// added points grow their size from 0; removed points are dropped immediately
-// (no exit animation). At t=1 every non-removed point lands on its final geometry.
+// Matched points tween, added points grow their size from 0, removed points are dropped immediately.
 const defaultScatterAnimateItems: AnimationInterpolateFn<ScatterPointItem, CartesianLayout> = (
   items,
   t,
@@ -276,34 +360,72 @@ const defaultScatterAnimateItems: AnimationInterpolateFn<ScatterPointItem, Carte
   });
 };
 
-export interface ScatterProps {
+interface ScatterOwnProps {
   xAxisId?: AxisId;
   yAxisId?: AxisId;
   zAxisId?: AxisId;
   dataKey?: DataKey<unknown>;
   data?: ChartData;
   name?: string | number;
-  fill?: string;
+  /**
+   * The fill of the points. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient.
+   *
+   * With a fill object, Recharts renders the definition with a unique ID, in the chart and in the Legend icon.
+   * Tooltip and labels use the solid `color` of the fill object.
+   * If the fill object has no `color`, the points keep the theme colors and the definition gets the theme color.
+   * Data entries with their own `fill` keep it.
+   *
+   * @example <Scatter fill={{ definition: linearGradient(gradients.fadeDown) }} />
+   */
+  fill?: string | RechartsFill;
   fillOpacity?: number | string;
   stroke?: string;
   strokeWidth?: number | string;
-  line?: boolean | CurveProps | ((points: ReadonlyArray<ScatterPointItem>) => JSX.Element);
+  strokeOpacity?: number | string;
+  strokeDasharray?: number | string;
+  /**
+   * Renders line connecting individual points.
+   * Options:
+   * - `false`: no line is drawn.
+   * - `true`: a default line is drawn.
+   * - `function`: the function will be called with the props of the line to render a customized line.
+   * - `object`: the option is the props of Curve element.
+   *
+   * Also see the `lineType` prop which controls how is this line calculated.
+   *
+   * @defaultValue false
+   * @example <Scatter line={{ strokeDasharray: "5 5" }} />
+   */
+  line?: boolean | CurveProps | ((props: CurveProps) => JSX.Element);
   /** How the connecting line is computed: through every point ("joint") or a linear regression ("fitting"). */
   lineType?: "fitting" | "joint";
   /** Curve interpolation for the joint line. Has no effect for lineType="fitting". */
   lineJointType?: CurveType;
   /**
-   * Built-in symbol type ("circle", "cross", …) OR a custom shape render prop
-   * (function form): called per point with its computed geometry + payload, its
-   * return replaces the default <Symbols>. During animations the per-point item
-   * is widened with `ShapeAnimationProps` (`animationElapsedTime`, `isAnimating`,
-   * `isEntrance`) so the custom shape can react to animation state (v3.9).
-   * (recharts also accepts an element — element form is N/A by design — no
-   * cloneElement.)
+   * Determines the shape of individual data points.
+   * - Can be one of the predefined shapes as a string, which will be passed to {@link Symbols} component.
+   * - If set a function, the function will be called to render customized shape.
+   * - During animations, the function shape also receives `animationElapsedTime`, `isAnimating`, and `isEntrance`.
+   *
+   * @defaultValue circle
    */
-  shape?: SymbolType | ((item: ScatterPointItem & ShapeAnimationProps) => JSX.Element);
-  /** Highlighted shape for the active (hovered) point — object/function/boolean forms. */
-  activeShape?: ActiveShape<ScatterShapeProps, SVGElement>;
+  shape?: ScatterCustomizedShape;
+  /**
+   * This component is rendered when this graphical item is activated
+   * (could be by mouse hover, touch, keyboard, programmatically).
+   *
+   * @example <Scatter activeShape={{ fill: "red" }} />
+   */
+  activeShape?: ScatterCustomizedShape;
+  /**
+   * The type of icon in legend.
+   * If set to 'none', no legend item will be rendered.
+   *
+   * By default, the legend icon shows the same predefined symbol as the data points, if they use one.
+   *
+   * @defaultValue 'circle'
+   */
   legendType?: LegendType;
   tooltipType?: TooltipType;
   /** Formats this Scatter's tooltip value; takes precedence over the Tooltip-level `formatter`. */
@@ -327,10 +449,27 @@ export interface ScatterProps {
   onMouseEnter?: ScatterMouseEvent;
   onMouseLeave?: ScatterMouseEvent;
   onClick?: ScatterMouseEvent;
+  onMouseMove?: ScatterPointerEvent;
+  onMouseDown?: ScatterPointerEvent;
+  onMouseUp?: ScatterPointerEvent;
+  onMouseOver?: ScatterPointerEvent;
+  onMouseOut?: ScatterPointerEvent;
+  onTouchMove?: ScatterPointerEvent;
+  onTouchEnd?: ScatterPointerEvent;
   /** Per-point labels (via LabelList). @defaultValue false */
   label?: ImplicitLabelListType;
   /** <Cell> children supplying per-point fill/class overrides. */
   children?: JSX.Element;
+}
+
+export interface ScatterProps
+  extends
+    Omit<
+      CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
+      keyof ScatterOwnProps | "ref" | "style" | `on${string}`
+    >,
+    ScatterOwnProps {
+  style?: JSX.CSSProperties;
 }
 
 export const scatterDefaultProps = {
@@ -353,9 +492,6 @@ export const scatterDefaultProps = {
   zIndex: DefaultZIndexes.scatter,
 } as const satisfies Partial<ScatterProps>;
 
-// Ported from recharts Scatter `errorBarDataPointFormatter`: maps a computed
-// scatter point + the ErrorBar's dataKey/direction to the {x, y, value, errorVal}
-// the ErrorBar needs to draw and to extend the axis domain.
 const scatterErrorBarFormatter: ErrorBarDataPointFormatter = (
   entry: unknown,
   dataKey: DataKey<unknown>,
@@ -364,47 +500,182 @@ const scatterErrorBarFormatter: ErrorBarDataPointFormatter = (
   const cx = getValueByDataKey(entry, "cx");
   const cy = getValueByDataKey(entry, "cy");
   const node = getValueByDataKey(entry, "node");
-  const nodeValue = getValueByDataKey(node, direction === "x" ? "x" : "y");
-  // recharts' ScatterPointItem spreads the original row (`...entry`), so it reads
-  // the error dataKey straight off the point; our point keeps the row under
-  // `.payload`, so read from there (mirrors Bar's barErrorBarFormatter).
-  const payload = getValueByDataKey(entry, "payload");
-  const errorVal = getValueByDataKey(payload, dataKey);
   return {
     x: typeof cx === "number" ? cx : undefined,
     y: typeof cy === "number" ? cy : undefined,
-    value: Number(nodeValue),
-    errorVal: Array.isArray(errorVal)
-      ? errorVal.filter((v): v is number => typeof v === "number")
-      : typeof errorVal === "number"
-        ? errorVal
-        : undefined,
+    value: Number(getValueByDataKey(node, direction === "x" ? "x" : "y")),
+    errorVal: getValueByDataKey(entry, dataKey),
   };
 };
 
+type ScatterSymbolProps = {
+  option: ScatterCustomizedShape;
+  shapeProps: ScatterShapeProps;
+};
+
+const renderSymbols = (props: ScatterSymbolShapeProps): JSX.Element => <Symbols {...props} />;
+
+function ScatterSymbol(props: ScatterSymbolProps): JSX.Element {
+  const option = (): ActiveShape<ScatterSymbolShapeProps, SVGPathElement> | undefined =>
+    typeof props.option === "string" ? undefined : props.option;
+  const shapeProps = (): ScatterSymbolShapeProps =>
+    typeof props.option === "string"
+      ? { type: props.option, ...props.shapeProps }
+      : props.shapeProps;
+  return (
+    <Shape<ScatterSymbolShapeProps, SVGPathElement>
+      option={option()}
+      DefaultShape={renderSymbols}
+      shapeProps={shapeProps()}
+    />
+  );
+}
+
+function ScatterLine(props: {
+  points: ReadonlyArray<ScatterPointItem>;
+  line: ScatterProps["line"];
+  lineType: ScatterProps["lineType"];
+  lineJointType: CurveType;
+  scatterSvgProps: Record<string, unknown>;
+}): JSX.Element {
+  const linePoints = (): ReadonlyArray<NullableCoordinate> => {
+    const [first, ...rest] = props.points;
+    if (first == null) {
+      return [];
+    }
+    if (props.lineType === "fitting") {
+      const { xmin, xmax, a, b } = getLinearRegression([first, ...rest]);
+      return [
+        { x: xmin, y: a * xmin + b },
+        { x: xmax, y: a * xmax + b },
+      ];
+    }
+    return props.points.map((entry) => ({ x: entry.cx ?? null, y: entry.cy ?? null }));
+  };
+  const lineProps = (): CurveProps => {
+    const { fill } = props.scatterSvgProps;
+    return {
+      ...props.scatterSvgProps,
+      fill: "none",
+      stroke: typeof fill === "string" ? fill : undefined,
+      ...svgPropertiesNoEventsFromUnknownKeepCase(props.line),
+      points: linePoints(),
+    };
+  };
+  const renderLine = (): JSX.Element =>
+    typeof props.line === "function" ? (
+      props.line(lineProps())
+    ) : (
+      <Curve {...lineProps()} type={props.lineJointType} />
+    );
+  return (
+    <Show when={props.line && props.points.length > 0}>
+      <Layer class="recharts-scatter-line">{renderLine()}</Layer>
+    </Show>
+  );
+}
+
+// These are dispatched to the tooltip too, so each point binds them on its own.
+const itemDispatchEvents: ReadonlyArray<string> = ["onMouseEnter", "onMouseLeave", "onClick"];
+
+const themedStyleKeys = [
+  "fill",
+  "stroke",
+  "strokeWidth",
+  "strokeOpacity",
+  "fillOpacity",
+  "strokeDasharray",
+] as const;
+
+/** Leaves out the undefined styles, so that they do not hide the styles of the data entry. */
+function getDefinedStyles(styles: ColorStyles2D): ColorStyles2D {
+  const { fill, stroke, strokeWidth, strokeOpacity, fillOpacity, strokeDasharray } = styles;
+  return {
+    ...(fill !== undefined && { fill }),
+    ...(stroke !== undefined && { stroke }),
+    ...(strokeWidth !== undefined && { strokeWidth }),
+    ...(strokeOpacity !== undefined && { strokeOpacity }),
+    ...(fillOpacity !== undefined && { fillOpacity }),
+    ...(strokeDasharray !== undefined && { strokeDasharray }),
+  };
+}
+
 export const Scatter = (props: ScatterProps): JSX.Element => {
   const store = useAppStore();
-  const merged = merge(scatterDefaultProps, props);
+  // The props as the user wrote them. From here on, `fill` is the base color.
+  const outsideProps = merge(omit(props, "fill"), {
+    get fill(): string | undefined {
+      return splitFill(props.fill).color;
+    },
+  });
+  const effectiveDataKey = useEffectiveDataKey({
+    get dataKey() {
+      return outsideProps.dataKey;
+    },
+    get xAxisId() {
+      return outsideProps.xAxisId ?? scatterDefaultProps.xAxisId;
+    },
+    get yAxisId() {
+      return outsideProps.yAxisId ?? scatterDefaultProps.yAxisId;
+    },
+  });
+  const themeSelector = useGraphicalItemIdentity(effectiveDataKey, outsideProps);
+  const themeFillObject = useGraphicalItemThemeFill(effectiveDataKey, outsideProps);
+  const fillObject = createMemo(() => splitFill(props.fill).fillObject ?? themeFillObject());
+  const resolveLabelTheme = useSeriesLabelThemeResolver(themeSelector);
+  const unthemedColors = useUnthemedColors(outsideProps);
+  const themedActiveStyles = useThemedActiveStyles(themeSelector, outsideProps);
+  const themedProps = useBackwardsCompatibleTheme<ColorStyles2D>(
+    themeSelector,
+    () => outsideProps,
+    undefined,
+  );
+  // Compared by value: the points depend on the colors, and new points start an animation.
+  const styles = createMemo<ColorStyles2D>(
+    () => {
+      const { fill, stroke, strokeWidth, strokeOpacity, strokeDasharray, fillOpacity } =
+        themedProps();
+      return { fill, stroke, strokeWidth, strokeOpacity, strokeDasharray, fillOpacity };
+    },
+    { equals: (a, b) => themedStyleKeys.every((key) => a[key] === b[key]) },
+  );
+  const merged = resolveDefaultProps(
+    merge(outsideProps, {
+      // the legend shows the same symbol as the points, unless legendType says otherwise
+      get legendType() {
+        return (
+          outsideProps.legendType ??
+          (typeof outsideProps.shape === "string" ? outsideProps.shape : undefined)
+        );
+      },
+      get fill() {
+        return styles().fill;
+      },
+      get fillOpacity() {
+        return styles().fillOpacity;
+      },
+      get stroke() {
+        return styles().stroke;
+      },
+      get strokeOpacity() {
+        return styles().strokeOpacity;
+      },
+      get strokeWidth() {
+        return styles().strokeWidth;
+      },
+      get strokeDasharray() {
+        return styles().strokeDasharray;
+      },
+    }),
+    scatterDefaultProps,
+  );
   const isPanorama = useIsPanorama();
   const id = useUniqueId("recharts-scatter", () => props.id);
-  // `shape` is either a built-in symbol type or a custom render fn.
-  const customShape = () => (typeof merged.shape === "function" ? merged.shape : undefined);
-  const symbolType = () => (typeof merged.shape === "function" ? "circle" : merged.shape);
   const { needClip } = useNeedsClip(
     () => merged.xAxisId,
     () => merged.yAxisId,
   );
-
-  // Active-shape highlight on the hovered point (recharts ScatterSymbols): the
-  // active point swaps its shape for `activeShape` and renders in a
-  // `.recharts-active-shape` layer. `false`/nullish disables it.
-  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
-  const hasActiveShape = (): boolean => {
-    const a = merged.activeShape;
-    return a != null && a !== false;
-  };
-  // The default shape a (possibly partial-object) activeShape falls back to.
-  const defaultSymbolShape = (p: ScatterShapeProps): JSX.Element => <Symbols {...p} />;
+  const clipPath = createMemo(() => (needClip() ? `url(#clipPath-${id})` : undefined));
 
   if (store != null) {
     registerInStore<ScatterSettings>(
@@ -430,8 +701,7 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
     );
   }
 
-  // Per-point <Cell> overrides (collected from children, in data order).
-  const cells = collectCells(() => props.children);
+  const cells = useCells(() => props.children);
   const points = useAppSelector((state) =>
     selectScatterPoints(
       state,
@@ -441,70 +711,82 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
       id,
       isPanorama,
       cells(),
+      merged.fill,
+      merged.stroke,
+      unthemedColors(),
     ),
   );
 
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(() => {
-    const pts = points();
-    if (!pts) {
-      return [];
-    }
-    return pts.map((point): CartesianLabelListEntry => {
-      const viewBox: TrapezoidViewBox = {
-        x: point.x ?? 0,
-        y: point.y ?? 0,
-        width: point.width,
-        height: point.height,
-        lowerWidth: point.width,
-        upperWidth: point.width,
-      };
-      return {
-        ...viewBox,
-        value: undefined,
-        payload: point.payload,
-        viewBox,
-        fill: undefined,
-      };
-    });
-  });
+  // Lazy: without a LabelList nothing reads the data points.
+  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(
+    () =>
+      (points() ?? []).map((point): CartesianLabelListEntry => {
+        // The label is placed around the x and y of the point, not cx and cy.
+        const viewBox: TrapezoidViewBox = {
+          x: point.x ?? 0,
+          y: point.y ?? 0,
+          width: point.width,
+          height: point.height,
+          lowerWidth: point.width,
+          upperWidth: point.width,
+        };
+        return {
+          ...viewBox,
+          // Scatter has one value for X and one for Y, so LabelList picks one with its own `dataKey`.
+          value: undefined,
+          payload: point.payload,
+          viewBox,
+          fill: undefined,
+        };
+      }),
+    { lazy: true },
+  );
+  const labelColors: DataLabelColors = {
+    hasFilledShapes: false,
+    getShapeColors: (index) =>
+      getEntryShapeColors(points()?.[index]?.payload, merged.fill, merged.stroke, unthemedColors()),
+  };
 
-  // Animation start/end tracking: labels are hidden while the symbols animate
-  // (recharts `showLabels={!isAnimating}`), revealed once the animation settles.
+  // Labels are hidden while the symbols animate.
   const { isAnimating, handleAnimationStart, handleAnimationEnd } = useAnimationCallbacks();
-  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()));
-
-  const nameOf = (): string | undefined =>
-    merged.name == null ? getTooltipNameProp(undefined, merged.dataKey) : String(merged.name);
+  const labelContextEntries = () => (isAnimating() ? undefined : labelListEntries());
 
   const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => ({
     dataDefinedOnItem: points()?.map((p) => p.tooltipPayload),
     getPosition: (index) => points()?.[Number(index)]?.tooltipPosition,
     settings: {
-      stroke: props.stroke,
-      strokeWidth: props.strokeWidth,
-      fill: props.fill,
+      stroke: merged.stroke,
+      strokeWidth: merged.strokeWidth,
+      fill: merged.fill,
       dataKey: merged.dataKey,
       nameKey: undefined,
-      name: nameOf(),
+      name: getTooltipNameProp(merged.name, merged.dataKey),
       hide: merged.hide,
       type: merged.tooltipType,
-      color: props.fill,
+      color: merged.fill,
       unit: "",
       formatter: merged.formatter,
       graphicalItemId: id,
     },
   }));
 
-  // recharts passes the resolved props object as the entry's `payload`; the port
-  // enumerates the Scatter's own props (no `...merged` spread — it would leak the
-  // merge() proxy's source symbol into the object), as <Line> does.
   const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() => [
     {
       inactive: merged.hide,
       dataKey: merged.dataKey,
       type: merged.legendType,
+      /*
+       * Only an explicit shape describes the points to the legend, so that the legend of a Scatter
+       * with the default shape stays unchanged. The legend symbol gets the same fill and stroke as the points,
+       * so that a stroke-only shape (fill="none") stays visible in the legend.
+       */
+      dot:
+        typeof outsideProps.shape === "string"
+          ? { symbol: outsideProps.shape, fill: merged.fill, stroke: merged.stroke }
+          : undefined,
       color: merged.fill,
-      value: nameOf(),
+      fill: fillObject(),
+      value: getTooltipNameProp(merged.name, merged.dataKey),
       payload: {
         activeShape: merged.activeShape,
         animationBegin: merged.animationBegin,
@@ -515,6 +797,7 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
         data: merged.data,
         dataKey: merged.dataKey,
         fill: merged.fill,
+        fillOpacity: merged.fillOpacity,
         hide: merged.hide,
         isAnimationActive: merged.isAnimationActive,
         label: merged.label,
@@ -525,6 +808,8 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
         name: merged.name,
         shape: merged.shape,
         stroke: merged.stroke,
+        strokeDasharray: merged.strokeDasharray,
+        strokeOpacity: merged.strokeOpacity,
         strokeWidth: merged.strokeWidth,
         tooltipType: merged.tooltipType,
         xAxisId: merged.xAxisId,
@@ -535,8 +820,7 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
     },
   ]);
 
-  // Item-type tooltip dispatch per point. Getter args: the hooks read
-  // handler/dataKey at event time (fresh, never stale).
+  // The hooks read the handler and the dataKey when the event fires.
   const onItemEnter = useMouseEnterItemDispatch(
     () => props.onMouseEnter,
     () => merged.dataKey,
@@ -549,211 +833,201 @@ export const Scatter = (props: ScatterProps): JSX.Element => {
     id,
   );
 
-  // Holds the latest visible points frame so a re-animation (data change) tweens
-  // from where the dots currently are. Managed by AnimatedItems via
-  // useAnimationStartSnapshot.
+  // The latest visible frame, so that new data animates from where the points currently are.
   const previousPointsRef: MutableRef<ReadonlyArray<ScatterPointItem> | null | undefined> = {
     current: null,
   };
   const layout = useCartesianChartLayout();
-  // The optional connecting line through the points (recharts ScatterLine):
-  // lineType "joint" links every point; "fitting" draws a linear regression. The
-  // Curve renders fill=none, stroke=scatter fill, carrying the scatter's `name`.
-  const renderScatterLine = (frame: ReadonlyArray<ScatterPointItem>): JSX.Element => {
-    const line = merged.line;
-    const head = frame[0];
-    if (!line || head == null) {
-      return null;
-    }
-    let linePoints: ReadonlyArray<NullableCoordinate>;
-    if (merged.lineType === "fitting") {
-      const { xmin, xmax, a, b } = getLinearRegression([head, ...frame.slice(1)]);
-      const linearExp = (x: number): number => a * x + b;
-      linePoints = [
-        { x: xmin, y: linearExp(xmin) },
-        { x: xmax, y: linearExp(xmax) },
-      ];
-    } else {
-      linePoints = frame.map((entry) => ({ x: entry.cx ?? null, y: entry.cy ?? null }));
-    }
-    const customLineProps =
-      typeof line === "object" ? (svgPropertiesNoEventsFromUnknown(line) ?? undefined) : undefined;
-    // `name` renders on the path (recharts spreads the scatter's name onto the
-    // line) but isn't in the typed SVG path attributes — widen the local.
-    const lineProps: CurveProps & { name?: string } = {
-      name: merged.name == null ? undefined : String(merged.name),
-      fill: "none",
-      stroke: merged.fill,
-      ...customLineProps,
-      points: linePoints,
-    };
+  // Without the id: it belongs to the layer, and would be repeated on the line.
+  const propsWithoutId = omit(merged, "id");
+  const scatterSvgProps = createMemo(() => pickSvgPropertiesKeepCase(propsWithoutId));
+  const pointStyles = createMemo<ColorStyles2D>(() => ({
+    ...getDefinedStyles(styles()),
+    ...(fillObject() == null ? undefined : { fill: getFillUrl(getSeriesFillId(id)) }),
+  }));
+
+  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
+
+  const Point = (point: {
+    entry: ScatterPointItem;
+    index: number;
+    frame: AnimatedItemsFrame<ScatterPointItem>;
+  }): JSX.Element => {
+    const activeOption = (): ScatterCustomizedShape | undefined =>
+      merged.activeShape === false ? undefined : merged.activeShape;
+    // Only compare the index if there is an active shape, so that a hover does not update every point.
+    const isActive = createMemo(
+      () => activeOption() != null && activeTooltipIndex() === String(point.index),
+    );
+    // a data entry with its own fill object paints with its own definition
+    const paintFill = (): string | undefined =>
+      readEntryFill(point.entry.payload).fillObject == null
+        ? undefined
+        : getFillUrl(getEntryFillId(id, point.index));
+    const shapeProps = (): ScatterShapeProps => ({
+      ...pointStyles(),
+      ...getEntryStyleOverrides(point.entry, unthemedColors()),
+      ...point.entry,
+      ...(paintFill() == null ? undefined : { fill: paintFill() }),
+      ...(isActive()
+        ? getActiveStyleOverrides(activeOption(), themedActiveStyles(), point.entry)
+        : undefined),
+      isActive: isActive(),
+      index: point.index,
+      animationElapsedTime: point.frame.animationElapsedTime,
+      isAnimating: isAnimating() || point.frame.animationElapsedTime < 1,
+      isEntrance: point.frame.isEntrance,
+      [DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME]: id,
+    });
+    const events = createMemo(() => ({
+      ...adaptEventsOfChild(
+        props,
+        () => point.entry,
+        () => point.index,
+        itemDispatchEvents,
+      ),
+      onMouseEnter: (event: MouseEvent) => onItemEnter(point.entry, point.index)(event),
+      onMouseLeave: (event: MouseEvent) => onItemLeave(point.entry, point.index)(event),
+      onClick: (event: MouseEvent) => onItemClick(point.entry, point.index)(event),
+    }));
+    const renderSymbol = (): JSX.Element => (
+      // Not a Layer: which handlers there are can change, and a component cannot spread a signal.
+      <g class="recharts-layer recharts-scatter-symbol" {...events()}>
+        <ScatterSymbol
+          option={(isActive() ? activeOption() : undefined) ?? merged.shape}
+          shapeProps={shapeProps()}
+        />
+      </g>
+    );
     return (
-      <Layer class="recharts-scatter-line">
-        {typeof line === "function" ? (
-          line(frame)
-        ) : (
-          <Curve {...lineProps} type={merged.lineJointType} />
-        )}
-      </Layer>
+      // An active point renders above the other elements.
+      <Show when={isActive()} fallback={renderSymbol()}>
+        <ZIndexLayer zIndex={DefaultZIndexes.activeDot}>{renderSymbol()}</ZIndexLayer>
+      </Show>
     );
   };
-
-  const renderScatterBody = (
-    frame: ReadonlyArray<ScatterPointItem>,
-    animationElapsedTime: number,
-    isEntrance: boolean,
-  ): JSX.Element => (
-    <>
-      {renderScatterLine(frame)}
-      <For each={frame}>
-        {(entry, i) => (
-          <Layer
-            class={["recharts-scatter-symbol", entry.cell?.class]}
-            onMouseEnter={onItemEnter(entry, i())}
-            onMouseLeave={onItemLeave(entry, i())}
-            onClick={onItemClick(entry, i())}
-          >
-            <Show when={entry.cx != null && entry.cy != null}>
-              {hasActiveShape() && activeTooltipIndex() === String(i()) ? (
-                <Shape
-                  option={merged.activeShape}
-                  DefaultShape={defaultSymbolShape}
-                  shapeProps={{
-                    ...entry,
-                    type: symbolType(),
-                    sizeType: "area",
-                    fill: entry.cell?.fill ?? entry.fill ?? merged.fill,
-                    isActive: true,
-                    index: i(),
-                  }}
-                />
-              ) : customShape() ? (
-                // v3.9: forward the animation state into the custom shape so it
-                // can react to it (mirrors recharts ScatterSymbols). isAnimating
-                // combines the live callback flag with an in-flight progress check.
-                customShape()?.({
-                  ...entry,
-                  animationElapsedTime,
-                  isAnimating: isAnimating() || animationElapsedTime < 1,
-                  isEntrance,
-                })
-              ) : (
-                <Symbols
-                  cx={entry.cx}
-                  cy={entry.cy}
-                  width={entry.width}
-                  height={entry.height}
-                  size={entry.size}
-                  sizeType="area"
-                  type={symbolType()}
-                  name={entry.name}
-                  fill={entry.cell?.fill ?? entry.fill ?? merged.fill}
-                  fillOpacity={merged.fillOpacity}
-                  stroke={entry.cell?.stroke}
-                />
-              )}
-            </Show>
-          </Layer>
-        )}
-      </For>
-      <CartesianLabelListContextProvider value={labelContextEntries}>
-        <LabelListFromLabelProp label={merged.label} />
-      </CartesianLabelListContextProvider>
-    </>
-  );
 
   return (
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
       <SetLegendPayload id={id} legendPayload={legendPayload()} />
-      <Show when={!merged.hide && points()}>
-        {(pts) => (
-          // Wrapped in <ZIndexLayer> (default 600) so a `zIndex` prop relayers the
-          // whole `.recharts-scatter` Layer into its portal — recharts wraps the
-          // entire Layer in ZIndexLayer. The needClip <Show> stays OUTSIDE the portal
-          // (each branch mounts its own ZIndexLayer wrapping a stable <Layer>).
-          <Show
-            when={needClip()}
-            fallback={
-              <ZIndexLayer zIndex={merged.zIndex}>
-                <Layer class="recharts-scatter" id={id}>
-                  <AnimatedItems
-                    animationInput={pts()}
-                    animationIdPrefix="recharts-scatter-"
-                    items={pts()}
-                    previousItemsRef={previousPointsRef}
-                    isAnimationActive={merged.isAnimationActive}
-                    animationBegin={merged.animationBegin}
-                    animationDuration={merged.animationDuration}
-                    animationEasing={merged.animationEasing}
-                    onAnimationStart={handleAnimationStart}
-                    onAnimationEnd={handleAnimationEnd}
-                    animationInterpolateFn={merged.animationInterpolateFn}
-                    animationMatchBy={merged.animationMatchBy}
-                    layout={layout() ?? "horizontal"}
-                  >
-                    {(frame, animationElapsedTime, isEntrance) => (
-                      <Layer>{renderScatterBody(frame, animationElapsedTime, isEntrance)}</Layer>
-                    )}
-                  </AnimatedItems>
-                </Layer>
-              </ZIndexLayer>
-            }
-          >
-            <ZIndexLayer zIndex={merged.zIndex}>
-              <Layer class="recharts-scatter" id={id} clipPath={`url(#clipPath-${id})`}>
-                <defs>
-                  <GraphicalItemClipPath
-                    clipPathId={id}
-                    xAxisId={merged.xAxisId}
-                    yAxisId={merged.yAxisId}
-                  />
-                </defs>
-                <AnimatedItems
-                  animationInput={pts()}
-                  animationIdPrefix="recharts-scatter-"
-                  items={pts()}
-                  previousItemsRef={previousPointsRef}
-                  isAnimationActive={merged.isAnimationActive}
-                  animationBegin={merged.animationBegin}
-                  animationDuration={merged.animationDuration}
-                  animationEasing={merged.animationEasing}
-                  onAnimationStart={handleAnimationStart}
-                  onAnimationEnd={handleAnimationEnd}
-                  animationInterpolateFn={merged.animationInterpolateFn}
-                  animationMatchBy={merged.animationMatchBy}
-                  layout={layout() ?? "horizontal"}
-                >
-                  {(frame, animationElapsedTime, isEntrance) => (
-                    <Layer>{renderScatterBody(frame, animationElapsedTime, isEntrance)}</Layer>
-                  )}
-                </AnimatedItems>
-              </Layer>
-            </ZIndexLayer>
-          </Show>
-        )}
-      </Show>
-      {/* Children (e.g. <ErrorBar>) mount ONCE here at the stable top-level — NOT
-          inside the points/animation-dependent <Show>, which would re-mount them
-          on every recompute (ErrorBar would churn add/removeErrorBar → re-extend the
-          domain → recompute → loop, and throw ContextNotFound when remounted bare).
-          Mirrors recharts' ScatterWithId: RegisterGraphicalItemId + SetErrorBarContext
-          provide the item id + error-bar wiring; children draw against the live points. */}
-      <RegisterGraphicalItemId type="scatter" id={id}>
-        {() => (
-          <SetErrorBarContext
-            xAxisId={merged.xAxisId}
-            yAxisId={merged.yAxisId}
-            data={points() ?? []}
-            dataPointFormatter={scatterErrorBarFormatter}
-            errorBarOffset={0}
-          >
+      <DataLabelThemeContextProvider value={resolveLabelTheme}>
+        <DataLabelColorsContextProvider value={labelColors}>
+          <SetLabelListClipArea xAxisId={merged.xAxisId} yAxisId={merged.yAxisId}>
             <CartesianLabelListContextProvider value={labelContextEntries}>
-              {props.children}
+              <Show when={!merged.hide && points()}>
+                {(pts) => {
+                  const hasEntryFills = createMemo(() =>
+                    hasEntryFillObjects(pts().map((point) => point.payload)),
+                  );
+                  return (
+                    <ZIndexLayer zIndex={merged.zIndex}>
+                      <Layer
+                        class={
+                          merged.class ? `recharts-scatter ${merged.class}` : "recharts-scatter"
+                        }
+                        clipPath={clipPath()}
+                        id={id}
+                      >
+                        <Show when={needClip() || fillObject() != null || hasEntryFills()}>
+                          <defs>
+                            <Show when={needClip()}>
+                              <GraphicalItemClipPath
+                                clipPathId={id}
+                                xAxisId={merged.xAxisId}
+                                yAxisId={merged.yAxisId}
+                              />
+                            </Show>
+                            <Show when={fillObject()}>
+                              {(seriesFill) => (
+                                <FillObjectDefinition
+                                  id={getSeriesFillId(id)}
+                                  fillObject={seriesFill()}
+                                  color={merged.fill}
+                                />
+                              )}
+                            </Show>
+                            <Show when={hasEntryFills()}>
+                              <EntryFillDefinitions
+                                id={id}
+                                entries={pts().map((point, index) => ({
+                                  index,
+                                  payload: point.payload,
+                                  color: getEntryShapeColors(
+                                    point.payload,
+                                    merged.fill,
+                                    merged.stroke,
+                                    unthemedColors(),
+                                  ).fill,
+                                }))}
+                              />
+                            </Show>
+                          </defs>
+                        </Show>
+                        <Layer>
+                          <AnimatedItems
+                            animationInput={pts()}
+                            animationIdPrefix="recharts-scatter-"
+                            items={pts()}
+                            previousItemsRef={previousPointsRef}
+                            isAnimationActive={merged.isAnimationActive}
+                            animationBegin={merged.animationBegin}
+                            animationDuration={merged.animationDuration}
+                            animationEasing={merged.animationEasing}
+                            onAnimationStart={handleAnimationStart}
+                            onAnimationEnd={handleAnimationEnd}
+                            animationInterpolateFn={merged.animationInterpolateFn}
+                            animationMatchBy={merged.animationMatchBy}
+                            layout={layout() ?? "horizontal"}
+                            renderFrame={(frame) => (
+                              <Layer>
+                                <ScatterLine
+                                  points={frame().items}
+                                  line={merged.line}
+                                  lineType={merged.lineType}
+                                  lineJointType={merged.lineJointType}
+                                  scatterSvgProps={scatterSvgProps()}
+                                />
+                                {/* Keyed by index: the points are new objects in every frame, and
+                                  their elements must stay mounted while they animate. */}
+                                <For each={frame().items} keyed={false}>
+                                  {(entry, index) => (
+                                    <Point entry={entry()} index={index} frame={frame()} />
+                                  )}
+                                </For>
+                              </Layer>
+                            )}
+                          />
+                          <LabelListFromLabelProp label={merged.label} />
+                        </Layer>
+                      </Layer>
+                    </ZIndexLayer>
+                  );
+                }}
+              </Show>
+              {/* Children (<ErrorBar>, <LabelList>) mount once, outside of the points: mounting an ErrorBar
+                again for new points would register it again, change the domain, and compute new points
+                in a loop. */}
+              <Show when={!merged.hide}>
+                <RegisterGraphicalItemId type="scatter" id={id}>
+                  {() => (
+                    <SetErrorBarContext
+                      xAxisId={merged.xAxisId}
+                      yAxisId={merged.yAxisId}
+                      data={points() ?? []}
+                      dataPointFormatter={scatterErrorBarFormatter}
+                      errorBarOffset={0}
+                      clipPath={clipPath()}
+                    >
+                      {props.children}
+                    </SetErrorBarContext>
+                  )}
+                </RegisterGraphicalItemId>
+              </Show>
             </CartesianLabelListContextProvider>
-          </SetErrorBarContext>
-        )}
-      </RegisterGraphicalItemId>
+          </SetLabelListClipArea>
+        </DataLabelColorsContextProvider>
+      </DataLabelThemeContextProvider>
     </>
   );
 };

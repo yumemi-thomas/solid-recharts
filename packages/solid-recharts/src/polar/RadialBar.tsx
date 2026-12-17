@@ -1,41 +1,19 @@
-// Ported from recharts 3.8.1 src/polar/RadialBar.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/polar/RadialBar.tsx.
 //
-// MINIMAL PORT — registers a RadialBarSettings polar item and renders one sector
-// per data point via <RadialBarSector> (Shape→Sector). `computeRadialBarDataItems`
-// is the pure sector-geometry function, ported faithfully for both the `radial`
-// and `centric` layouts (incl. minPointSize + the background sector field).
-//
-// Solid deviations: `resolveDefaultProps`→`merge`; effect-dispatch registration
-// → `createEffect`/`onCleanup` (addPolarGraphicalItem matched by id); the
-// `@ts-expect-error` unknown-data spread → `toRecord` coercion. The layer class is
-// `recharts-area` (a recharts quirk, kept for parity).
-// Tooltip-entry + legend-payload registration are WIRED (the sectors are the
-// per-item tooltip data; legend is a single entry — per-row legend deferred).
-// Background rendering IS wired: one `.recharts-radial-bar-background-sector` per
-// row with a computed background geometry, in a ZIndexLayer (default barBackground
-// = -50, overridable via a numeric `zIndex` on the background prop); boolean /
-// props-object / function-form backgrounds are all honored.
-// zIndex relayering of the MAIN sectors IS wired too: the item content is wrapped
-// in <ZIndexLayer> (default DefaultZIndexes.bar = 300), matching recharts.
-// Labels ARE wired: a PolarLabelListContext of per-sector polar viewBoxes feeds
-// <LabelListFromLabelProp>, so the implicit `label` prop (true / object / function)
-// renders the curved recharts-radial-bar-label along each sector arc.
-// activeShape IS wired (the active sector renders with activeShape via <Shape>'s
-// `option`); the active index comes from the tooltip state (e.g. Tooltip
-// defaultIndex), since per-sector hover dispatch is still gated on the deferred
-// sector tooltipPosition. The full pointer/touch handler set is forwarded to each
-// sector. The function-form custom `shape` render prop IS wired.
-// STACKS are wired (the selector feeds this item's d3 stack series; sectors render
-// from the truncated [start, end] stack tuple). DEFERRED (documented): animation
-// (final frame), element-form shape, per-sector item-hover dispatch (sectors lack
-// tooltipPosition).
-// Cells ARE wired: a <Cell> child overrides the per-sector fill/stroke/class.
-import { createMemo, For, merge, Show, untrack } from "solid-js";
+// Solid deviations:
+//  - Registration goes through `registerInStore` (matched by id) instead of effect-dispatch components.
+//  - Element-form shape / activeShape / background are N/A: Solid has no cloneElement.
+//  - The animation starts from the sectors of the selector. The theme and the fill are applied while rendering,
+//    so changing them repaints the same elements.
+//  - The layer class is `recharts-area`, the same as upstream.
+import { type Accessor, createMemo, For, merge, omit, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useUniqueId } from "../util/useUniqueId";
+import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
 import {
   AnimatedItems,
+  type AnimatedItemsFrame,
   useAnimationCallbacks,
   type AnimationInterpolateFn,
 } from "../animation/AnimatedItems";
@@ -44,7 +22,7 @@ import type { MutableRef } from "../animation/useAnimationStartSnapshot";
 import { usePolarChartLayout } from "../context/chartLayoutContext";
 import type { EasingInput } from "../animation/easing";
 import { Layer } from "../container/Layer";
-import { type CellProps, collectCells } from "../component/Cell";
+import type { CellProps } from "../component/Cell";
 import {
   type ImplicitLabelListType,
   type PolarLabelListEntry,
@@ -57,7 +35,46 @@ import {
   useMouseLeaveItemDispatch,
 } from "../context/tooltipContext";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
+import {
+  getEntryColor,
+  getEntryShapeColors,
+  getEntryStyleOverrides,
+  omitEntrySvgProps,
+  useUnthemedColors,
+} from "../theme/dataEntryStyles";
+import { getActiveStyleOverrides, useThemedActiveStyles } from "../theme/activeStyles";
+import {
+  type DataLabelColors,
+  DataLabelColorsContextProvider,
+  DataLabelThemeContextProvider,
+  useSeriesLabelThemeResolver,
+} from "../theme/labelTheme";
+import type { Styles2D } from "../theme/RechartsTheme";
+import type { ColorStyles2D } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import {
+  useGraphicalItemIdentity,
+  useGraphicalItemThemeFill,
+} from "../theme/useGraphicalItemIdentity";
+import type { LegendPayload } from "../component/DefaultLegendContent";
+import { adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { pickSvgProps } from "../util/pickSvgProps";
+import { resolvePartialDefaultProps } from "../util/resolveDefaultProps";
+import { useCells } from "../util/useCells";
 import type { Formatter } from "../component/DefaultTooltipContent";
+import type { RechartsFill } from "../fill/RechartsFill";
+import {
+  EntryFillDefinitions,
+  FillObjectDefinition,
+  getEntryFillId,
+  getEntryFillObject,
+  getFillUrl,
+  getSeriesFillId,
+  hasEntryFillObjects,
+  readEntryFill,
+  splitFill,
+  withEntryFillColor,
+} from "../fill/fillDefinitions";
 import { SetLegendPayload } from "../state/SetLegendPayload";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import { SectorProps } from "../shape/Sector";
@@ -72,13 +89,17 @@ import {
   ShapeAnimationProps,
   TickItem,
   TooltipType,
+  WithFillObject,
 } from "../util/types";
 import { TooltipTriggerInfo } from "../context/tooltipContext";
 import { parseCornerRadius, RadialBarSector, RadialBarSectorProps } from "../util/RadialBarUtils";
 import { ZIndexLayer, type ZIndexable } from "../zIndex/ZIndexLayer";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { getZIndexFromUnknown } from "../zIndex/getZIndexFromUnknown";
-import { svgPropertiesNoEventsFromUnknown } from "../util/svgPropertiesNoEvents";
+import {
+  type CamelSvgProps,
+  svgPropertiesNoEventsFromUnknownKeepCase,
+} from "../util/svgPropertiesNoEvents";
 import {
   selectRadialBarLegendPayload,
   selectRadialBarSectors,
@@ -105,7 +126,11 @@ import { registerInStore } from "../state/registerInStore";
 // Sector props with a string `class` instead of Sector's structured `JSX.ClassValue`: the
 // sector props reach a user `shape`/`activeShape` function and the item event handlers, and
 // recharts hands those a string `className`.
-type StringClassSectorProps = Omit<SectorProps, "class"> & { class?: string };
+// Its `fill` is the color of the entry: a fill object paints through its definition.
+type StringClassSectorProps = Omit<SectorProps, "class" | "fill"> & {
+  class?: string;
+  fill?: string;
+};
 
 export type RadialBarDataItem = StringClassSectorProps &
   PolarViewBoxRequired &
@@ -118,8 +143,17 @@ export type RadialBarDataItem = StringClassSectorProps &
     background?: StringClassSectorProps;
   };
 
+type RadialBarBackgroundProps = WithFillObject<StringClassSectorProps> & ZIndexable;
+
+// SVG presentation props that the RadialBar passes to every sector, minus the ones it redeclares below.
+type RadialBarSvgAttributes = Omit<
+  CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
+  `on${string}` | "children" | "class" | "id" | "name" | "ref" | "style" | keyof ColorStyles2D
+>;
+
 /** Shape/activeShape are what RadialBarUtils consumes; the rest is the component surface. */
-export interface RadialBarProps<DataPointType = Record<string, unknown>, DataValueType = unknown> {
+export interface RadialBarProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
+  extends RadialBarSvgAttributes, Omit<ColorStyles2D, "fill"> {
   /**
    * If set a function, the function will be called to render a customized shape.
    * During animations, the function shape also receives `animationElapsedTime`,
@@ -132,22 +166,34 @@ export interface RadialBarProps<DataPointType = Record<string, unknown>, DataVal
   radiusAxisId?: AxisId;
   dataKey?: DataKey<DataPointType, DataValueType>;
   stackId?: string | number;
-  /** A background sector drawn behind each bar (recharts `background` prop):
-   * boolean / props-object (optionally carrying a `zIndex`) / function shape. */
-  background?: boolean | (StringClassSectorProps & ZIndexable);
+  /**
+   * A sector drawn behind each bar. `true` draws it with the `barBackground` styles of the theme,
+   * an object adds SVG props (and a `zIndex`), and a function draws a custom background.
+   * The background does not take the styles of the data entry.
+   */
+  background?: ActiveShape<RadialBarSectorProps, SVGPathElement> | RadialBarBackgroundProps;
   /** Per-sector labels (via the polar LabelList). @defaultValue false */
   label?: ImplicitLabelListType;
   barSize?: number;
+  /**
+   * The minimum angle of each non-zero bar.
+   * @defaultValue 0
+   */
+  minAngle?: number;
   minPointSize?: number;
   maxBarSize?: number;
   cornerRadius?: string | number;
   forceCornerRadius?: boolean;
   cornerIsExternal?: boolean;
   name?: string | number;
-  fill?: string;
-  fillOpacity?: number | string;
-  stroke?: string;
-  strokeWidth?: number | string;
+  /**
+   * The fill of the sectors. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. A `fill` in the data, or on a `Cell`, wins over it.
+   *
+   * @since 3.11 accepts a fill object
+   */
+  fill?: string | RechartsFill;
+  style?: JSX.CSSProperties;
   legendType?: LegendType;
   tooltipType?: TooltipType;
   /** Formats this RadialBar's tooltip value; takes precedence over the Tooltip-level `formatter`. */
@@ -220,66 +266,86 @@ const defaultRadialBarAnimateItems: AnimationInterpolateFn<RadialBarDataItem, Po
   });
 };
 
-// Background sectors (recharts' RadialBarWithState.renderBackground): one
-// `.recharts-radial-bar-background-sector` per data row that has a computed
-// `background` geometry, rendered in a ZIndexLayer (default barBackground = -50,
-// overridable via a `zIndex` on the background prop). A function/object-form
-// `background` is honored via the sector's `option`.
+const itemDispatchEvents: ReadonlyArray<string> = ["onMouseEnter", "onMouseLeave", "onClick"];
+
+const defaultLegacyBarBackgroundProps: Pick<Styles2D, "fill"> = {
+  fill: "#eee",
+};
+
 function RadialBarBackground(props: {
   sectors: ReadonlyArray<RadialBarDataItem>;
-  background: boolean | (StringClassSectorProps & ZIndexable);
+  background: NonNullable<RadialBarProps["background"]>;
   cornerRadius: string | number | undefined;
+  /** Props of the RadialBar, for its event handlers. */
+  radialBarProps: object;
 }): JSX.Element {
-  const backgroundFromProps = (): StringClassSectorProps | undefined =>
-    typeof props.background === "object" && props.background != null ? props.background : undefined;
-  // SVG presentation props from the background prop, minus `class` (composed below).
-  const backgroundProps = (): Record<string, unknown> => {
-    const all = svgPropertiesNoEventsFromUnknown(props.background) ?? {};
-    const { class: _bgClass, ...rest } = all;
-    return rest;
-  };
-  const backgroundClass = (): string | undefined => {
-    const all = svgPropertiesNoEventsFromUnknown(props.background);
-    return typeof all?.class === "string" ? all.class : undefined;
-  };
-
-  // Plain objects of DATA (not JSX) per row that carries a background geometry; the
-  // <For> below renders them so the ZIndexLayer Portal subtree stays stable.
-  const rows = createMemo<
-    ReadonlyArray<RadialBarSectorProps & { option: StringClassSectorProps | undefined }>
-  >(() =>
-    props.sectors.flatMap((entry, i) => {
-      const bg = entry.background;
-      if (!bg) {
-        return [];
-      }
-      const { value: _value, background: _bg, ...rest } = entry;
-      return [
-        {
-          ...rest,
-          fill: "#eee",
-          ...bg,
-          ...backgroundProps(),
-          cornerRadius: parseCornerRadius(props.cornerRadius),
-          index: i,
-          option: backgroundFromProps(),
-          isActive: false,
-          class: ["recharts-radial-bar-background-sector", backgroundClass()]
-            .filter((c): c is string => typeof c === "string")
-            .join(" "),
-        },
-      ];
-    }),
+  const backgroundProps = createMemo(
+    () => svgPropertiesNoEventsFromUnknownKeepCase(props.background) ?? {},
   );
+  // The theme (or the legacy fill), with the explicit background props on top.
+  const themedBackgroundProps = useBackwardsCompatibleTheme<object>(
+    (theme) => theme.barBackground,
+    backgroundProps,
+    defaultLegacyBarBackgroundProps,
+  );
+  const backgroundClass = (): string => {
+    const background = props.background;
+    const userClass =
+      typeof background === "object" && typeof background.class === "string"
+        ? background.class
+        : undefined;
+    return userClass == null
+      ? "recharts-radial-bar-background-sector"
+      : `recharts-radial-bar-background-sector ${userClass}`;
+  };
 
   return (
-    <Show when={rows().length > 0}>
-      <ZIndexLayer zIndex={getZIndexFromUnknown(props.background, DefaultZIndexes.barBackground)}>
-        <Layer>
-          <For each={rows()}>{(row) => <RadialBarSector {...row} />}</For>
-        </Layer>
-      </ZIndexLayer>
-    </Show>
+    <ZIndexLayer zIndex={getZIndexFromUnknown(props.background, DefaultZIndexes.barBackground)}>
+      <Layer>
+        <For each={props.sectors} keyed={false}>
+          {(entry, index) => {
+            const sectorProps = createMemo<RadialBarSectorProps | undefined>(() => {
+              const { value: _value, background, ...rest } = entry();
+              if (background == null) {
+                return undefined;
+              }
+              const { cx, cy, innerRadius, outerRadius, startAngle, endAngle, clockWise } = rest;
+              return {
+                cx,
+                cy,
+                innerRadius,
+                outerRadius,
+                startAngle,
+                endAngle,
+                clockWise,
+                cornerRadius: parseCornerRadius(props.cornerRadius),
+                ...omitEntrySvgProps(rest),
+                ...themedBackgroundProps(),
+                ...background,
+                ...backgroundProps(),
+                ...adaptEventsOfChild(props.radialBarProps, entry, () => index, []),
+                index,
+                class: backgroundClass(),
+                isActive: false,
+              };
+            });
+            return (
+              <Show when={sectorProps()}>
+                {(current) => (
+                  <RadialBarSector
+                    {...current()}
+                    // A custom function draws the background; `true` and objects draw the default sector
+                    option={
+                      typeof props.background === "function" ? props.background : entry().background
+                    }
+                  />
+                )}
+              </Show>
+            );
+          }}
+        </For>
+      </Layer>
+    </ZIndexLayer>
   );
 }
 
@@ -312,6 +378,15 @@ function truncateStackedValue(
   return result;
 }
 
+/** All the props of a <Cell>. Its class must be a string, because it reaches user functions. */
+function getCellSectorProps(cell: CellProps | undefined): StringClassSectorProps {
+  if (cell == null) {
+    return {};
+  }
+  const { class: cellClass, ...rest }: Record<string, unknown> = { ...cell };
+  return typeof cellClass === "string" ? { ...rest, class: cellClass } : rest;
+}
+
 export function computeRadialBarDataItems({
   displayedData,
   dataKey,
@@ -323,6 +398,7 @@ export function computeRadialBarDataItems({
   pos,
   angleAxis,
   angleAxisTicks,
+  minAngle,
   minPointSize,
   cx,
   cy,
@@ -350,6 +426,7 @@ export function computeRadialBarDataItems({
   bandSize: number;
   pos: BarPositionPosition;
   angleAxis: BaseAxisWithScale;
+  minAngle: number;
   minPointSize: number;
   cx: number;
   cy: number;
@@ -381,7 +458,8 @@ export function computeRadialBarDataItems({
 
     if (layout === "radial") {
       startAngle = angleAxis.scale.map(value[0]) ?? rootStartAngle;
-      endAngle = angleAxis.scale.map(value[1]) ?? rootEndAngle;
+      const valueAngle = angleAxis.scale.map(value[1]);
+      endAngle = valueAngle ?? startAngle;
       innerRadius =
         getCateCoordinateOfBar({
           axis: radiusAxis,
@@ -393,11 +471,26 @@ export function computeRadialBarDataItems({
         }) ?? undefined;
       if (innerRadius != null && endAngle != null && startAngle != null) {
         outerRadius = innerRadius + pos.size;
-        const deltaAngle = endAngle - startAngle;
-        if (Math.abs(minPointSize) > 0 && Math.abs(deltaAngle) < Math.abs(minPointSize)) {
+        let deltaAngle = endAngle - startAngle;
+        if (
+          valueAngle != null &&
+          Math.abs(minPointSize) > 0 &&
+          Math.abs(deltaAngle) < Math.abs(minPointSize)
+        ) {
           const delta =
             mathSign(deltaAngle || minPointSize) * (Math.abs(minPointSize) - Math.abs(deltaAngle));
           endAngle += delta;
+          deltaAngle = endAngle - startAngle;
+        }
+        // Zero-value bars are excluded so a truly empty bar never gets an artificial sliver.
+        // Like minPointSize above, this expands each bar independently, so a stacked bar's
+        // expansion can overlap into its neighbor's range.
+        if (
+          Math.abs(minAngle) > 0 &&
+          deltaAngle !== 0 &&
+          Math.abs(deltaAngle) < Math.abs(minAngle)
+        ) {
+          endAngle += mathSign(deltaAngle) * (Math.abs(minAngle) - Math.abs(deltaAngle));
         }
         background = {
           cx,
@@ -432,34 +525,32 @@ export function computeRadialBarDataItems({
       }
     }
 
-    // DEVIATION: recharts spreads `...entry` (the raw data row) into the item to
-    // carry arbitrary per-row props (e.g. data.fill) behind a @ts-expect-error.
-    // The minimal port drops that raw-data spread, but DOES honor <Cell> children:
-    // a cell's fill/stroke/class override the component props (per-row data
-    // presentation is still deferred). RadialBarDataItem requires numbers
-    // (PolarViewBoxRequired); recharts leaves these possibly-undefined and relies
-    // on Sector's `?? 0`, so coercing here is behavior-equivalent.
+    // `id` from a data entry is never spread on rendered elements to avoid duplicate DOM ids.
+    // The raw entry, id included, stays available through `payload`.
+    const entryWithoutId: Record<string, unknown> =
+      typeof entry === "object" && entry != null && !Array.isArray(entry) ? { ...entry } : {};
+    delete entryWithoutId.id;
     const cell = cells?.[index];
-    const cellClass = typeof cell?.class === "string" ? cell.class : undefined;
-    const rowFields =
-      typeof entry === "object" && entry != null && !Array.isArray(entry) ? entry : {};
-    return {
-      ...rowFields,
-      ...(background != null ? { background } : {}),
-      ...(cell != null ? { fill: cell.fill, stroke: cell.stroke, class: cellClass } : {}),
-      payload: entry,
-      // recharts: a stacked item reports the [start, end] tuple, a plain one the value.
-      value: stackedValue != null ? value : value[1],
-      cx,
-      cy,
-      innerRadius: innerRadius ?? 0,
-      outerRadius: outerRadius ?? 0,
-      startAngle: startAngle ?? 0,
-      endAngle: endAngle ?? 0,
-      // Required by PolarViewBoxRequired; recharts gets it via the `any` data
-      // spread. Sector ignores it (path uses start/end angles), so false is inert.
-      clockWise: false,
-    };
+
+    return withEntryFillColor<RadialBarDataItem>(
+      {
+        ...entryWithoutId,
+        ...(background == null ? undefined : { background }),
+        payload: entry,
+        // A stacked item reports the [start, end] tuple, a plain one the value.
+        value: stackedValue != null ? value : value[1],
+        cx,
+        cy,
+        // Sector renders nothing for a collapsed geometry, so a missing coordinate counts as 0.
+        innerRadius: innerRadius ?? 0,
+        outerRadius: outerRadius ?? 0,
+        startAngle: startAngle ?? 0,
+        endAngle: endAngle ?? 0,
+        clockWise: false,
+        ...getCellSectorProps(cell),
+      },
+      entry,
+    );
   });
 }
 
@@ -476,17 +567,91 @@ export const radialBarDefaultProps = {
   animationEasing: "ease",
   animationInterpolateFn: defaultRadialBarAnimateItems,
   animationMatchBy: matchAppend,
+  background: false,
   legendType: "rect",
+  minAngle: 0,
   minPointSize: 0,
   label: false,
   zIndex: DefaultZIndexes.bar,
 } as const satisfies Partial<RadialBarProps>;
 
+const themedStyleKeys = [
+  "stroke",
+  "strokeWidth",
+  "strokeOpacity",
+  "strokeDasharray",
+  "fillOpacity",
+] as const;
+
 export function RadialBar<DataPointType = Record<string, unknown>, DataValueType = unknown>(
   props: RadialBarProps<DataPointType, DataValueType>,
 ): JSX.Element {
   const store = useAppStore();
-  const merged = merge(radialBarDefaultProps, props);
+  // From here on, `fill` is the base color. The fill object only paints the shapes.
+  const explicitProps: ColorStyles2D = {
+    get fill() {
+      return splitFill(props.fill).color;
+    },
+    get fillOpacity() {
+      return props.fillOpacity;
+    },
+    get stroke() {
+      return props.stroke;
+    },
+    get strokeOpacity() {
+      return props.strokeOpacity;
+    },
+    get strokeWidth() {
+      return props.strokeWidth;
+    },
+    get strokeDasharray() {
+      return props.strokeDasharray;
+    },
+  };
+  // `merge` alone lets an explicit `undefined` win over a default.
+  const resolved = merge(
+    radialBarDefaultProps,
+    omit(props, "fill"),
+    resolvePartialDefaultProps<object>(props, radialBarDefaultProps),
+  );
+  const effectiveDataKey = useEffectiveDataKey(resolved);
+  const graphicalItemThemeSelector = useGraphicalItemIdentity(effectiveDataKey, explicitProps);
+  const resolveLabelTheme = useSeriesLabelThemeResolver(graphicalItemThemeSelector);
+  const unthemedColors = useUnthemedColors(explicitProps);
+  const themedActiveStyles = useThemedActiveStyles(graphicalItemThemeSelector, explicitProps);
+  const styles = useBackwardsCompatibleTheme<ColorStyles2D>(
+    graphicalItemThemeSelector,
+    () => explicitProps,
+    undefined,
+  );
+  const merged = merge(omit(resolved, "dataKey", ...themedStyleKeys), {
+    get dataKey() {
+      return effectiveDataKey();
+    },
+    get fill() {
+      return styles().fill;
+    },
+    get stroke() {
+      return styles().stroke;
+    },
+    get strokeWidth() {
+      return styles().strokeWidth;
+    },
+    get strokeOpacity() {
+      return styles().strokeOpacity;
+    },
+    get strokeDasharray() {
+      return styles().strokeDasharray;
+    },
+    get fillOpacity() {
+      return styles().fillOpacity;
+    },
+  });
+  // The RadialBar's own fill object wins. Without one, it paints with the fill object of its theme entry.
+  const themeFillObject = useGraphicalItemThemeFill(effectiveDataKey, explicitProps);
+  const fillObject = createMemo<RechartsFill | undefined>(
+    () => splitFill(props.fill).fillObject ?? themeFillObject(),
+  );
   const id = useUniqueId("recharts-radial-bar", () => props.id);
 
   const settings = (): RadialBarSettings => ({
@@ -499,6 +664,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
     radiusAxisId: merged.radiusAxisId,
     stackId: merged.stackId == null ? undefined : String(merged.stackId),
     barSize: merged.barSize,
+    minAngle: merged.minAngle,
     minPointSize: merged.minPointSize,
     maxBarSize: merged.maxBarSize,
   });
@@ -513,7 +679,7 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
   }
 
   // Per-sector <Cell> overrides (collected from children, in data order).
-  const cells = collectCells(() => props.children);
+  const cells = useCells(() => props.children);
   const sectors = useAppSelector((state) =>
     selectRadialBarSectors(state, merged.radiusAxisId, merged.angleAxisId, settings(), cells()),
   );
@@ -523,10 +689,11 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
     return !merged.hide && s != null && s.length > 0 ? s : null;
   };
 
-  const cornerRadius = (): number | undefined =>
-    typeof merged.cornerRadius === "string"
-      ? parseInt(merged.cornerRadius, 10)
-      : merged.cornerRadius;
+  // What every sector inherits from the RadialBar. The shapes paint with the pattern or gradient.
+  const baseProps = createMemo<Record<string, unknown>>(() => {
+    const svgProps = pickSvgProps(merged);
+    return fillObject() == null ? svgProps : { ...svgProps, fill: getFillUrl(getSeriesFillId(id)) };
+  });
 
   // recharts uses "recharts-area" as the radial-bar layer class (a quirk).
   const layerClass = (): string =>
@@ -540,32 +707,44 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
       ? "recharts-radial-bar-sector"
       : `recharts-radial-bar-sector ${entryClass}`;
 
-  // Tooltip entry: the sectors themselves are the per-item data (the searcher
-  // resolves the value via dataKey). NOTE: the minimal port drops the raw-data
-  // spread, so per-sector value resolution by dataKey is limited until that lands.
-  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => ({
-    dataDefinedOnItem: sectors(),
-    getPosition: () => undefined,
-    settings: {
-      graphicalItemId: id,
-      stroke: merged.stroke,
-      strokeWidth: merged.strokeWidth,
-      fill: merged.fill,
-      nameKey: undefined,
-      dataKey: merged.dataKey,
-      name: getTooltipNameProp(merged.name, merged.dataKey),
-      hide: merged.hide,
-      type: merged.tooltipType,
-      color: merged.fill,
-      unit: "",
-      formatter: merged.formatter,
-    },
-  }));
+  // The tooltip data are the sectors, so an entry here already includes the props of its Cell.
+  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => {
+    const { fill, stroke } = merged;
+    const unthemed = unthemedColors();
+    return {
+      dataDefinedOnItem: sectors(),
+      getPosition: () => undefined,
+      getEntryColor: (sector) => getEntryColor(sector, fill, stroke, unthemed),
+      settings: {
+        graphicalItemId: id,
+        stroke,
+        strokeWidth: merged.strokeWidth,
+        fill,
+        nameKey: undefined,
+        dataKey: merged.dataKey,
+        name: getTooltipNameProp(merged.name, merged.dataKey),
+        hide: merged.hide,
+        type: merged.tooltipType,
+        color: fill,
+        unit: "",
+        formatter: merged.formatter,
+      },
+    };
+  });
 
-  // One legend entry per data row (recharts' selectRadialBarLegendPayload) —
-  // value/color come from each row's `name`/`fill`.
-  const legendPayload = useAppSelector((state) =>
+  // RadialBar has one legend item per data entry, so each item shows the color its own sector renders with.
+  const legendEntries = useAppSelector((state) =>
     selectRadialBarLegendPayload(state, merged.legendType),
+  );
+  const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() =>
+    (legendEntries() ?? []).map((entry, index) => {
+      const payload = { ...entry.payload, ...getCellSectorProps(cells()[index]) };
+      return {
+        ...entry,
+        color: getEntryColor(payload, merged.fill, merged.stroke, unthemedColors()),
+        fill: getEntryFillObject(payload, fillObject()),
+      };
+    }),
   );
 
   const polarLayout = usePolarChartLayout();
@@ -598,37 +777,6 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
     id,
   );
 
-  // Plain props-first pointer/touch callbacks (no tooltip dispatch — only
-  // enter/leave/click drive the active tooltip). Each binds (entry, index).
-  // The handler is read at event time (fresh, never stale), like the touch handlers below.
-  const createItemMouse =
-    (getHandler: () => ((d: RadialBarDataItem, i: number, e: MouseEvent) => void) | undefined) =>
-    (entry: RadialBarDataItem, index: number) =>
-    (event: MouseEvent): void => {
-      getHandler()?.(entry, index, event);
-    };
-  const onItemMouseDown = createItemMouse(() => props.onMouseDown);
-  const onItemMouseUp = createItemMouse(() => props.onMouseUp);
-  const onItemMouseMove = createItemMouse(() => props.onMouseMove);
-  const onItemMouseOver = createItemMouse(() => props.onMouseOver);
-  const onItemMouseOut = createItemMouse(() => props.onMouseOut);
-
-  const onItemTouchStart =
-    (entry: RadialBarDataItem, index: number) =>
-    (event: TouchEvent): void => {
-      props.onTouchStart?.(entry, index, event);
-    };
-  const onItemTouchMove =
-    (entry: RadialBarDataItem, index: number) =>
-    (event: TouchEvent): void => {
-      props.onTouchMove?.(entry, index, event);
-    };
-  const onItemTouchEnd =
-    (entry: RadialBarDataItem, index: number) =>
-    (event: TouchEvent): void => {
-      props.onTouchEnd?.(entry, index, event);
-    };
-
   // Active-sector tracking drives `activeShape` (the hovered sector renders with
   // the activeShape option instead of the regular shape). Matches Pie's pattern.
   const activeIndex = useAppSelector(selectActiveTooltipIndex);
@@ -643,118 +791,177 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
   // truthy, so a falsy `activeShape={false}` never marks a sector active.
   const isSectorActiveShape = (index: number): boolean =>
     Boolean(merged.activeShape) && isSectorActive(index);
-  const sectorOption = (index: number): RadialBarProps["shape"] =>
-    isSectorActive(index) && merged.activeShape != null ? merged.activeShape : merged.shape;
+
+  const labelListEntries = createMemo<ReadonlyArray<PolarLabelListEntry> | undefined>(
+    () =>
+      isAnimating()
+        ? undefined
+        : visibleSectors()?.map((sector) => ({
+            value: sector.value,
+            payload: sector.payload,
+            parentViewBox: undefined,
+            clockWise: false,
+            viewBox: {
+              cx: sector.cx,
+              cy: sector.cy,
+              innerRadius: sector.innerRadius,
+              outerRadius: sector.outerRadius,
+              startAngle: sector.startAngle,
+              endAngle: sector.endAngle,
+              clockWise: false,
+            },
+            fill: sector.fill,
+          })),
+    { lazy: true },
+  );
+  // The same color as in Tooltip and Legend.
+  const labelColors: DataLabelColors = {
+    hasFilledShapes: true,
+    getShapeColors: (index) =>
+      getEntryShapeColors(sectors()?.[index], merged.fill, merged.stroke, unthemedColors()),
+  };
+
+  const renderSector = (
+    entry: Accessor<RadialBarDataItem>,
+    index: number,
+    frame: Accessor<AnimatedItemsFrame<RadialBarDataItem>>,
+  ): JSX.Element => {
+    const isActive = createMemo(() => isSectorActiveShape(index));
+    const events = createMemo(() => ({
+      ...adaptEventsOfChild(props, entry, () => index, itemDispatchEvents),
+      onMouseEnter: (event: MouseEvent) => onItemEnter(entry(), index)(event),
+      onMouseLeave: (event: MouseEvent) => onItemLeave(entry(), index)(event),
+      onClick: (event: MouseEvent) => onItemClick(entry(), index)(event),
+    }));
+    const sectorProps = createMemo<RadialBarSectorProps>(() => {
+      const { animationElapsedTime, isEntrance } = frame();
+      return {
+        ...baseProps(),
+        cornerRadius: parseCornerRadius(merged.cornerRadius),
+        ...getEntryStyleOverrides(entry(), unthemedColors()),
+        ...entry(),
+        // a data entry with its own fill object paints with its own definition
+        ...(readEntryFill(entry().payload).fillObject == null
+          ? undefined
+          : { fill: getFillUrl(getEntryFillId(id, index)) }),
+        ...(isActive()
+          ? getActiveStyleOverrides(merged.activeShape, themedActiveStyles(), entry())
+          : undefined),
+        ...events(),
+        class: sectorClass(entry().class),
+        forceCornerRadius: merged.forceCornerRadius,
+        cornerIsExternal: merged.cornerIsExternal,
+        animationElapsedTime,
+        isAnimating: isAnimating() || animationElapsedTime < 1,
+        isEntrance,
+        isActive: isActive(),
+        index,
+      };
+    });
+    return (
+      <Show
+        when={isActive()}
+        fallback={<RadialBarSector {...sectorProps()} option={merged.shape} />}
+      >
+        <ZIndexLayer zIndex={DefaultZIndexes.activeBar}>
+          <RadialBarSector {...sectorProps()} option={merged.activeShape} />
+        </ZIndexLayer>
+      </Show>
+    );
+  };
 
   return (
     <>
       <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-      <SetLegendPayload id={id} legendPayload={legendPayload() ?? []} />
+      <SetLegendPayload id={id} legendPayload={legendPayload()} />
       <Show when={visibleSectors()}>
-        {(secs) => (
-          // Wrapped in <ZIndexLayer> (default 300) so a `zIndex` prop relayers the
-          // whole radial-bar item into its portal — recharts wraps the entire
-          // `.recharts-area` Layer in ZIndexLayer. The background keeps its own
-          // nested ZIndexLayer (barBackground = -50), re-portaling below the bars.
-          // The stable `.recharts-area` Layer must be the ZIndexLayer's SINGLE DOM
-          // child: a Portal whose mount receives multiple dynamic siblings (the
-          // background/sectors/labels) directly APPENDS them instead of reconciling
-          // (frames accumulate), so — like Pie's `.recharts-pie` — one stable <g>
-          // wraps everything (this is also exactly recharts' `.recharts-area` wrap).
-          <ZIndexLayer zIndex={merged.zIndex}>
-            <Layer class={layerClass()}>
-              <PolarLabelListContextProvider
-                value={() =>
-                  !isAnimating()
-                    ? secs().map((sector): PolarLabelListEntry => ({
-                        value: sector.value,
-                        payload: sector.payload,
-                        parentViewBox: undefined,
-                        fill: typeof sector.fill === "string" ? sector.fill : undefined,
-                        viewBox: {
-                          cx: sector.cx,
-                          cy: sector.cy,
-                          innerRadius: sector.innerRadius,
-                          outerRadius: sector.outerRadius,
-                          startAngle: sector.startAngle,
-                          endAngle: sector.endAngle,
-                          clockWise: false,
-                        },
-                      }))
-                    : undefined
-                }
-              >
-                <Show when={merged.background}>
-                  {(bg) => (
-                    <RadialBarBackground
-                      sectors={secs()}
-                      background={bg()}
-                      cornerRadius={merged.cornerRadius}
-                    />
-                  )}
+        {(secs) => {
+          const hasEntryFills = createMemo(() =>
+            hasEntryFillObjects(secs().map((sector) => sector.payload)),
+          );
+          return (
+            // The Layer must be the only child of the ZIndexLayer: a Portal appends several dynamic
+            // siblings instead of reconciling them.
+            <ZIndexLayer zIndex={merged.zIndex}>
+              <Layer class={layerClass()}>
+                <Show when={fillObject() != null || hasEntryFills()}>
+                  <defs>
+                    <Show when={fillObject()}>
+                      {(seriesFill) => (
+                        <FillObjectDefinition
+                          id={getSeriesFillId(id)}
+                          fillObject={seriesFill()}
+                          color={merged.fill}
+                        />
+                      )}
+                    </Show>
+                    <Show when={hasEntryFills()}>
+                      <EntryFillDefinitions
+                        id={id}
+                        entries={secs().map((sector, index) => ({
+                          index,
+                          payload: sector.payload,
+                          color: getEntryShapeColors(
+                            sector.payload,
+                            merged.fill,
+                            merged.stroke,
+                            unthemedColors(),
+                          ).fill,
+                        }))}
+                      />
+                    </Show>
+                  </defs>
                 </Show>
-                {/* Sector enter/update animation via the new v3.9 engine: matched sectors
-                tween start/end angle from prev to next, added sectors sweep endAngle
-                from startAngle to final. isAnimationActive=false → t=1 → final sectors
-                → byte-identical to the static render. polarLayout is read untracked for
-                the AnimatedItems layout prop (mirrors Pie): the outer Show already gates
-                on visible sectors, so the layout is always defined here. */}
-                <AnimatedItems
-                  animationInput={secs()}
-                  animationIdPrefix="recharts-radialbar-"
-                  items={secs()}
-                  previousItemsRef={previousSectorsRef}
-                  isAnimationActive={merged.isAnimationActive}
-                  animationBegin={merged.animationBegin}
-                  animationDuration={merged.animationDuration}
-                  animationEasing={merged.animationEasing}
-                  onAnimationStart={handleAnimationStart}
-                  onAnimationEnd={handleAnimationEnd}
-                  animationInterpolateFn={merged.animationInterpolateFn}
-                  animationMatchBy={merged.animationMatchBy}
-                  layout={untrack(() => polarLayout()) ?? "centric"}
-                >
-                  {(frame, animationElapsedTime, isEntrance) => (
-                    <Layer class="recharts-radial-bar-sectors">
-                      <For each={frame}>
-                        {(entry, i) => (
-                          <RadialBarSector
-                            {...entry}
-                            index={i()}
-                            isActive={isSectorActiveShape(i())}
-                            option={sectorOption(i())}
-                            animationElapsedTime={animationElapsedTime}
-                            isAnimating={isAnimating() || animationElapsedTime < 1}
-                            isEntrance={isEntrance}
-                            class={sectorClass(entry.class)}
-                            fill={entry.fill ?? merged.fill}
-                            stroke={entry.stroke ?? merged.stroke}
-                            strokeWidth={entry.strokeWidth ?? merged.strokeWidth}
-                            cornerRadius={cornerRadius()}
-                            forceCornerRadius={merged.forceCornerRadius}
-                            cornerIsExternal={merged.cornerIsExternal}
-                            onMouseEnter={onItemEnter(entry, i())}
-                            onMouseLeave={onItemLeave(entry, i())}
-                            onClick={onItemClick(entry, i())}
-                            onMouseDown={onItemMouseDown(entry, i())}
-                            onMouseUp={onItemMouseUp(entry, i())}
-                            onMouseMove={onItemMouseMove(entry, i())}
-                            onMouseOver={onItemMouseOver(entry, i())}
-                            onMouseOut={onItemMouseOut(entry, i())}
-                            onTouchStart={onItemTouchStart(entry, i())}
-                            onTouchMove={onItemTouchMove(entry, i())}
-                            onTouchEnd={onItemTouchEnd(entry, i())}
-                          />
-                        )}
-                      </For>
+                <Show when={merged.background}>
+                  {(background) => (
+                    <Layer class="recharts-radial-bar-background">
+                      <RadialBarBackground
+                        sectors={secs()}
+                        background={background()}
+                        cornerRadius={merged.cornerRadius}
+                        radialBarProps={props}
+                      />
                     </Layer>
                   )}
-                </AnimatedItems>
-                <LabelListFromLabelProp label={merged.label} />
-              </PolarLabelListContextProvider>
-            </Layer>
-          </ZIndexLayer>
-        )}
+                </Show>
+                <DataLabelThemeContextProvider value={resolveLabelTheme}>
+                  <DataLabelColorsContextProvider value={labelColors}>
+                    <PolarLabelListContextProvider value={labelListEntries}>
+                      <Layer class="recharts-radial-bar-sectors">
+                        <AnimatedItems
+                          animationInput={secs()}
+                          animationIdPrefix="recharts-radialbar-"
+                          items={secs()}
+                          previousItemsRef={previousSectorsRef}
+                          isAnimationActive={merged.isAnimationActive}
+                          animationBegin={merged.animationBegin}
+                          animationDuration={merged.animationDuration}
+                          animationEasing={merged.animationEasing}
+                          onAnimationStart={handleAnimationStart}
+                          onAnimationEnd={handleAnimationEnd}
+                          animationInterpolateFn={merged.animationInterpolateFn}
+                          animationMatchBy={merged.animationMatchBy}
+                          layout={untrack(() => polarLayout()) ?? "centric"}
+                          renderFrame={(frame) => (
+                            <Layer>
+                              {/* Keyed by index: the sectors are new objects in every frame, and
+                                  their elements must stay mounted while they animate. */}
+                              <For each={frame().items} keyed={false}>
+                                {(entry, index) => <>{renderSector(entry, index, frame)}</>}
+                              </For>
+                            </Layer>
+                          )}
+                        />
+                        <LabelListFromLabelProp label={merged.label} />
+                        {props.children}
+                      </Layer>
+                    </PolarLabelListContextProvider>
+                  </DataLabelColorsContextProvider>
+                </DataLabelThemeContextProvider>
+              </Layer>
+            </ZIndexLayer>
+          );
+        }}
       </Show>
     </>
   );

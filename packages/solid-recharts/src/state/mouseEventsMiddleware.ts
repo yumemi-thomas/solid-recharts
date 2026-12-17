@@ -8,16 +8,43 @@ import { selectActivePropsFromChartPointer } from "./selectors/tooltipSelectors"
 import { selectTooltipEventType } from "./selectors/selectTooltipEventType";
 import type { RechartsStore } from "./store";
 import { isEventThrottled } from "./isEventThrottled";
+import { createPerStoreState } from "./perStore";
 
 /*
  * This single rafId is safe because:
- * 1. Each chart has its own store instance
+ * 1. Each chart has its own store, and this state is kept per store
  * 2. mouseMove only fires from one DOM element (the chart wrapper)
  * 3. Rapid mousemove events from the same element SHOULD throttle — we only care about the latest position
  */
-let rafId: number | null = null;
-let timeoutId: ReturnType<typeof setTimeout> | null = null;
-let latestChartPointer: RelativePointer | null = null;
+type MouseMoveState = {
+  rafId: number | null;
+  timeoutId: ReturnType<typeof setTimeout> | null;
+  latestChartPointer: RelativePointer | null;
+};
+
+const getMouseMoveState = createPerStoreState<MouseMoveState>(() => ({
+  rafId: null,
+  timeoutId: null,
+  latestChartPointer: null,
+}));
+
+/**
+ * Hides the tooltip, and drops a mousemove that is still waiting for its frame or timeout: running it
+ * after the mouse has left the chart would show the tooltip again.
+ */
+export function dispatchMouseLeaveChart(store: RechartsStore): void {
+  const pending = getMouseMoveState(store);
+  if (pending.rafId !== null) {
+    cancelAnimationFrame(pending.rafId);
+    pending.rafId = null;
+  }
+  if (pending.timeoutId !== null) {
+    clearTimeout(pending.timeoutId);
+    pending.timeoutId = null;
+  }
+  pending.latestChartPointer = null;
+  store.actions.tooltip.mouseLeaveChart();
+}
 
 export function dispatchMouseClick(store: RechartsStore, mousePointer: HTMLMousePointer): void {
   const activeProps = selectActivePropsFromChartPointer(
@@ -34,20 +61,21 @@ export function dispatchMouseClick(store: RechartsStore, mousePointer: HTMLMouse
 }
 
 export function dispatchMouseMove(store: RechartsStore, mousePointer: HTMLMousePointer): void {
+  const pending = getMouseMoveState(store);
   const state = store.state;
   const { throttleDelay, throttledEvents } = state.eventSettings;
   const isThrottled = isEventThrottled(throttledEvents, "mousemove");
 
-  if (rafId !== null) {
-    cancelAnimationFrame(rafId);
-    rafId = null;
+  if (pending.rafId !== null) {
+    cancelAnimationFrame(pending.rafId);
+    pending.rafId = null;
   }
-  if (timeoutId !== null && (typeof throttleDelay !== "number" || !isThrottled)) {
-    clearTimeout(timeoutId);
-    timeoutId = null;
+  if (pending.timeoutId !== null && (typeof throttleDelay !== "number" || !isThrottled)) {
+    clearTimeout(pending.timeoutId);
+    pending.timeoutId = null;
   }
 
-  latestChartPointer = getRelativeCoordinate(mousePointer);
+  pending.latestChartPointer = getRelativeCoordinate(mousePointer);
 
   const callback = (): void => {
     const currentState = store.state;
@@ -55,14 +83,17 @@ export function dispatchMouseMove(store: RechartsStore, mousePointer: HTMLMouseP
       currentState,
       currentState.tooltip.settings.shared,
     );
-    if (!latestChartPointer) {
-      rafId = null;
-      timeoutId = null;
+    if (!pending.latestChartPointer) {
+      pending.rafId = null;
+      pending.timeoutId = null;
       return;
     }
 
     if (tooltipEventType === "axis") {
-      const activeProps = selectActivePropsFromChartPointer(currentState, latestChartPointer);
+      const activeProps = selectActivePropsFromChartPointer(
+        currentState,
+        pending.latestChartPointer,
+      );
       if (activeProps?.activeIndex != null) {
         store.actions.tooltip.setMouseOverAxisIndex({
           activeIndex: activeProps.activeIndex,
@@ -70,11 +101,11 @@ export function dispatchMouseMove(store: RechartsStore, mousePointer: HTMLMouseP
           activeCoordinate: activeProps.activeCoordinate,
         });
       } else {
-        store.actions.tooltip.mouseLeaveChart();
+        dispatchMouseLeaveChart(store);
       }
     }
-    rafId = null;
-    timeoutId = null;
+    pending.rafId = null;
+    pending.timeoutId = null;
   };
 
   if (!isThrottled) {
@@ -83,10 +114,10 @@ export function dispatchMouseMove(store: RechartsStore, mousePointer: HTMLMouseP
   }
 
   if (throttleDelay === "raf") {
-    rafId = requestAnimationFrame(callback);
+    pending.rafId = requestAnimationFrame(callback);
   } else if (typeof throttleDelay === "number") {
-    if (timeoutId === null) {
-      timeoutId = setTimeout(callback, throttleDelay);
+    if (pending.timeoutId === null) {
+      pending.timeoutId = setTimeout(callback, throttleDelay);
     }
   }
 }

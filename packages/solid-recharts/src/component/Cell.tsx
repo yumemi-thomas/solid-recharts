@@ -103,8 +103,11 @@ export const collectCells = (
     const prev = currentCellRegistrar;
     currentCellRegistrar = (cell) => collected.push(cell);
     try {
+      // Read the children in this memo, not in the one inside `children()`: a <Cell> renders undefined,
+      // so replacing one <Cell> by another is no change for that memo, and it would not notify this one.
+      const evaluated = childrenAccessor();
       // Resolving the children evaluates each <Cell>, triggering its registration.
-      void children(childrenAccessor)();
+      void children(() => evaluated)();
     } finally {
       currentCellRegistrar = prev;
     }

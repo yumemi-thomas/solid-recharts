@@ -22,6 +22,17 @@ export function useAppStore(): RechartsStore | undefined {
 }
 
 /**
+ * Returns a stable function that reads the current state on demand (or `undefined` outside of a
+ * chart). Unlike {@link useAppSelector} it does NOT subscribe: use it to resolve state lazily
+ * inside event handlers when subscribing would re-run on every store update.
+ * The state is a store, so reads in a reactive scope still track: wrap those in `untrack`.
+ */
+export function useAppStateReader(): () => RechartsRootState | undefined {
+  const store = useContext(RechartsStoreContext);
+  return () => store?.state;
+}
+
+/**
  * Recharts variant of react-redux's `useSelector`, ported to Solid.
  *
  * Unlike react-redux (which throws outside its Provider), this returns an
@@ -29,14 +40,19 @@ export function useAppStore(): RechartsStore | undefined {
  * inside a chart (props read from the store) and standalone (props explicit).
  *
  * @param selector pulls a value out of the root state; only called inside a chart.
+ * @param equals keeps the previous value (and does not notify) when it returns true.
  * @returns an accessor for the selected value, or `undefined` outside a chart.
  */
 export function useAppSelector<T>(
   selector: (state: RechartsRootState) => T,
+  equals?: (prev: T, next: T) => boolean,
 ): Accessor<T | undefined> {
   const store = useContext(RechartsStoreContext);
   if (store == null) {
     return () => undefined;
   }
-  return createMemo(() => selector(store.state));
+  if (equals == null) {
+    return createMemo(() => selector(store.state));
+  }
+  return createMemo(() => selector(store.state), { equals });
 }

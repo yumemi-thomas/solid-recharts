@@ -6,6 +6,7 @@
 // MINIMAL PORT. Deferred (documented): the `cells` parameter + Cell-derived
 // displayedData (no Cells), and `selectPieLegend` (legend wiring is a follow-up).
 // `selectUnfilteredPolarItems` is inlined here (polarSelectors not ported yet).
+import { readEntryFill } from "../../fill/fillDefinitions";
 import { RechartsRootState } from "../store";
 import { GraphicalItemId, PolarGraphicalItemSettings } from "../graphicalItemsSlice";
 import { selectChartDataAndAlwaysIgnoreIndexes } from "./dataSelectors";
@@ -70,17 +71,12 @@ export const selectPieLegend = (
     return undefined;
   }
   return displayedData.map((entry, i): LegendPayload => {
-    const row: Record<string, unknown> =
-      typeof entry === "object" && entry != null ? { ...entry } : {};
-    const cell = cells?.[i];
-    const cellFill = typeof cell?.fill === "string" ? cell.fill : undefined;
-    const rowFill = typeof row.fill === "string" ? row.fill : undefined;
     // recharts: name defaults to pieSettings.name (NOT the row index), then
     // getTooltipNameProp falls back to the dataKey string when name is nullish.
     const nameRaw: unknown = getValueByDataKey(entry, pieSettings.nameKey, pieSettings.name);
     return {
       value: getTooltipNameProp(nameRaw, pieSettings.dataKey),
-      color: cellFill ?? rowFill ?? pieSettings.fill,
+      color: readEntryFill(cells?.[i]).color ?? readEntryFill(entry).color ?? pieSettings.fill,
       type: pieSettings.legendType,
       payload: typeof entry === "object" && entry != null ? entry : undefined,
       dataKey: pieSettings.dataKey,

@@ -1592,4 +1592,37 @@ describe("<YAxis />", () => {
     expect(calculatedYAxisWidth).toBe(88); // 80 width + 6 tick size + 2 tick margin
     expect(yAxisLine).toHaveAttribute("width", "88");
   });
+
+  it("should render y-axis with dynamically calculated width even after starting from empty data", () => {
+    mockGetBoundingClientRect({ width: 80, height: 30 });
+
+    const ticks = [0, 800, 1600, 2400];
+    const [chartData, setChartData] = createSignal<typeof data>([]);
+    const { container } = render(() => (
+      <BarChart width={400} height={300} data={chartData()}>
+        <YAxis width="auto" ticks={ticks} />
+        <Bar dataKey="amt" />
+      </BarChart>
+    ));
+    setChartData(data);
+    flush();
+
+    // Get all tick elements from the rendered Y-axis
+    const tickElements = container.querySelectorAll(".recharts-cartesian-axis-tick-value");
+
+    const yAxis = container.querySelector(".yAxis");
+    assertNotNull(yAxis);
+    const yAxisLine = yAxis.querySelector("line");
+
+    const calculatedYAxisWidth = getCalculatedYAxisWidth({
+      ticks: Array.from(tickElements),
+      tickSize: 6,
+      tickMargin: 2,
+      label: undefined,
+      labelGapWithTick: 5,
+    });
+
+    expect(calculatedYAxisWidth).toBe(88); // 80 width + 6 tick size + 2 tick margin
+    expect(yAxisLine).toHaveAttribute("width", "88");
+  });
 });

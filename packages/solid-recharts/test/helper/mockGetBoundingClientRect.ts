@@ -1,8 +1,8 @@
-// Ported from recharts 3.8.1 test/helper/mockGetBoundingClientRect.ts.
+// Ported from recharts 3.11.3 test/helper/mockGetBoundingClientRect.ts.
 // `getMockDomRect`, `mockGetBoundingClientRect`, and
 // `mockSequenceOfGetBoundingClientRect` are ported.
 import { vi } from "vitest";
-import { mockHTMLElementProperty } from "./mockHTMLElementProperty";
+import { mockHTMLElementGetter, mockHTMLElementProperty } from "./mockHTMLElementProperty";
 
 type NonEmptyArray<T> = [T, ...T[]];
 
@@ -28,7 +28,7 @@ export function getMockDomRect(partial: Partial<DOMRect> = {}): DOMRect {
  * Assumes vitest `restoreMocks` is on (no explicit cleanup available).
  *
  * @param rect overrides getBoundingClientRect return value in the mock
- * @param mockClientHeightWidth overrides offsetWidth/offsetHeight with the same values as rect
+ * @param mockClientHeightWidth overrides offsetWidth/offsetHeight and clientWidth/clientHeight with the same values as rect
  */
 export function mockGetBoundingClientRect(
   rect: Partial<DOMRect>,
@@ -40,6 +40,8 @@ export function mockGetBoundingClientRect(
   if (mockClientHeightWidth) {
     mockHTMLElementProperty("offsetHeight", mockDomRect.height);
     mockHTMLElementProperty("offsetWidth", mockDomRect.width);
+    mockHTMLElementProperty("clientHeight", mockDomRect.height);
+    mockHTMLElementProperty("clientWidth", mockDomRect.width);
   }
 }
 
@@ -60,7 +62,14 @@ export function mockSequenceOfGetBoundingClientRect(
   spy.mockReturnValue(mockDomRects[mockDomRects.length - 1]!);
 
   if (mockClientHeightWidth) {
-    mockHTMLElementProperty("offsetHeight", mockDomRects[0]!.height);
-    mockHTMLElementProperty("offsetWidth", mockDomRects[0]!.width);
+    // Each read of offsetWidth (or offsetHeight) returns the next rect in the sequence, like getBoundingClientRect
+    const last = mockDomRects.length - 1;
+    let widthReads = 0;
+    let heightReads = 0;
+    mockHTMLElementGetter("offsetWidth", () => mockDomRects[Math.min(widthReads++, last)]!.width);
+    mockHTMLElementGetter(
+      "offsetHeight",
+      () => mockDomRects[Math.min(heightReads++, last)]!.height,
+    );
   }
 }

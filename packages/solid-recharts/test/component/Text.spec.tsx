@@ -18,6 +18,18 @@ describe("<Text />", () => {
     mockGetBoundingClientRect(mockRect);
   });
 
+  test("retains the legacy fill when no theme is provided", () => {
+    const { container } = render(() => (
+      <Surface width={300} height={300}>
+        <Text>text</Text>
+      </Surface>
+    ));
+
+    const text = container.querySelector("text");
+    assertNotNull(text);
+    expect(text).toHaveStyle({ fill: "#808080" });
+  });
+
   test("Does not wrap long text if enough width", () => {
     render(() => (
       <Surface width={300} height={300}>
@@ -31,6 +43,55 @@ describe("<Text />", () => {
     expect(text).toBeInTheDocument();
 
     expect(text?.children).toHaveLength(1);
+  });
+
+  test.each([
+    ["emoji", "😀😃", ["😀", "😃"]],
+    ["Japanese hiragana", "あいう", ["あ", "い", "う"]],
+    ["Japanese katakana", "アイウ", ["ア", "イ", "ウ"]],
+    ["Chinese Han characters", "中文汉", ["中", "文", "汉"]],
+    ["supplementary Han characters", "𠮷𠀀", ["𠮷", "𠀀"]],
+    ["mixed kana, Han and emoji", "あ中😀", ["あ", "中", "😀"]],
+  ])("wraps %s on code-point boundaries with breakAll", (_, value, expected) => {
+    const { container } = render(() => (
+      <Surface width={300} height={300}>
+        <Text width={25} breakAll>
+          {value}
+        </Text>
+      </Surface>
+    ));
+
+    const lines = Array.from(
+      container.querySelectorAll("text > tspan"),
+      (line) => line.textContent,
+    );
+    expect(lines).toEqual(expected);
+  });
+
+  test.each([
+    ["emoji", "😀😃😄", "😀…"],
+    ["supplementary Han", "𠮷𠀀𠮷", "𠮷…"],
+    ["mixed kana and emoji", "あ😀い", "あ…"],
+  ])("keeps %s intact when breakAll is truncated by maxLines", (_, value, expected) => {
+    vi.spyOn(DOMUtils, "getStringSize").mockImplementation((text) => ({
+      width: Array.from(String(text)).reduce((sum, character) => {
+        const isNarrow = character === "…" || /^[\uD800-\uDFFF]$/.test(character);
+        return sum + (isNarrow ? 10 : 25);
+      }, 0),
+      height: 17,
+    }));
+    const { container } = render(() => (
+      <Surface width={300} height={300}>
+        <Text width={50} maxLines={1} breakAll>
+          {value}
+        </Text>
+      </Surface>
+    ));
+    const lines = Array.from(
+      container.querySelectorAll("text > tspan"),
+      (line) => line.textContent,
+    );
+    expect(lines).toEqual([expected]);
   });
 
   test("renders number children", () => {
@@ -47,6 +108,200 @@ describe("<Text />", () => {
     expect(text).toBeInTheDocument();
 
     expect(text.textContent).toBe("12345");
+  });
+
+  test("renders text along a path", () => {
+    const pathData = "M0,0 A10,10,0,1,0,20,0";
+    const { container } = render(() => (
+      <Surface width={300} height={300}>
+        <Text textPath={pathData}>text</Text>
+      </Surface>
+    ));
+
+    const text = container.querySelector("text");
+    assertNotNull(text);
+    const path = text.querySelector("defs path");
+    const textPath = text.querySelector("textPath");
+    assertNotNull(path);
+    assertNotNull(textPath);
+
+    expect(path).toHaveAttribute("d", pathData);
+    expect(textPath).toHaveAttribute("xlink:href", `#${path.id}`);
+    expect(textPath).toHaveTextContent("text");
+  });
+
+  test.each([".5em", "0.5em"])("centers the text vertically when capHeight is %s", (capHeight) => {
+    const { container } = render(() => (
+      <Surface width={300} height={300}>
+        <Text x={10} y={10} verticalAnchor="middle" capHeight={capHeight}>
+          hello
+        </Text>
+      </Surface>
+    ));
+
+    const tspan = container.querySelector("tspan");
+    assertNotNull(tspan);
+    expect(tspan).toHaveAttribute("dy", "0.25em");
+  });
+
+  describe("textPath interactions", () => {
+    const pathData = "M0,0 A10,10,0,1,0,20,0";
+
+    function getText(container: HTMLElement, id: string): SVGTextElement {
+      const text = container.querySelector<SVGTextElement>(`text#${id}`);
+      assertNotNull(text);
+      return text;
+    }
+
+    function getTextPath(text: SVGTextElement): SVGTextPathElement {
+      const textPath = text.querySelector<SVGTextPathElement>("textPath");
+      assertNotNull(textPath);
+      return textPath;
+    }
+
+    test("uses width to wrap regular text but not textPath text", () => {
+      const content = "one two";
+      const { container } = render(() => (
+        <Surface width={300} height={300}>
+          <Text id="wrapped" width={50}>
+            {content}
+          </Text>
+          <Text id="path" textPath={pathData} width={50}>
+            {content}
+          </Text>
+        </Surface>
+      ));
+
+      expect(getText(container, "wrapped").querySelectorAll("tspan")).toHaveLength(2);
+
+      const pathText = getText(container, "path");
+      expect(pathText.querySelectorAll("tspan")).toHaveLength(0);
+      expect(getTextPath(pathText)).toHaveTextContent(content);
+    });
+
+    test("uses breakAll for regular text but not textPath text", () => {
+      const content = "abcd";
+      const { container } = render(() => (
+        <Surface width={300} height={300}>
+          <Text id="word-break" width={50}>
+            {content}
+          </Text>
+          <Text id="character-break" width={50} breakAll>
+            {content}
+          </Text>
+          <Text id="path" textPath={pathData} width={50} breakAll>
+            {content}
+          </Text>
+        </Surface>
+      ));
+
+      expect(getText(container, "word-break").querySelectorAll("tspan")).toHaveLength(1);
+      expect(getText(container, "character-break").querySelectorAll("tspan")).toHaveLength(4);
+
+      const pathText = getText(container, "path");
+      expect(pathText.querySelectorAll("tspan")).toHaveLength(0);
+      expect(getTextPath(pathText)).toHaveTextContent(content);
+    });
+
+    test("uses lineHeight for regular text but not textPath text", () => {
+      const content = "one two";
+      const { container } = render(() => (
+        <Surface width={300} height={300}>
+          <Text id="line-height" width={50} lineHeight="2em">
+            {content}
+          </Text>
+          <Text id="path" textPath={pathData} width={50} lineHeight="2em">
+            {content}
+          </Text>
+        </Surface>
+      ));
+
+      const lineHeightText = getText(container, "line-height");
+      const lineHeightTspans = lineHeightText.querySelectorAll("tspan");
+      expect(lineHeightTspans).toHaveLength(2);
+      expect(lineHeightTspans[1]).toHaveAttribute("dy", "2em");
+
+      const pathText = getText(container, "path");
+      expect(pathText.querySelectorAll("tspan")).toHaveLength(0);
+      expect(getTextPath(pathText)).not.toHaveAttribute("dy");
+    });
+
+    test("uses maxLines for regular text but not textPath text", () => {
+      const content = "one two three four five six";
+      const { container } = render(() => (
+        <Surface width={300} height={300}>
+          <Text id="unlimited" width={100}>
+            {content}
+          </Text>
+          <Text id="limited" width={100} maxLines={1}>
+            {content}
+          </Text>
+          <Text id="path" textPath={pathData} width={100} maxLines={1}>
+            {content}
+          </Text>
+        </Surface>
+      ));
+
+      expect(getText(container, "unlimited").querySelectorAll("tspan").length).toBeGreaterThan(1);
+
+      const limitedText = getText(container, "limited");
+      expect(limitedText.querySelectorAll("tspan")).toHaveLength(1);
+      expect(limitedText.textContent).toMatch(/…$/);
+
+      const pathText = getText(container, "path");
+      expect(pathText.querySelectorAll("tspan")).toHaveLength(0);
+      expect(getTextPath(pathText)).toHaveTextContent(content);
+    });
+
+    test("uses verticalAnchor for regular text but not textPath text", () => {
+      const { container } = render(() => (
+        <Surface width={300} height={300}>
+          <Text id="start" verticalAnchor="start">
+            text
+          </Text>
+          <Text id="end" verticalAnchor="end">
+            text
+          </Text>
+          <Text id="path-start" textPath={pathData} verticalAnchor="start">
+            text
+          </Text>
+          <Text id="path-end" textPath={pathData} verticalAnchor="end">
+            text
+          </Text>
+        </Surface>
+      ));
+
+      const startText = getText(container, "start").querySelector("tspan");
+      const endText = getText(container, "end").querySelector("tspan");
+      assertNotNull(startText);
+      assertNotNull(endText);
+      expect(startText.getAttribute("dy")).not.toEqual(endText.getAttribute("dy"));
+
+      for (const id of ["path-start", "path-end"]) {
+        const pathText = getText(container, id);
+        expect(pathText.querySelectorAll("tspan")).toHaveLength(0);
+        expect(getTextPath(pathText)).not.toHaveAttribute("dy");
+      }
+    });
+
+    test("keeps textAnchor and styles when textPath is set", () => {
+      const { container } = render(() => (
+        <Surface width={300} height={300}>
+          <Text id="regular" textAnchor="middle" style={{ "font-size": "20px" }}>
+            text
+          </Text>
+          <Text id="path" textPath={pathData} textAnchor="middle" style={{ "font-size": "20px" }}>
+            text
+          </Text>
+        </Surface>
+      ));
+
+      for (const id of ["regular", "path"]) {
+        const text = getText(container, id);
+        expect(text).toHaveAttribute("text-anchor", "middle");
+        expect(text).toHaveStyle({ fontSize: "20px" });
+      }
+    });
   });
 
   test("renders boolean children", () => {
@@ -239,6 +494,22 @@ describe("<Text />", () => {
   });
 
   describe("maxLines", () => {
+    test.each([
+      { children: null, breakAll: false },
+      { children: undefined, breakAll: false },
+      { children: "", breakAll: true },
+    ])("renders nothing for $children with breakAll=$breakAll", ({ children, breakAll }) => {
+      const { container } = render(() => (
+        <Surface width={300} height={200}>
+          <Text width={300} maxLines={1} breakAll={breakAll}>
+            {children}
+          </Text>
+        </Surface>
+      ));
+
+      expect(container.querySelector("text")).not.toBeInTheDocument();
+    });
+
     test("does not do anything when maxLines are not exceeded", () => {
       render(() => (
         <Surface width={300} height={200}>

@@ -1,32 +1,40 @@
 import { createSignal, type Accessor } from "solid-js";
+import type { ImplicitLabelType } from "../component/Label";
 
 /**
- * Captures the axis label `<text>` that `CartesianAxis` hands to its `labelRef`
- * (recharts' `labelRef`), so `height="auto"` / `width="auto"` can measure it. The
- * element is a signal: the label renders into a z-index portal that may not exist
- * yet when the first measurement runs, so the measuring effect must re-run once it
- * does. `ownedWrite`: the ref callback runs while the label is being created.
+ * Captures an element of `CartesianAxis` (the axis label, or the group of the tick labels), so that
+ * `height="auto"` / `width="auto"` can measure it. The element is a signal: it renders into a z-index
+ * portal that may not exist yet when the first measurement runs, so the measuring effect must run again
+ * once it does. `ownedWrite`: the ref callback runs while the element is being created.
  */
-export function createAxisLabelRef(): {
-  element: Accessor<SVGTextElement | undefined>;
-  ref: (element: SVGTextElement) => void;
+export function createAxisElementRef<T extends Element>(): {
+  element: Accessor<T | undefined>;
+  ref: (element: T) => void;
 } {
-  const [element, setElement] = createSignal<SVGTextElement | undefined>(undefined, {
+  const [element, setElement] = createSignal<T | undefined>(undefined, {
     ownedWrite: true,
   });
   return {
     element,
     ref: (next) => {
-      setElement(next);
+      setElement(() => next);
     },
   };
 }
 
 /**
- * The captured label if it is still on the page. A ref callback is never called
+ * The captured element if it is still on the page. A ref callback is never called
  * again when its element is removed (the axis lost its `label`), so the signal can
- * still hold a detached element that would otherwise be measured as a label.
+ * still hold a detached element that would otherwise be measured.
  */
-export function mountedLabel(element: SVGTextElement | undefined): SVGTextElement | undefined {
+export function mountedElement<T extends Element>(element: T | undefined): T | undefined {
   return element?.isConnected === true ? element : undefined;
+}
+
+/**
+ * Reads every field of an object label, so that an effect that measures the label runs again
+ * when one of them changes while the object stays the same (a reactive `value` that becomes null).
+ */
+export function readLabel(label: ImplicitLabelType | undefined): ImplicitLabelType | undefined {
+  return typeof label === "object" && label !== null ? { ...label } : label;
 }

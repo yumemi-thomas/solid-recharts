@@ -12,7 +12,16 @@
 //     dropped). userEvent → fireEvent.
 //   - tooltip-payload case: value byte-identical; render-count dropped.
 import { describe, expect, it, test, vi } from "vitest";
-import { ErrorBar, Line, LineChart, LineProps, Tooltip, XAxis } from "../../src";
+import {
+  ErrorBar,
+  Line,
+  LineChart,
+  LineProps,
+  RechartsThemeProvider,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "../../src";
 import { selectErrorBarsSettings } from "../../src/state/selectors/axisSelectors";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { selectTooltipPayload } from "../../src/state/selectors/tooltipSelectors";
@@ -214,6 +223,37 @@ describe("<Line />", () => {
     ]);
   });
 
+  describe("null values in vertical layout", () => {
+    const nullData = [
+      { name: "Page A", uv: 400 },
+      { name: "Page B", uv: 300 },
+      { name: "Page C", uv: null },
+      { name: "Page D", uv: 278 },
+      { name: "Page E", uv: 189 },
+    ];
+
+    function renderVerticalLine(connectNulls: boolean): string {
+      const { container } = render(() => (
+        <LineChart width={400} height={400} data={nullData} layout="vertical">
+          <XAxis type="number" />
+          <YAxis dataKey="name" type="category" />
+          <Line dataKey="uv" connectNulls={connectNulls} isAnimationActive={false} />
+        </LineChart>
+      ));
+      const path = container.querySelector(".recharts-line-curve")?.getAttribute("d");
+      assertNotNull(path);
+      return path;
+    }
+
+    it("should break the line at a null value when connectNulls is false", () => {
+      expect(renderVerticalLine(false).match(/M/g)).toHaveLength(2);
+    });
+
+    it("should connect the line across a null value when connectNulls is true", () => {
+      expect(renderVerticalLine(true).match(/M/g)).toHaveLength(1);
+    });
+  });
+
   describe("activeDot", () => {
     test("Renders active dot when activeDot=true", () => {
       const { container } = render(() => (
@@ -237,6 +277,18 @@ describe("<Line />", () => {
 
       showTooltip(container, lineChartMouseHoverTooltipSelector);
       expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(0);
+    });
+
+    test("Renders active dot when activeDot=undefined", () => {
+      const { container } = render(() => (
+        <LineChart width={400} height={400} data={PageData}>
+          <Line dataKey="uv" />
+          <Tooltip />
+        </LineChart>
+      ));
+
+      showTooltip(container, lineChartMouseHoverTooltipSelector);
+      expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(1);
     });
 
     test("passes props to activeDot function", () => {
@@ -271,6 +323,61 @@ describe("<Line />", () => {
           value: 300,
         }),
       );
+    });
+
+    it("uses stroke color from theme for the default dot fill in simple chart", () => {
+      const { container } = render(() => (
+        <RechartsThemeProvider
+          value={{ graphicalItems: [{ stroke: "red", fill: "green", active: { fill: "blue" } }] }}
+        >
+          <LineChart width={400} height={400} data={PageData}>
+            <Line dataKey="uv" />
+            <Tooltip />
+          </LineChart>
+        </RechartsThemeProvider>
+      ));
+      showTooltip(container, lineChartMouseHoverTooltipSelector);
+      const line = container.querySelector(".recharts-line-curve");
+      assertNotNull(line);
+      expect(line).toHaveAttribute("stroke", "red");
+      const dot = container.querySelector(".recharts-dot");
+      assertNotNull(dot);
+      expect(dot).toHaveAttribute("fill", "red");
+      const activeDot = container.querySelector(".recharts-active-dot circle");
+      assertNotNull(activeDot);
+      expect(activeDot).toHaveAttribute("fill", "blue");
+    });
+
+    it("uses correct stroke color from theme for dot fills in chart with two lines", () => {
+      const { container } = render(() => (
+        <RechartsThemeProvider
+          value={{
+            graphicalItems: [
+              { stroke: "red", fill: "green", active: { fill: "blue" } },
+              { stroke: "bronze", fill: "silver", active: { fill: "gold" } },
+            ],
+          }}
+        >
+          <LineChart width={400} height={400} data={PageData}>
+            <Line dataKey="uv" id="line1" />
+            <Line dataKey="pv" id="line2" />
+            <Tooltip />
+          </LineChart>
+        </RechartsThemeProvider>
+      ));
+      showTooltip(container, lineChartMouseHoverTooltipSelector);
+      const line1 = container.querySelector(".recharts-line-curve#line1");
+      assertNotNull(line1);
+      expect(line1).toHaveAttribute("stroke", "bronze");
+      const line2 = container.querySelector(".recharts-line-curve#line2");
+      assertNotNull(line2);
+      expect(line2).toHaveAttribute("stroke", "red");
+      const dot = container.querySelector(".recharts-dot");
+      assertNotNull(dot);
+      expect(dot).toHaveAttribute("fill", "bronze");
+      const activeDot = container.querySelector(".recharts-active-dot circle");
+      assertNotNull(activeDot);
+      expect(activeDot).toHaveAttribute("fill", "gold");
     });
   });
 

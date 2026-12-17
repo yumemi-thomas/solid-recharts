@@ -10,7 +10,7 @@
 //     function child re-runs each frame (Solid components run once).
 // This is the same driver `AnimatedItems` uses; standalone consumers are the shape
 // update-tweens (`Rectangle`, `Trapezoid`).
-import { createSignal, createEffect, untrack } from "solid-js";
+import { type Accessor, createSignal, createEffect, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { createEasingFunction, type EasingInput } from "./easing";
@@ -31,7 +31,10 @@ interface JavascriptAnimateProps {
   canBegin?: boolean;
   onAnimationStart?: () => void;
   onAnimationEnd?: () => void;
-  children: (time: number) => JSX.Element;
+  /** Called again for every frame, so everything it renders is created anew on every frame. */
+  children?: (time: number) => JSX.Element;
+  /** Called once, with the time as an accessor, so the elements it renders stay mounted. Wins over `children`. */
+  renderStable?: (time: Accessor<number>) => JSX.Element;
 }
 
 const from = 0;
@@ -104,5 +107,7 @@ export function JavascriptAnimate(props: JavascriptAnimateProps): JSX.Element {
     },
   );
 
-  return <>{props.children(Number(style()))}</>;
+  const renderStable = untrack(() => props.renderStable);
+  const time = (): number => Number(style());
+  return <>{renderStable == null ? props.children?.(time()) : renderStable(time)}</>;
 }

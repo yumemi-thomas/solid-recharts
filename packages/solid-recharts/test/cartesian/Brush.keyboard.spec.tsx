@@ -17,7 +17,7 @@ const data = [
 ];
 
 function dotCount(container: Element): number {
-  return container.querySelectorAll(".recharts-line .recharts-line-dot").length;
+  return container.querySelectorAll(".recharts-line-dot").length;
 }
 
 function touchEvent(type: string, pageX: number): Event {

@@ -1,5 +1,5 @@
-// Ported from recharts 3.8.1 src/cartesian/CartesianAxis.tsx RenderedTicksReporter
-// (commit 7a23854); synced to 3.10.1 (:307-363).
+// Ported from recharts 3.11.3 src/cartesian/CartesianAxis.tsx RenderedTicksReporter
+// (:307-363).
 //
 // Reports an axis's rendered ticks into the renderedTicks slice so the public
 // useXAxisTicks/useYAxisTicks hooks (and the tick-snap inverse scale) can read
@@ -77,6 +77,7 @@ export function RenderedTicksReporter(props: {
     () => ({ axisType: props.axisType, axisId: props.axisId }),
     (axis) => () => {
       store?.actions.renderedTicks.removeRenderedTicks(axis);
+      lastDispatched = undefined;
     },
   );
 

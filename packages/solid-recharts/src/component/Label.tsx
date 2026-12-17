@@ -1,26 +1,28 @@
-// Ported from recharts 3.8.1 src/component/Label.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/component/Label.tsx.
 //
-// Cartesian + polar label positioning. Solid deviations / DEFERRALS (documented):
-//  - POLAR path: PolarLabelContext / usePolarLabelContext / getAttrsOfPolarLabel
-//    are ported (string/value/object/function labels positioned against a polar
-//    viewBox; falls back to the chart's selectPolarViewBox). recharts'
-//    polarViewBoxToTrapezoid bridge for cartesian-position labels inside a polar
-//    box is not ported (charts don't need it).
-//  - resolveDefaultProps → `merge`; `clsx` → `class` array.
+// Solid deviations:
+//  - recharts resolves the label, its viewBox and its position in one render function; here each
+//    step is a memo, so a label follows its props, its theme and its viewBox.
+//  - `clsx` → `class` array / plain string.
 //  - element `content` (React.cloneElement) DROPPED — Solid has no cloneElement;
 //    the function-`content` render form and the value/children text form are kept.
 //  - `labelRef` is a callback ref (recharts: a RefObject) receiving the rendered <text>.
-//  - per-label SVG styling passthrough (fill/style/font-*) is deferred — Solid's
-//    wide attribute value type (RemoveAttribute) doesn't narrow cleanly into
-//    Text's string props; Label forwards position + anchors + angle + class only.
 //  - context value carries an `Accessor<TrapezoidViewBox>` (Solid context is fixed
 //    at provide-time; the accessor keeps the box reactive).
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createContext, createMemo, merge, omit, Show, untrack, useContext } from "solid-js";
 import type { Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { type RenderableText, Text } from "./Text";
-import { useUniqueId } from "../util/useUniqueId";
+import {
+  isValidTextAnchor,
+  type RenderableText,
+  resolveBackgroundPadding,
+  Text,
+  type TextAnchor,
+  type TextBackgroundProps,
+  type TextHaloProps,
+  type TextVerticalAnchor,
+} from "./Text";
 import { isNullish, isNumber, isNumOrStr } from "../util/DataUtils";
 import {
   CartesianViewBoxRequired,
@@ -37,9 +39,16 @@ import {
   type CartesianLabelPosition,
   getCartesianPosition,
 } from "../cartesian/getCartesianPosition";
-import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
+import { svgPropertiesAndEventsKeepCase } from "../util/svgPropertiesAndEvents";
 import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
+import {
+  getLabelBackgroundZIndex,
+  LabelZIndexProvider,
+  useLabelZIndex,
+} from "../zIndex/labelBackgroundZIndex";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { applyLabelTheme, useGlobalLabelTheme } from "../theme/labelTheme";
 
 /** @inline */
 export type LabelContentType = (props: Props) => RenderableText | JSX.Element;
@@ -76,18 +85,64 @@ interface LabelProps {
   index?: number;
   /** HTML id attribute. */
   id?: string;
-  /** @defaultValue 0 — LabelList passes 0 so labels stay in the bar layer. */
+  /**
+   * LabelList passes 0, so its labels render in the layer of the list.
+   * @defaultValue 2000
+   */
   zIndex?: number;
   /**
    * Receives the rendered `<text>` element (the default text label only). Axes use it to
    * measure the label when they size themselves with `width="auto"` / `height="auto"`.
    */
   labelRef?: (element: SVGTextElement) => void;
+  fill?: string;
+  style?: JSX.CSSProperties;
+  /**
+   * Where the text starts along its curve, in the polar positions `insideStart`, `insideEnd` and `end`.
+   */
+  startOffset?: number | string;
+  /**
+   * Draws a background behind the label, for example to keep it readable on top of a filled shape.
+   *
+   * - `true` draws the background with the styles from the theme's `label.background`.
+   *   If neither sets a `fill`, the fill is the `pageBackground` color from the theme, or white when no theme is set.
+   * - An object accepts SVG `<rect>` attributes such as `fill`, `stroke` and `rx`, and a `padding`.
+   *   It is merged over the theme styles key by key.
+   * - `false` draws no background, even if the theme turns backgrounds on.
+   * - `undefined` uses the theme's `label.background`, and draws no background without a theme.
+   *
+   * The background is sized from the rendered text and follows curved label paths.
+   * It is not drawn for custom `content`.
+   *
+   * In a chart, the rectangle renders in a zIndex layer below the label,
+   * so overlapping labels never cover each other's text.
+   *
+   * @since 3.11
+   * @example <Label position="inside" background />
+   * @example <Label position="inside" background={{ fill: '#fff', rx: 2, padding: 4 }} />
+   */
+  background?: boolean | TextBackgroundProps;
+  /**
+   * Draws an outline around the letters of the label, as a lighter alternative to `background`.
+   *
+   * - `true` draws the halo with default styles.
+   *   The stroke is the `pageBackground` color from the theme, or white when no theme is set.
+   * - An object accepts `stroke`, `strokeWidth`, `strokeOpacity` and `strokeLinejoin` to set them explicitly.
+   * - `false` or `undefined` draws no halo.
+   *
+   * Unlike `background`, a halo needs no measurement, works during server-side rendering, and works for
+   * labels that follow a curved path (`insideStart`, `insideEnd` and `end` in polar charts).
+   *
+   * @since 3.11
+   * @example <Label position="inside" halo />
+   * @example <Label position="inside" halo={{ stroke: '#fff', strokeWidth: 4 }} />
+   */
+  halo?: boolean | TextHaloProps;
 }
 
 export type Props = Omit<
   CamelSvgProps<JSX.TextSVGAttributes<SVGTextElement>>,
-  "viewBox" | "class" | "children"
+  "viewBox" | "class" | "children" | "fill" | "style"
 > &
   LabelProps;
 
@@ -155,15 +210,20 @@ export function usePolarLabelContext(): Accessor<PolarViewBoxRequired | undefine
   return () => labelChildContext?.() ?? chartPolarViewBox();
 }
 
-const isPolarViewBox = (
+/**
+ * Returns true if the label renders in a polar view box, which decides how its `position` is interpreted.
+ */
+export const isPolarViewBox = (
   viewBox: ViewBox | TrapezoidViewBox | undefined,
 ): viewBox is PolarViewBoxRequired => viewBox != null && "cx" in viewBox && isNumber(viewBox.cx);
 
-type PolarLabelAttrs = {
+export type LabelPositionAttributes = {
   x: number;
   y: number;
-  textAnchor: "start" | "middle" | "end";
-  verticalAnchor: "start" | "middle" | "end";
+  textAnchor: TextAnchor;
+  verticalAnchor: TextVerticalAnchor;
+  width?: number;
+  height?: number;
 };
 
 /** Position attributes for a label placed against a polar viewBox. Ported from recharts. */
@@ -171,7 +231,7 @@ const getAttrsOfPolarLabel = (
   viewBox: PolarViewBoxRequired,
   offset: number,
   position: LabelPosition | undefined,
-): PolarLabelAttrs => {
+): LabelPositionAttributes => {
   const { cx, cy, innerRadius, outerRadius, startAngle, endAngle } = viewBox;
   const midAngle = (startAngle + endAngle) / 2;
 
@@ -220,6 +280,63 @@ const getDeltaAngle = (startAngle: number, endAngle: number): number => {
   return sign * deltaAngle;
 };
 
+const isRadialPosition = (position: LabelPosition): position is PolarLabelPosition =>
+  position === "insideStart" || position === "insideEnd" || position === "end";
+
+/** The path of a label that follows its sector, and the props that depend on it. */
+const getRadialLabelPath = (
+  props: Pick<Props, "background" | "startOffset"> & { offset: number },
+  position: PolarLabelPosition,
+  viewBox: PolarViewBoxRequired,
+): { textPath: string; startOffset: number | string | undefined } => {
+  const { background, offset, startOffset } = props;
+  const { cx, cy, innerRadius, outerRadius, startAngle, endAngle, clockWise } = viewBox;
+  const radius = (innerRadius + outerRadius) / 2;
+  const deltaAngle = getDeltaAngle(startAngle, endAngle);
+  const sign = deltaAngle >= 0 ? 1 : -1;
+  let labelAngle: number;
+  let direction: boolean;
+
+  switch (position) {
+    case "insideStart":
+      labelAngle = startAngle + sign * offset;
+      direction = clockWise;
+      break;
+    case "insideEnd":
+      labelAngle = endAngle - sign * offset;
+      direction = !clockWise;
+      break;
+    default:
+      labelAngle = endAngle + sign * offset;
+      direction = clockWise;
+      break;
+  }
+
+  direction = deltaAngle <= 0 ? direction : !direction;
+
+  // The path starts earlier by the padding, so that the background is not cut at its start.
+  const hasBackground = background != null && background !== false;
+  const hasRelativeOffset = startOffset != null && !isNumber(startOffset);
+  const pathPadding =
+    hasBackground && !hasRelativeOffset
+      ? resolveBackgroundPadding(typeof background === "object" ? background.padding : undefined).x
+      : 0;
+  const directionSign = direction ? 1 : -1;
+  const paddingAngle = radius > 0 ? (pathPadding / radius) * (180 / Math.PI) : 0;
+  const pathStartAngle = labelAngle - directionSign * paddingAngle;
+  const startPoint = polarToCartesian(cx, cy, radius, pathStartAngle);
+  const endPoint = polarToCartesian(cx, cy, radius, pathStartAngle + directionSign * 359);
+
+  return {
+    textPath: `M${startPoint.x},${startPoint.y}
+    A${radius},${radius},0,1,${direction ? 0 : 1},
+    ${endPoint.x},${endPoint.y}`,
+    startOffset: isNumber(startOffset)
+      ? startOffset + pathPadding
+      : (startOffset ?? (pathPadding || undefined)),
+  };
+};
+
 /**
  * Renders a single label positioned in the cartesian coordinate system, using
  * the viewBox from props or the nearest CartesianLabelContext / chart viewBox.
@@ -228,260 +345,178 @@ const getDeltaAngle = (startAngle: number, endAngle: number): number => {
  * @consumes CartesianLabelContext
  */
 export function Label(outerProps: Props): JSX.Element {
-  const props = merge(defaultLabelProps, outerProps);
+  const labelTheme = useGlobalLabelTheme();
+  const props = createMemo(() => {
+    const theme = labelTheme();
+    if (theme == null) {
+      return resolveDefaultProps(outerProps, defaultLabelProps);
+    }
+    const themedProps: Props = merge(outerProps, applyLabelTheme(theme, outerProps));
+    return resolveDefaultProps(themedProps, defaultLabelProps);
+  });
+  const polarViewBox = usePolarLabelContext();
+  const parentPolarViewBox = useContext(PolarLabelContext);
   const cartesianViewBox = useCartesianLabelContext();
-  const polarLabelContext = usePolarLabelContext();
-  const generatedRadialPathId = useUniqueId("recharts-radial-line");
-  const radialPathId = createMemo(() => props.id || generatedRadialPathId);
-
-  // A polar viewBox wins when supplied via props or the surrounding polar context;
-  // otherwise the label is positioned in the cartesian system (the common path).
-  const polarViewBox = createMemo<PolarViewBoxRequired | undefined>(() => {
-    const fromProps = props.viewBox;
-    if (isPolarViewBox(fromProps)) {
-      return fromProps;
-    }
-    return fromProps == null ? polarLabelContext() : undefined;
+  /*
+   * Labels inside a LabelList render with zIndex 0, in the layer of the list,
+   * so their backgrounds go below the zIndex of the list.
+   */
+  const enclosingLabelZIndex = useLabelZIndex();
+  const labelZIndex = createMemo(() => {
+    const zIndex = props().zIndex;
+    return zIndex === 0 ? (enclosingLabelZIndex() ?? zIndex) : zIndex;
   });
-
-  const viewBox = createMemo<TrapezoidViewBox | undefined>(() => {
-    if (polarViewBox() != null) {
-      return undefined;
-    }
-    const fromProps = props.viewBox;
-    if (fromProps == null) {
-      return cartesianViewBox();
-    }
-    return isPolarViewBox(fromProps) ? cartesianViewBox() : cartesianViewBoxToTrapezoid(fromProps);
-  });
-
-  const textSvgProps = createMemo(() =>
-    svgPropertiesAndEvents(
-      omit(
-        props,
-        "content",
-        "viewBox",
-        "parentViewBox",
-        "formatter",
-        "value",
-        "children",
-        "position",
-        "offset",
-        "angle",
-        "textBreakAll",
-        "index",
-        "id",
-        "class",
-        "labelRef",
-      ),
-    ),
+  const backgroundZIndex = createMemo(() =>
+    getLabelBackgroundZIndex(labelZIndex(), props().background),
   );
 
-  // Plain-data memo for the default text-label path (null when there's nothing
-  // to render, or when custom `content` takes over below). Props are read here
-  // so the <Show> child only consumes the narrowed accessor (Solid 2).
-  const textRender = createMemo(() => {
-    const vb = viewBox();
-    if (vb == null || typeof props.content === "function") {
-      return null;
+  const viewBox = createMemo<PolarViewBoxRequired | TrapezoidViewBox | undefined>(() => {
+    const fromProps = props().viewBox;
+    if (fromProps != null) {
+      return isPolarViewBox(fromProps) ? fromProps : cartesianViewBoxToTrapezoid(fromProps);
     }
-    if (isNullish(props.value) && isNullish(props.children)) {
-      return null;
-    }
-    // The Cartesian position helper only uses a Cartesian parentViewBox; a polar
-    // entry's parentViewBox (carrying `cx`) is irrelevant in this branch.
-    const parentViewBox =
-      props.parentViewBox != null && "cx" in props.parentViewBox ? undefined : props.parentViewBox;
-    const pos = getCartesianPosition({
-      viewBox: vb,
-      position: props.position,
-      offset: props.offset,
-      parentViewBox,
-      clamp: true,
-    });
-    const svgProps: Record<string, unknown> = {
-      ...textSvgProps(),
-      ...(props.offset != null ? { offset: String(props.offset) } : {}),
-      ...(pos.width != null ? { width: String(pos.width) } : {}),
-      ...(pos.height != null ? { height: String(pos.height) } : {}),
-    };
-    return {
-      label: getLabel(props),
-      pos,
-      class: props.class != null && props.class !== "" ? props.class : "recharts-label",
-      angle: props.angle,
-      breakAll: props.textBreakAll,
-      svgProps,
-    };
+    /*
+     * A centered label goes to the center of the plot area, unless the label is inside of an element
+     * with its own polar viewBox (Pie, PolarRadiusAxis). https://github.com/recharts/recharts/issues/6030
+     */
+    return props().position === "center"
+      ? (parentPolarViewBox?.() ?? cartesianViewBox())
+      : (polarViewBox() ?? cartesianViewBox());
   });
 
-  // Polar positioning (used by polar axis/Pie labels).
-  const polarTextRender = createMemo(() => {
-    const pvb = polarViewBox();
-    if (pvb == null || typeof props.content === "function") {
-      return null;
-    }
-    if (isNullish(props.value) && isNullish(props.children)) {
-      return null;
-    }
-    return {
-      label: getLabel(props),
-      attrs: getAttrsOfPolarLabel(pvb, props.offset, props.position),
-      class: props.class != null && props.class !== "" ? props.class : "recharts-label",
-      angle: props.angle,
-      breakAll: props.textBreakAll,
-    };
+  /** The viewBox and the radial position, if the label follows the curve of its sector. */
+  const radial = createMemo(() => {
+    const box = viewBox();
+    const position = props().position;
+    return isPolarViewBox(box) && isRadialPosition(position) ? { box, position } : undefined;
   });
 
-  const radialTextRender = createMemo(() => {
-    const pvb = polarViewBox();
-    if (pvb == null || typeof props.content === "function") {
-      return null;
-    }
-    if (
-      props.position !== "insideStart" &&
-      props.position !== "insideEnd" &&
-      props.position !== "end"
-    ) {
-      return null;
-    }
-    if (isNullish(props.value) && isNullish(props.children)) {
-      return null;
-    }
-
-    const radius = (pvb.innerRadius + pvb.outerRadius) / 2;
-    const deltaAngle = getDeltaAngle(pvb.startAngle, pvb.endAngle);
-    const sign = deltaAngle >= 0 ? 1 : -1;
-    let labelAngle: number;
-    let direction: boolean;
-
-    if (props.position === "insideStart") {
-      labelAngle = pvb.startAngle + sign * props.offset;
-      direction = pvb.clockWise;
-    } else if (props.position === "insideEnd") {
-      labelAngle = pvb.endAngle - sign * props.offset;
-      direction = !pvb.clockWise;
-    } else {
-      labelAngle = pvb.endAngle + sign * props.offset;
-      direction = pvb.clockWise;
-    }
-
-    direction = deltaAngle <= 0 ? direction : !direction;
-    const startPoint = polarToCartesian(pvb.cx, pvb.cy, radius, labelAngle);
-    const endPoint = polarToCartesian(
-      pvb.cx,
-      pvb.cy,
-      radius,
-      labelAngle + (direction ? 1 : -1) * 359,
-    );
-
-    return {
-      label: getLabel(props),
-      path: `M${startPoint.x},${startPoint.y}\n    A${radius},${radius},0,1,${direction ? 0 : 1},\n    ${endPoint.x},${endPoint.y}`,
-    };
-  });
-
-  // Custom content render-prop. Compute its args as DATA (the function + the props it
-  // receives); the <Show> below invokes it inline so this memo never returns JSX.
-  // (Element-form `content` is N/A by design — Solid has no cloneElement.)
-  const customLabel = createMemo(() => {
-    // recharts: a `position="center"` label resolves against the CARTESIAN viewBox
-    // even inside a polar chart (PieChart center label), otherwise polar wins.
-    const vb =
-      props.position === "center"
-        ? (viewBox() ?? cartesianViewBox())
-        : (polarViewBox() ?? viewBox() ?? cartesianViewBox());
-    const content = props.content;
-    if (vb == null || typeof content !== "function") {
+  const positionAttrs = createMemo<LabelPositionAttributes | undefined>(() => {
+    const box = viewBox();
+    if (box == null || radial() != null) {
       return undefined;
     }
-    let computedPosition: { x?: number; y?: number } = {};
-    if (isPolarViewBox(vb)) {
-      const isRadial =
-        props.position === "insideStart" ||
-        props.position === "insideEnd" ||
-        props.position === "end";
-      if (!isRadial) {
-        const attrs = getAttrsOfPolarLabel(vb, props.offset, props.position);
-        computedPosition = { x: attrs.x, y: attrs.y };
-      }
-    } else {
-      const parentViewBox =
-        props.parentViewBox != null && "cx" in props.parentViewBox
-          ? undefined
-          : props.parentViewBox;
-      const position = getCartesianPosition({
-        viewBox: vb,
-        position: props.position,
-        offset: props.offset,
-        parentViewBox,
-        clamp: true,
-      });
-      computedPosition = { x: position.x, y: position.y };
+    const { position, offset, parentViewBox } = props();
+    if (isPolarViewBox(box)) {
+      return getAttrsOfPolarLabel(box, offset, position);
     }
-    // Explicitly passed props win over the computed x / y.
-    const args = omit({ ...computedPosition, ...props, viewBox: vb }, "content");
-    return { content, args };
+    const result = getCartesianPosition({
+      viewBox: box,
+      position,
+      offset,
+      parentViewBox: isPolarViewBox(parentViewBox) ? undefined : parentViewBox,
+      clamp: true,
+    });
+    return {
+      x: result.x,
+      y: result.y,
+      textAnchor: result.horizontalAnchor,
+      verticalAnchor: result.verticalAnchor,
+      ...(result.width !== undefined ? { width: result.width } : {}),
+      ...(result.height !== undefined ? { height: result.height } : {}),
+    };
   });
 
-  // Render the default/polar/radial text labels inline under <Show> (their render
-  // data is computed by the *Render memos above; these branches only project it to
-  // JSX). Returning JSX from a memo and feeding it into <ZIndexLayer> (a Portal)
-  // leaks ownerless render-effects on recompute — see Bar.tsx. A non-keyed <Show>
-  // keeps each subtree stable and reads the narrowed accessor inside JSX (tracked).
+  /** True if Label draws its own text, instead of custom `content`. */
+  const hasText = createMemo(
+    () =>
+      viewBox() != null &&
+      typeof props().content !== "function" &&
+      !(isNullish(props().value) && isNullish(props().children)),
+  );
+  const label = createMemo(() => (hasText() ? getLabel(props()) : undefined));
+  const textProps = createMemo(() => {
+    const svgProps = omit(
+      props(),
+      "children",
+      "content",
+      "value",
+      "class",
+      "textAnchor",
+      "startOffset",
+    );
+    return svgPropertiesAndEventsKeepCase({ ...svgProps });
+  });
+  const explicitTextAnchor = (): TextAnchor | undefined => {
+    const textAnchor = props().textAnchor;
+    return typeof textAnchor === "string" && isValidTextAnchor(textAnchor) ? textAnchor : undefined;
+  };
+
+  const positionedText = createMemo(() => (hasText() ? positionAttrs() : undefined));
+  const radialText = createMemo(() => {
+    const target = radial();
+    return hasText() && target != null
+      ? getRadialLabelPath(props(), target.position, target.box)
+      : undefined;
+  });
+
+  /*
+   * Custom content render-prop: its args are computed as DATA (the function + the props it
+   * receives); the <Show> below invokes it inline so this memo never returns JSX.
+   * Custom content receives the computed x and y too, so that custom labels
+   * can be positioned the same way the built-in Text label is. Explicitly
+   * passed props win over the computed values. Only x and y are forwarded (not the anchors):
+   * a custom label that spreads its props into a nested Label would otherwise have that
+   * Label's own computed anchors overridden by the inherited ones.
+   * https://github.com/recharts/recharts/issues/5067
+   */
+  const customLabel = createMemo(() => {
+    const box = viewBox();
+    const content = props().content;
+    if (box == null || typeof content !== "function") {
+      return undefined;
+    }
+    const attrs = positionAttrs();
+    const computedPosition = attrs == null ? {} : { x: attrs.x, y: attrs.y };
+    const ownProps = omit(props(), "content");
+    return { content, args: { ...computedPosition, ...ownProps, viewBox: box } };
+  });
+
   return (
     <>
-      <Show when={textRender()}>
-        {(d) => (
-          <ZIndexLayer zIndex={props.zIndex}>
-            <Text
-              {...d().svgProps}
-              ref={untrack(() => props.labelRef)}
-              class={d().class}
-              x={d().pos.x}
-              y={d().pos.y}
-              textAnchor={d().pos.horizontalAnchor}
-              verticalAnchor={d().pos.verticalAnchor}
-              angle={d().angle}
-              breakAll={d().breakAll}
-            >
-              {d().label}
-            </Text>
-          </ZIndexLayer>
+      <Show when={positionedText()}>
+        {(position) => (
+          <>
+            <Show when={props().background}>
+              <ZIndexLayer zIndex={backgroundZIndex()} />
+            </Show>
+            <ZIndexLayer zIndex={props().zIndex}>
+              <LabelZIndexProvider value={labelZIndex}>
+                <Text
+                  {...textProps()}
+                  {...position()}
+                  ref={untrack(() => props().labelRef)}
+                  class={props().class || "recharts-label"}
+                  /*
+                   * textAnchor is decided by default based on the `position`
+                   * but we allow overriding via props for precise control.
+                   */
+                  textAnchor={explicitTextAnchor() ?? position().textAnchor}
+                  breakAll={props().textBreakAll}
+                  background={props().background}
+                  halo={props().halo}
+                >
+                  {label()}
+                </Text>
+              </LabelZIndexProvider>
+            </ZIndexLayer>
+          </>
         )}
       </Show>
-      <Show when={polarTextRender()}>
-        {(d) => (
-          <ZIndexLayer zIndex={props.zIndex}>
-            <Text
-              {...textSvgProps()}
-              class={d().class}
-              x={d().attrs.x}
-              y={d().attrs.y}
-              textAnchor={d().attrs.textAnchor}
-              verticalAnchor={d().attrs.verticalAnchor}
-              angle={d().angle}
-              breakAll={d().breakAll}
-            >
-              {d().label}
-            </Text>
-          </ZIndexLayer>
-        )}
-      </Show>
-      <Show when={radialTextRender()}>
-        {(d) => (
-          <ZIndexLayer zIndex={props.zIndex}>
-            <text
-              {...textSvgProps()}
-              dominant-baseline="central"
-              class={["recharts-radial-bar-label", props.class]}
-            >
-              <defs>
-                <path id={radialPathId()} d={d().path} />
-              </defs>
-              <textPath href={`#${radialPathId()}`}>{d().label}</textPath>
-            </text>
-          </ZIndexLayer>
+      <Show when={radialText()}>
+        {(path) => (
+          <Text
+            {...textProps()}
+            dominantBaseline="central"
+            class={["recharts-radial-bar-label", props().class]}
+            textAnchor={explicitTextAnchor()}
+            textPath={path().textPath}
+            startOffset={path().startOffset}
+            background={props().background}
+            halo={props().halo}
+          >
+            {label()}
+          </Text>
         )}
       </Show>
       <Show when={customLabel()}>{(c) => <>{c().content(c().args)}</>}</Show>
@@ -493,25 +528,29 @@ Label.displayName = "Label";
 
 // ---- implicit label parsing -------------------------------------------------
 
+/**
+ * `getViewBox` is read by the Label, not here: otherwise a new viewBox would replace the Label
+ * (and its DOM element) instead of moving it.
+ */
 function parseLabel(
   label: ImplicitLabelType | undefined,
-  viewBox: TrapezoidViewBox | PolarViewBoxRequired | undefined,
+  getViewBox: Accessor<TrapezoidViewBox | PolarViewBoxRequired | undefined>,
   labelRef?: (element: SVGTextElement) => void,
 ): JSX.Element {
-  if (!label) {
+  if (!label && label !== 0) {
     return null;
   }
   if (label === true) {
-    return <Label viewBox={viewBox} labelRef={labelRef} />;
+    return <Label viewBox={getViewBox()} labelRef={labelRef} />;
   }
   if (isNumOrStr(label)) {
-    return <Label value={label} viewBox={viewBox} labelRef={labelRef} />;
+    return <Label value={label} viewBox={getViewBox()} labelRef={labelRef} />;
   }
   if (isLabelContentAFunction(label)) {
-    return <Label content={label} viewBox={viewBox} labelRef={labelRef} />;
+    return <Label content={label} viewBox={getViewBox()} labelRef={labelRef} />;
   }
   if (typeof label === "object") {
-    return <Label {...label} viewBox={viewBox} labelRef={labelRef} />;
+    return <Label {...label} viewBox={getViewBox()} labelRef={labelRef} />;
   }
   return null;
 }
@@ -525,7 +564,7 @@ export function CartesianLabelFromLabelProp(props: {
   labelRef?: (element: SVGTextElement) => void;
 }): JSX.Element {
   const viewBox = useCartesianLabelContext();
-  const label = createMemo(() => parseLabel(props.label, viewBox(), props.labelRef));
+  const label = createMemo(() => parseLabel(props.label, viewBox, props.labelRef));
   return <>{label()}</>;
 }
 
@@ -537,6 +576,6 @@ export function PolarLabelFromLabelProp(props: {
   label: ImplicitLabelType | undefined;
 }): JSX.Element {
   const viewBox = usePolarLabelContext();
-  const label = createMemo(() => parseLabel(props.label, viewBox()));
+  const label = createMemo(() => parseLabel(props.label, viewBox));
   return <>{label()}</>;
 }

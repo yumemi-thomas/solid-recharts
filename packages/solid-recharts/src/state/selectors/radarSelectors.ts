@@ -13,7 +13,12 @@ import {
 } from "../../polar/Radar";
 import { BaseAxisWithScale } from "./axisSelectors";
 import { selectPolarAxisScale, selectPolarAxisTicks } from "./polarScaleSelectors";
-import { selectAngleAxis, selectPolarViewBox, selectRadiusAxis } from "./polarAxisSelectors";
+import {
+  selectAngleAxis,
+  selectAngleAxisRangeWithReversed,
+  selectPolarViewBox,
+  selectRadiusAxis,
+} from "./polarAxisSelectors";
 import { selectChartDataAndAlwaysIgnoreIndexes } from "./dataSelectors";
 import { DataKey, TickItem } from "../../util/types";
 import { selectChartLayout } from "../../context/chartLayoutContext";
@@ -84,7 +89,8 @@ export const selectAngleAxisWithScaleAndViewport = (
   const axisOptions = selectAngleAxis(state, angleAxisId);
   const scale = selectPolarAxisScaleForAngle(state, angleAxisId);
   const polarViewBox = selectPolarViewBox(state);
-  if (polarViewBox == null || scale == null) {
+  const range = selectAngleAxisRangeWithReversed(state, angleAxisId);
+  if (polarViewBox == null || scale == null || range == null) {
     return undefined;
   }
   return {
@@ -93,6 +99,7 @@ export const selectAngleAxisWithScaleAndViewport = (
     dataKey: axisOptions.dataKey,
     cx: polarViewBox.cx,
     cy: polarViewBox.cy,
+    range,
   };
 };
 

@@ -1370,6 +1370,7 @@ describe.each(allChartsThatSupportCartesianGrid)(
             expect(horizontal).toHaveBeenCalledTimes(horizontalPoints.length);
 
             const expectedProps: GridLineTypeFunctionProps = {
+              fill: "none",
               stroke: "#ccc",
               syncWithTicks: false,
               height: 200,
@@ -1468,6 +1469,7 @@ describe.each(allChartsThatSupportCartesianGrid)(
             expect(vertical).toHaveBeenCalledTimes(verticalPoints.length);
 
             const expectedProps: GridLineTypeFunctionProps = {
+              fill: "none",
               stroke: "#ccc",
               syncWithTicks: false,
               height: 200,

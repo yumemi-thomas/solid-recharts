@@ -2,12 +2,7 @@ import { expect } from "vitest";
 import { assertNotNull } from "./assertNotNull";
 
 /*
- * Ported from recharts 3.8.1 test/helper/expectAxisTicks.ts (the DOM-query part).
- * Class-name adaptation: recharts queries `.recharts-xAxis-tick-labels`, but this
- * port's CartesianAxis renders the ticks group as `recharts-{axisType}-ticks` under
- * an axis Layer classed `recharts-cartesian-axis recharts-{axisType}`. We therefore
- * scope by the axis Layer class (`.recharts-xAxis` / `.recharts-yAxis`) + the
- * (identical) `.recharts-cartesian-axis-tick-value` label class.
+ * Ported from recharts 3.11.3 test/helper/expectAxisTicks.tsx (the DOM-query part).
  */
 
 export type ExpectedTick = {
@@ -21,9 +16,9 @@ function normalizeDateString(str: string | null): string | null {
   return str.replace(/\(.*?\)/, "(Coordinated Universal Time)");
 }
 
-function readTicks(container: Element, axisSelector: string): ReadonlyArray<ExpectedTick> {
+function readTicks(container: Element, tickLabelsSelector: string): ReadonlyArray<ExpectedTick> {
   const allTicks = container.querySelectorAll(
-    `${axisSelector} .recharts-cartesian-axis-tick-value`,
+    `${tickLabelsSelector} .recharts-cartesian-axis-tick-value`,
   );
   assertNotNull(allTicks);
   return Array.from(allTicks).map((tick) => ({
@@ -37,12 +32,12 @@ export function expectXAxisTicks(
   container: Element,
   expectedTicks: ReadonlyArray<ExpectedTick>,
 ): void {
-  expect(readTicks(container, ".recharts-xAxis")).toEqual(expectedTicks);
+  expect(readTicks(container, ".recharts-xAxis-tick-labels")).toEqual(expectedTicks);
 }
 
 export function expectYAxisTicks(
   container: Element,
   expectedTicks: ReadonlyArray<ExpectedTick>,
 ): void {
-  expect(readTicks(container, ".recharts-yAxis")).toEqual(expectedTicks);
+  expect(readTicks(container, ".recharts-yAxis-tick-labels")).toEqual(expectedTicks);
 }

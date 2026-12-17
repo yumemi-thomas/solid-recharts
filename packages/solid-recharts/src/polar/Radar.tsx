@@ -1,34 +1,19 @@
-// Ported from recharts 3.8.1 src/polar/Radar.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/polar/Radar.tsx.
 //
-// MINIMAL PORT — registers a RadarSettings polar graphical item (so the angle
-// axis gets a data-driven domain) and renders the radar <Polygon> from the
-// computed points. `computeRadarPoints` is the pure point-geometry function,
-// ported faithfully (incl. the isRange/baseLinePoints branch).
-//
-// Solid deviations: `resolveDefaultProps`→`merge`; effect-dispatch registration
-// → `createEffect`/`onCleanup` (addPolarGraphicalItem matched by id); `clsx`→array.
-// Tooltip-entry + legend-payload registration are WIRED (axis-type tooltip).
-// Animation is WIRED on the v3.9 engine: the polygon (and, for range radars, its
-// baseline) is driven by <AnimatedItems> + `defaultRadarAnimateItems` (matched points
-// tween prev→next x/y; added points grow from the (cx,cy) center; removed points drop;
-// animationInterpolateFn/animationMatchBy props override). Dots (recharts-radar-dot,
-// function/boolean/object) render INSIDE the animation frame from the interpolated
-// stepData (recharts' StaticPolygon renders <Dots> next to the polygon), so they move
-// with the polygon during entrance/update animations. Labels
-// (LabelList from the implicit `label` prop, via a Cartesian label-list context)
-// and the function-form custom polygon `shape` ARE wired. activeDot / ActivePoints
-// IS wired (default/object/function form; element-form is N/A by design — needs
-// cloneElement). PERMANENT-N/A: element-form `shape`. DEFERRED: object-form
-// `shape`. zIndex relayering IS wired: the `.recharts-radar` Layer is wrapped in
-// <ZIndexLayer> (default DefaultZIndexes.area = 100), matching recharts.
-import { createMemo, merge, Show } from "solid-js";
+// Solid deviations:
+//  - Registration goes through `registerInStore` (matched by id) instead of effect-dispatch components.
+//  - Element-form shape / dot / activeDot are N/A: Solid has no cloneElement.
+//  - The mouse enter/leave handlers get the event only, not the props first.
+import { type Accessor, createMemo, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useIsPanorama } from "../context/PanoramaContext";
 import { useUniqueId } from "../util/useUniqueId";
+import { useEffectiveDataKey } from "../util/useEffectiveDataKey";
 import { usePolarChartLayout } from "../context/chartLayoutContext";
 import {
   AnimatedItems,
+  type AnimatedItemsFrame,
   type AnimationInterpolateFn,
   useAnimationCallbacks,
 } from "../animation/AnimatedItems";
@@ -40,13 +25,9 @@ import { DefaultZIndexes } from "../zIndex/DefaultZIndexes";
 import { ZIndexLayer } from "../zIndex/ZIndexLayer";
 import { Polygon } from "../shape/Polygon";
 import { Shape } from "../util/ActiveShapeUtils";
-import { Dots } from "../component/Dots";
-import {
-  computeActivePointState,
-  renderActivePointsLayerFromState,
-} from "../component/ActivePoints";
-import { useActiveTooltipDataPoints } from "../hooks";
-import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
+import { getDotSymbol, getLegendPayloadDot } from "../shape/DotSymbol";
+import { Dots, type DotsDotProps } from "../component/Dots";
+import { ActivePoints } from "../component/ActivePoints";
 import {
   type CartesianLabelListEntry,
   CartesianLabelListContextProvider,
@@ -71,10 +52,37 @@ import { interpolate, isNullish, noop } from "../util/DataUtils";
 import { getTooltipNameProp, getValueByDataKey } from "../util/ChartUtils";
 import { RechartsScale } from "../util/scale/RechartsScale";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
+import type { AxisRange } from "../state/selectors/axisSelectors";
 import { SetLegendPayload } from "../state/SetLegendPayload";
 import { LegendPayload } from "../component/DefaultLegendContent";
 import { TooltipPayloadConfiguration } from "../state/tooltipSlice";
 import { registerInStore } from "../state/registerInStore";
+import type { RechartsFill } from "../fill/RechartsFill";
+import {
+  FillObjectDefinition,
+  getFillUrl,
+  getSeriesFillId,
+  splitFill,
+} from "../fill/fillDefinitions";
+import { useThemedActiveStyles } from "../theme/activeStyles";
+import { useUnthemedColors } from "../theme/dataEntryStyles";
+import {
+  DataLabelColorsContextProvider,
+  DataLabelThemeContextProvider,
+  useSeriesDataLabelColors,
+  useSeriesLabelThemeResolver,
+} from "../theme/labelTheme";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import type { ColorStyles2D } from "../theme/themeFill";
+import { useBackwardsCompatibleTheme } from "../theme/useBackwardsCompatibleTheme";
+import {
+  useGraphicalItemIdentity,
+  useGraphicalItemThemeFill,
+} from "../theme/useGraphicalItemIdentity";
+import { pickEventHandlers } from "../util/adaptEventHandlers";
+import { pickSvgProps } from "../util/pickSvgProps";
+import { resolvePartialDefaultProps } from "../util/resolveDefaultProps";
+import type { CamelSvgProps } from "../util/svgPropertiesNoEvents";
 
 /** recharts: stroke (if not "none") wins as the legend/tooltip color, else fill. */
 const getLegendItemColor = (
@@ -101,6 +109,7 @@ export type AngleAxisForRadar = {
   dataKey: DataKey<unknown> | undefined;
   cx: number;
   cy: number;
+  range: AxisRange;
 };
 
 export type RadarComposedData = {
@@ -125,7 +134,10 @@ export function computeRadarPoints({
   const { cx, cy } = angleAxis;
   let isRange = false;
   const points: RadarPoint[] = [];
-  const angleBandSize = angleAxis.type !== "number" ? (bandSize ?? 0) : 0;
+  // scaleBand reverses the values it emits for a descending range, so only a descending range needs
+  // the band offset that lands the first category on startAngle, same as angle axis ticks.
+  const isDescending = angleAxis.range[0] > angleAxis.range[1];
+  const angleBandSize = angleAxis.type !== "number" && isDescending ? (bandSize ?? 0) : 0;
 
   displayedData.forEach((entry, i) => {
     const name = getValueByDataKey(entry, angleAxis.dataKey, i);
@@ -133,7 +145,8 @@ export function computeRadarPoints({
     const angle: number = (angleAxis.scale.map(name) ?? 0) + angleBandSize;
     const pointValue: unknown =
       value != null && Array.isArray(value) ? value[value.length - 1] : value;
-    const radius: number = isNullish(pointValue) ? 0 : (radiusAxis.scale.map(pointValue) ?? 0);
+    // A missing value has no position: NaN coordinates make Polygon leave a gap there and Dot skip it.
+    const radius: number = isNullish(pointValue) ? NaN : (radiusAxis.scale.map(pointValue) ?? 0);
 
     if (value != null && Array.isArray(value) && value.length >= 2) {
       isRange = true;
@@ -156,7 +169,7 @@ export function computeRadarPoints({
     points.forEach((point) => {
       if (point.value != null && Array.isArray(point.value)) {
         const baseValue: unknown = point.value[0];
-        const radius: number = isNullish(baseValue) ? 0 : (radiusAxis.scale.map(baseValue) ?? 0);
+        const radius: number = isNullish(baseValue) ? NaN : (radiusAxis.scale.map(baseValue) ?? 0);
         baseLinePoints.push({
           ...point,
           radius,
@@ -206,25 +219,54 @@ export const defaultRadarAnimateItems: AnimationInterpolateFn<RadarPoint, PolarL
   });
 };
 
-/** Props passed to a custom polygon `shape` render prop (recharts forwards the points). */
-export interface RadarShapeProps {
+// SVG presentation props that the Radar passes to its polygon, minus the ones it redeclares below.
+type RadarSvgAttributes = Omit<
+  CamelSvgProps<JSX.PolygonSVGAttributes<SVGPolygonElement>>,
+  | `on${string}`
+  | "children"
+  | "class"
+  | "id"
+  | "name"
+  | "points"
+  | "ref"
+  | "style"
+  | keyof ColorStyles2D
+>;
+
+/** Props passed to a custom polygon `shape` render prop. */
+export interface RadarShapeProps extends RadarSvgAttributes, ColorStyles2D {
+  id?: string;
+  name?: string | number;
+  dataKey?: DataKey<unknown>;
+  style?: JSX.CSSProperties;
   points: ReadonlyArray<RadarPoint>;
   baseLinePoints?: ReadonlyArray<RadarPoint> | undefined;
+  isRange?: boolean;
   connectNulls?: boolean;
-  fill?: string;
-  stroke?: string;
 }
 
-export interface RadarProps<DataPointType = Record<string, unknown>, DataValueType = unknown> {
+export interface RadarProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
+  extends RadarSvgAttributes, Omit<ColorStyles2D, "fill"> {
   angleAxisId?: string | number;
   radiusAxisId?: string | number;
   dataKey?: DataKey<DataPointType, DataValueType>;
   name?: string | number;
-  fill?: string;
-  fillOpacity?: number | string;
-  stroke?: string;
-  strokeWidth?: number | string;
+  /**
+   * The fill of the polygon. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient.
+   *
+   * @since 3.11 accepts a fill object
+   */
+  fill?: string | RechartsFill;
+  style?: JSX.CSSProperties;
   connectNulls?: boolean;
+  /**
+   * The type of icon in legend.
+   * If set to 'none', no legend item will be rendered.
+   * By default, the legend icon shows the same predefined symbol as the dots, if they use one.
+   *
+   * @defaultValue rect
+   */
   legendType?: LegendType;
   tooltipType?: TooltipType;
   hide?: boolean;
@@ -266,7 +308,17 @@ export interface RadarProps<DataPointType = Record<string, unknown>, DataValueTy
   zIndex?: number;
   id?: string;
   class?: string;
+  /** Children, such as `<LabelList>`, rendered within the contexts of the Radar. */
+  children?: JSX.Element;
 }
+
+const themedStyleKeys = [
+  "stroke",
+  "strokeWidth",
+  "strokeOpacity",
+  "strokeDasharray",
+  "fillOpacity",
+] as const;
 
 // Matches recharts' defaultRadarProps: NO fill/stroke defaults (the user supplies
 // them; an unset fill renders as no `fill` attribute, like recharts).
@@ -291,7 +343,79 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
   props: RadarProps<DataPointType, DataValueType>,
 ): JSX.Element {
   const store = useAppStore();
-  const merged = merge(radarDefaultProps, props);
+  // The colors as the user wrote them. From here on, `fill` is the base color.
+  const explicitProps: ColorStyles2D = {
+    get fill() {
+      return splitFill(props.fill).color;
+    },
+    get fillOpacity() {
+      return props.fillOpacity;
+    },
+    get stroke() {
+      return props.stroke;
+    },
+    get strokeOpacity() {
+      return props.strokeOpacity;
+    },
+    get strokeWidth() {
+      return props.strokeWidth;
+    },
+    get strokeDasharray() {
+      return props.strokeDasharray;
+    },
+  };
+  // `merge` alone lets an explicit `undefined` win over a default.
+  const resolved = merge(
+    radarDefaultProps,
+    omit(props, "fill"),
+    resolvePartialDefaultProps<object>(props, radarDefaultProps),
+  );
+  const rechartsTheme = useRechartsTheme();
+  const effectiveDataKey = useEffectiveDataKey(resolved);
+  const graphicalItemThemeSelector = useGraphicalItemIdentity(effectiveDataKey, explicitProps);
+  const themeFillObject = useGraphicalItemThemeFill(effectiveDataKey, explicitProps);
+  const fillObject = createMemo<RechartsFill | undefined>(
+    () => splitFill(props.fill).fillObject ?? themeFillObject(),
+  );
+  const resolveLabelTheme = useSeriesLabelThemeResolver(graphicalItemThemeSelector);
+  const unthemedColors = useUnthemedColors(explicitProps);
+  const themedActiveStyles = useThemedActiveStyles(graphicalItemThemeSelector, explicitProps);
+  const styles = useBackwardsCompatibleTheme<ColorStyles2D>(
+    graphicalItemThemeSelector,
+    () => explicitProps,
+    undefined,
+  );
+  const merged = merge(omit(resolved, "dataKey", "legendType", ...themedStyleKeys), {
+    get dataKey() {
+      return effectiveDataKey();
+    },
+    // the legend shows the same symbol as the dots, unless legendType says otherwise
+    get legendType(): LegendType {
+      return props.legendType ?? getDotSymbol(props.dot) ?? radarDefaultProps.legendType;
+    },
+    get fill() {
+      return styles().fill;
+    },
+    get stroke() {
+      return styles().stroke;
+    },
+    get strokeWidth() {
+      return styles().strokeWidth;
+    },
+    get strokeOpacity() {
+      return styles().strokeOpacity;
+    },
+    get strokeDasharray() {
+      return styles().strokeDasharray;
+    },
+    get fillOpacity() {
+      return styles().fillOpacity;
+    },
+  });
+  const mainColor = (): string | undefined => getLegendItemColor(merged.stroke, merged.fill);
+  const dotFill = (): string | undefined =>
+    explicitProps.fill ?? (rechartsTheme() == null ? merged.fill : mainColor());
+  const labelColors = useSeriesDataLabelColors(mainColor);
   const isPanorama = useIsPanorama();
   const id = useUniqueId("recharts-radar", () => props.id);
 
@@ -337,9 +461,10 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
       name: getTooltipNameProp(merged.name, merged.dataKey),
       hide: merged.hide,
       type: merged.tooltipType,
-      color: getLegendItemColor(merged.stroke, merged.fill),
+      color: mainColor(),
       unit: "",
       graphicalItemId: id,
+      ignoreDataEntryColors: true,
     },
   }));
 
@@ -348,7 +473,10 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
       inactive: merged.hide,
       dataKey: merged.dataKey,
       type: merged.legendType,
-      color: getLegendItemColor(merged.stroke, merged.fill),
+      // Radar keeps its default legend icons with a theme too, only a dot symbol changes them
+      dot: getLegendPayloadDot(merged.dot, { fill: dotFill(), stroke: merged.stroke }, false),
+      color: mainColor(),
+      fill: fillObject(),
       value: getTooltipNameProp(merged.name, merged.dataKey),
     },
   ]);
@@ -360,281 +488,178 @@ export function Radar<DataPointType = Record<string, unknown>, DataValueType = u
     return r?.isRange ? r.baseLinePoints : undefined;
   };
 
-  const mainColor = (): string | undefined => getLegendItemColor(merged.stroke, merged.fill);
   const activeRadarPoints = createMemo((): ReadonlyArray<RadarPoint> | undefined =>
     merged.hide ? undefined : radar()?.points,
   );
 
-  // Active-dot wiring: the hovered Radar point gets an .recharts-active-dot layer,
-  // mirroring Line/Area. The active point is resolved from the tooltip active index
-  // and the active data points (matched by RadarPoint.payload). Element-form activeDot
-  // is N/A by design (needs cloneElement); default/object/function forms are supported.
-  const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
-  const activeDataPoints = useActiveTooltipDataPoints();
-  const tooltipActive = createMemo(() => ({
-    index: activeTooltipIndex(),
-    dataPoints: activeDataPoints(),
-  }));
+  // Without the paint: the dots take the color, and the polygon takes the pattern or gradient.
+  const baseProps = createMemo(() => pickSvgProps(merged));
+  const paint = (): string | undefined =>
+    fillObject() == null ? merged.fill : getFillUrl(getSeriesFillId(id));
+  const eventHandlers = createMemo(() => pickEventHandlers(props));
+  const dotBaseProps = createMemo<DotsDotProps>(() => ({ ...baseProps(), fill: dotFill() }));
 
-  return (
-    <>
-      <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-      <SetLegendPayload id={id} legendPayload={legendPayload()} />
-      <Show when={activeRadarPoints()}>
-        {(points) => (
-          // Wrapped in <ZIndexLayer> (default 100) so a `zIndex` prop relayers the
-          // whole `.recharts-radar` Layer into its portal — recharts wraps the
-          // entire Layer + ActivePoints in ZIndexLayer.
-          <ZIndexLayer zIndex={merged.zIndex}>
-            <RadarAnimatedContent
-              stepData={points()}
-              baseLinePoints={baseLine()}
-              layerClass={layerClass()}
-              connectNulls={merged.connectNulls}
-              fill={merged.fill}
-              fillOpacity={merged.fillOpacity}
-              stroke={merged.stroke}
-              strokeWidth={merged.strokeWidth}
-              activeDot={merged.activeDot}
-              dot={merged.dot}
-              label={merged.label}
-              shape={merged.shape}
-              dataKey={merged.dataKey}
-              isAnimationActive={merged.isAnimationActive}
-              animationBegin={merged.animationBegin}
-              animationDuration={merged.animationDuration}
-              animationEasing={merged.animationEasing}
-              animationInterpolateFn={merged.animationInterpolateFn}
-              animationMatchBy={merged.animationMatchBy}
-              onAnimationStart={merged.onAnimationStart}
-              onAnimationEnd={merged.onAnimationEnd}
-              onClick={props.onClick}
-              onMouseEnter={props.onMouseEnter}
-              onMouseLeave={props.onMouseLeave}
-              onMouseMove={props.onMouseMove}
-              onMouseOver={props.onMouseOver}
-              onMouseOut={props.onMouseOut}
-              onMouseDown={props.onMouseDown}
-              onMouseUp={props.onMouseUp}
-              onTouchStart={props.onTouchStart}
-              onTouchMove={props.onTouchMove}
-              onTouchEnd={props.onTouchEnd}
-            />
-          </ZIndexLayer>
-        )}
-      </Show>
-      <>
-        {(() => {
-          const pts = activeRadarPoints();
-          if (pts == null) {
-            return null;
-          }
-          const t = tooltipActive();
-          const state = computeActivePointState({
-            points: pts,
-            activeTooltipIndex: t.index,
-            activeDataPoints: t.dataPoints,
-            activeDot: merged.activeDot,
-            mainColor: mainColor(),
-            itemDataKey: merged.dataKey,
-          });
-          if (state == null) {
-            return null;
-          }
-          return renderActivePointsLayerFromState(state, {
-            points: pts,
-            activeDot: merged.activeDot,
-            mainColor: mainColor(),
-            itemDataKey: merged.dataKey,
-          });
-        })()}
-      </>
-    </>
+  const { isAnimating, handleAnimationStart, handleAnimationEnd } = useAnimationCallbacks(
+    () => props.onAnimationStart?.(),
+    () => props.onAnimationEnd?.(),
   );
-}
-
-function RadarAnimatedContent(props: {
-  stepData: ReadonlyArray<RadarPoint>;
-  baseLinePoints: ReadonlyArray<RadarPoint> | undefined;
-  layerClass: string;
-  connectNulls: boolean | undefined;
-  fill: string | undefined;
-  fillOpacity: number | string | undefined;
-  stroke: string | undefined;
-  strokeWidth: number | string | undefined;
-  activeDot: ActiveDotType;
-  dot: DotType;
-  label: ImplicitLabelListType;
-  shape: ActiveShape<RadarShapeProps, SVGPathElement> | undefined;
-  dataKey: DataKey<unknown> | undefined;
-  isAnimationActive: boolean | "auto";
-  animationBegin: number;
-  animationDuration: AnimationDuration;
-  animationEasing: EasingInput;
-  animationInterpolateFn: AnimationInterpolateFn<RadarPoint, PolarLayout>;
-  animationMatchBy: AnimationMatchByProp<RadarPoint>;
-  onAnimationStart: (() => void) | undefined;
-  onAnimationEnd: (() => void) | undefined;
-  onClick: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onMouseEnter: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onMouseLeave: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onMouseMove: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onMouseOver: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onMouseOut: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onMouseDown: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onMouseUp: JSX.EventHandlerUnion<SVGPolygonElement, MouseEvent> | undefined;
-  onTouchStart: JSX.EventHandlerUnion<SVGPolygonElement, TouchEvent> | undefined;
-  onTouchMove: JSX.EventHandlerUnion<SVGPolygonElement, TouchEvent> | undefined;
-  onTouchEnd: JSX.EventHandlerUnion<SVGPolygonElement, TouchEvent> | undefined;
-}): JSX.Element {
-  // A function-form custom `shape` replaces the default <Polygon>. Use a ternary
-  // (not <Show when={fn}>) so the function-valued read stays tracked without
-  // tripping STRICT_READ; element/object shape forms are deferred.
-  const shapeFn = createMemo(() => (typeof props.shape === "function" ? props.shape : undefined));
-
-  // Cartesian label-list entries, one per (settled) point — recharts'
-  // RadarLabelListProvider. The label list reads these from context.
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(() =>
-    props.stepData.map((point): CartesianLabelListEntry => {
-      const viewBox = { x: point.x, y: point.y, width: 0, lowerWidth: 0, upperWidth: 0, height: 0 };
-      return {
-        ...viewBox,
-        value: point.value ?? "",
-        payload: point.payload,
-        parentViewBox: undefined,
-        viewBox,
-        fill: undefined,
-      };
-    }),
+  // Cartesian label entries: each label sits at the point of its vertex. Hidden while animating.
+  // Lazy: without labels nothing reads the points.
+  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry> | undefined>(
+    () =>
+      isAnimating()
+        ? undefined
+        : activeRadarPoints()?.map((point): CartesianLabelListEntry => {
+            const viewBox = {
+              x: point.x,
+              y: point.y,
+              width: 0,
+              lowerWidth: 0,
+              upperWidth: 0,
+              height: 0,
+            };
+            return {
+              ...viewBox,
+              value: point.value ?? "",
+              payload: point.payload,
+              parentViewBox: undefined,
+              viewBox,
+              fill: undefined,
+            };
+          }),
+    { lazy: true },
   );
 
-  // Holds the latest visible points frame so a re-animation (data change) tweens
-  // from where the polygon currently is. Managed by AnimatedItems via
-  // useAnimationStartSnapshot. The baseline gets its own ref/snapshot, mirroring
-  // recharts' previousPointsRef / previousBaseLinePointsRef.
+  // The latest visible frames, so that a data change animates from where the polygon currently is.
   const previousItemsRef: MutableRef<ReadonlyArray<RadarPoint> | null | undefined> = {
     current: null,
   };
   const previousBaseLinePointsRef: MutableRef<ReadonlyArray<RadarPoint> | null | undefined> = {
     current: null,
   };
-
-  // Polar layout for the interpolation fn (centric | radial). When absent (outside a
-  // polar chart) the AnimatedItems subtree is gated out, matching recharts.
   const polarLayout = usePolarChartLayout();
-
-  // The baseline animates with the SAME interpolation fn as the outer polygon, driven
-  // off its own snapshot. The snapshot is armed/committed from the AnimatedItems
-  // render-prop below (one shared animation clock).
   const baseLineSnapshot = useAnimationStartSnapshot<ReadonlyArray<RadarPoint> | null | undefined>(
-    () => props.stepData,
+    activeRadarPoints,
     previousBaseLinePointsRef,
   );
   const baseLineAnimationItems = createMemo(() =>
-    matchAnimationItems(
-      baseLineSnapshot.startValue() ?? null,
-      props.baseLinePoints,
-      props.animationMatchBy,
-    ),
+    matchAnimationItems(baseLineSnapshot.startValue() ?? null, baseLine(), merged.animationMatchBy),
   );
 
-  // Gate the label list while animating, mirroring recharts (showLabels = !isAnimating).
-  const { isAnimating, handleAnimationStart, handleAnimationEnd } = useAnimationCallbacks(
-    () => props.onAnimationStart?.(),
-    () => props.onAnimationEnd?.(),
-  );
-  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()));
+  const renderPolygon = (
+    frame: Accessor<AnimatedItemsFrame<RadarPoint>>,
+    layout: Accessor<PolarLayout>,
+  ): JSX.Element => {
+    // The baseline shares the clock of the polygon.
+    const stepBaseLinePoints = createMemo(() => {
+      const { animationElapsedTime } = frame();
+      const step =
+        animationElapsedTime === 1
+          ? baseLine()
+          : merged.animationInterpolateFn(baseLineAnimationItems(), animationElapsedTime, layout());
+      baseLineSnapshot.syncStepValue(step, animationElapsedTime);
+      return step;
+    });
+    return (
+      <Layer class="recharts-radar-polygon">
+        {typeof merged.shape === "function" ? (
+          <Shape<RadarShapeProps, SVGPathElement>
+            option={merged.shape}
+            DefaultShape={() => null}
+            shapeProps={{
+              ...baseProps(),
+              ...eventHandlers(),
+              id,
+              name: merged.name,
+              dataKey: merged.dataKey,
+              fill: paint(),
+              points: frame().items,
+              baseLinePoints: stepBaseLinePoints(),
+              isRange: baseLine() != null,
+              connectNulls: merged.connectNulls,
+            }}
+          />
+        ) : (
+          <Polygon
+            {...baseProps()}
+            {...eventHandlers()}
+            fill={paint()}
+            points={frame().items}
+            baseLinePoints={stepBaseLinePoints()}
+            connectNulls={merged.connectNulls}
+          />
+        )}
+        <Dots
+          points={frame().items}
+          dot={merged.dot}
+          class="recharts-radar-dots"
+          dotClass="recharts-radar-dot"
+          dataKey={merged.dataKey}
+          baseProps={dotBaseProps()}
+          unthemedColors={unthemedColors()}
+        />
+      </Layer>
+    );
+  };
 
   return (
-    <CartesianLabelListContextProvider value={labelContextEntries}>
-      <Layer class={props.layerClass}>
-        <Show when={polarLayout()}>
-          {(layout) => (
-            <AnimatedItems
-              animationInput={props.stepData}
-              animationIdPrefix="recharts-radar-"
-              items={props.stepData}
-              previousItemsRef={previousItemsRef}
-              isAnimationActive={props.isAnimationActive}
-              animationBegin={props.animationBegin}
-              animationDuration={
-                typeof props.animationDuration === "number" ? props.animationDuration : 1500
-              }
-              animationEasing={props.animationEasing}
-              onAnimationStart={handleAnimationStart}
-              onAnimationEnd={handleAnimationEnd}
-              animationInterpolateFn={props.animationInterpolateFn}
-              animationMatchBy={props.animationMatchBy}
-              layout={layout()}
-            >
-              {(stepData, t) => {
-                const stepBaseLinePoints =
-                  t === 1
-                    ? props.baseLinePoints
-                    : props.animationInterpolateFn(baseLineAnimationItems(), t, layout());
-                baseLineSnapshot.syncStepValue(stepBaseLinePoints, t);
-
-                return (
-                  <Layer class="recharts-radar-polygon">
-                    {shapeFn() ? (
-                      <Shape<RadarShapeProps, SVGPathElement>
-                        option={shapeFn()}
-                        DefaultShape={() => null}
-                        shapeProps={{
-                          points: stepData,
-                          baseLinePoints: stepBaseLinePoints,
-                          connectNulls: props.connectNulls,
-                          fill: props.fill,
-                          stroke: props.stroke,
-                        }}
-                      />
-                    ) : (
-                      <Polygon
-                        points={stepData}
-                        baseLinePoints={stepBaseLinePoints}
-                        connectNulls={props.connectNulls}
-                        fill={props.fill}
-                        fillOpacity={props.fillOpacity}
-                        stroke={props.stroke}
-                        strokeWidth={props.strokeWidth}
-                        onClick={props.onClick}
-                        onMouseEnter={props.onMouseEnter}
-                        onMouseLeave={props.onMouseLeave}
-                        onMouseMove={props.onMouseMove}
-                        onMouseOver={props.onMouseOver}
-                        onMouseOut={props.onMouseOut}
-                        onMouseDown={props.onMouseDown}
-                        onMouseUp={props.onMouseUp}
-                        onTouchStart={props.onTouchStart}
-                        onTouchMove={props.onTouchMove}
-                        onTouchEnd={props.onTouchEnd}
-                      />
+    <>
+      <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
+      <SetLegendPayload id={id} legendPayload={legendPayload()} />
+      <DataLabelThemeContextProvider value={resolveLabelTheme}>
+        <DataLabelColorsContextProvider value={labelColors}>
+          <Show when={activeRadarPoints()}>
+            {(points) => (
+              <ZIndexLayer zIndex={merged.zIndex}>
+                <Layer class={layerClass()}>
+                  <Show when={fillObject()}>
+                    {(seriesFill) => (
+                      <defs>
+                        <FillObjectDefinition
+                          id={getSeriesFillId(id)}
+                          fillObject={seriesFill()}
+                          color={merged.fill}
+                        />
+                      </defs>
                     )}
-                    {/* Dots live inside the animation frame (recharts StaticPolygon
-                        renders them from stepData), so entrance/update animations
-                        move the dots with the polygon. baseProps mirrors recharts'
-                        svgPropertiesNoEvents(props) subset the dots inherit. */}
-                    <Dots
-                      points={stepData}
-                      dot={props.dot}
-                      class="recharts-radar-dots"
-                      dotClass="recharts-radar-dot"
-                      dataKey={props.dataKey}
-                      baseProps={{
-                        fill: props.fill,
-                        fillOpacity: props.fillOpacity,
-                        stroke: props.stroke,
-                        strokeWidth: props.strokeWidth,
-                      }}
-                    />
-                  </Layer>
-                );
-              }}
-            </AnimatedItems>
-          )}
-        </Show>
-        <LabelListFromLabelProp label={props.label} />
-      </Layer>
-    </CartesianLabelListContextProvider>
+                  </Show>
+                  <CartesianLabelListContextProvider value={labelListEntries}>
+                    <Show when={polarLayout()}>
+                      {(layout) => (
+                        <AnimatedItems
+                          animationInput={points()}
+                          animationIdPrefix="recharts-radar-"
+                          items={points()}
+                          previousItemsRef={previousItemsRef}
+                          isAnimationActive={merged.isAnimationActive}
+                          animationBegin={merged.animationBegin}
+                          animationDuration={merged.animationDuration}
+                          animationEasing={merged.animationEasing}
+                          onAnimationStart={handleAnimationStart}
+                          onAnimationEnd={handleAnimationEnd}
+                          animationInterpolateFn={merged.animationInterpolateFn}
+                          animationMatchBy={merged.animationMatchBy}
+                          layout={layout()}
+                          renderFrame={(frame) => renderPolygon(frame, layout)}
+                        />
+                      )}
+                    </Show>
+                    <LabelListFromLabelProp label={merged.label} />
+                    {props.children}
+                  </CartesianLabelListContextProvider>
+                </Layer>
+              </ZIndexLayer>
+            )}
+          </Show>
+        </DataLabelColorsContextProvider>
+      </DataLabelThemeContextProvider>
+      <ActivePoints
+        points={activeRadarPoints()}
+        mainColor={mainColor()}
+        itemDataKey={merged.dataKey}
+        activeDot={merged.activeDot}
+        themedActiveStyles={themedActiveStyles()}
+      />
+    </>
   );
 }

@@ -9,7 +9,7 @@
 import { Layer } from "../container/Layer";
 import type { JSX } from "@solidjs/web";
 import { Dynamic } from "@solidjs/web";
-import { ActiveShape } from "./types";
+import type { ActiveShape, WithFillObject } from "./types";
 
 type ShapeRenderer<PropsType> = (props: PropsType) => JSX.Element;
 
@@ -21,8 +21,12 @@ export type ShapeProps<PropsType extends object, ElementType extends SVGElement 
   inactiveClass?: string;
 };
 
+/**
+ * Merges the props of a shape option into the props of the default shape. The option wins.
+ * An object option may set `fill` to a fill object: the default shapes paint those with their own definition.
+ */
 function mergeShapeProps<PropsType extends object>(
-  option: Partial<PropsType>,
+  option: Partial<PropsType> | WithFillObject<Partial<PropsType>>,
   props: PropsType,
 ): PropsType {
   return { ...props, ...option };

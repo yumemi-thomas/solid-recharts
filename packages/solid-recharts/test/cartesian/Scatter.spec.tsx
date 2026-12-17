@@ -7,16 +7,25 @@
 // PERMANENT-N/A (NOT ported):
 //   - element-form `shape`/`line` ReactElement cases (no React.isValidElement /
 //     cloneElement in Solid; function form IS ported);
-//   - mouse-over/-out + touch event-prop snapshots (Scatter exposes only
-//     onClick/onMouseEnter/onMouseLeave — recharts' onMouseOver/onMouseOut/
-//     onTouchMove/onTouchEnd pass-through props are not part of the Solid surface);
 //   - the <Customized>/render-count state-integration case (Customized +
 //     toHaveBeenCalledTimes — no Customized, render-count coupling out of scope).
 import { describe, expect, it, test, vi } from "vitest";
 import { flush } from "solid-js";
-import { Scatter, ScatterChart, ScatterProps, Tooltip, XAxis, YAxis, ZAxis } from "../../src";
+import {
+  Scatter,
+  ScatterChart,
+  ScatterProps,
+  ScatterShapeProps,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from "../../src";
 import { assertNotNull } from "../helper/assertNotNull";
 import { expectScatterPoints } from "../helper/expectScatterPoints";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
+import { expectTooltipPayload, showTooltip } from "../component/Tooltip/tooltipTestHelpers";
+import { scatterChartMouseHoverTooltipSelector } from "../component/Tooltip/tooltipMouseHoverSelectors";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { fireEvent, render } from "@solidjs/testing-library";
@@ -213,6 +222,54 @@ describe("<Scatter />", () => {
   });
 
   describe("events", () => {
+    const firstPointItem = {
+      cx: 54,
+      cy: 467.77777777777777,
+      height: 9.0270333367641,
+      node: { x: 10, y: 10, z: "-" },
+      payload: {
+        cx: 10,
+        cy: 50,
+        payload: { x: 12, y: 23, z: 78 },
+        size: 64,
+      },
+      size: 0,
+      tooltipPayload: [
+        {
+          dataKey: "cx",
+          name: undefined,
+          payload: {
+            cx: 10,
+            cy: 50,
+            payload: { x: 12, y: 23, z: 78 },
+            size: 64,
+          },
+          type: undefined,
+          unit: "",
+          value: 10,
+          graphicalItemId: expect.stringMatching(/^recharts-scatter-.+/),
+        },
+        {
+          dataKey: "cx",
+          name: undefined,
+          payload: {
+            cx: 10,
+            cy: 50,
+            payload: { x: 12, y: 23, z: 78 },
+            size: 64,
+          },
+          type: undefined,
+          unit: "",
+          value: 10,
+          graphicalItemId: expect.stringMatching(/^recharts-scatter-.+/),
+        },
+      ],
+      tooltipPosition: { x: 54, y: 467.77777777777777 },
+      width: 9.0270333367641,
+      x: 49.48648333161795,
+      y: 463.2642611093957,
+    };
+
     // recharts uses userEvent.click; the established Solid harness convention swaps
     // userEvent → fireEvent.click (the dispatch hook fires (data, index, event)).
     it("should fire onClick event when clicking on a scatter point", () => {
@@ -228,58 +285,57 @@ describe("<Scatter />", () => {
       assertNotNull(firstPoint);
       fireEvent.click(firstPoint);
       expect(handleClick).toHaveBeenCalledTimes(1);
-      expectLastCalledWith(
-        handleClick,
-        {
-          cx: 54,
-          cy: 467.77777777777777,
-          height: 9.0270333367641,
-          node: { x: 10, y: 10, z: "-" },
-          payload: {
-            cx: 10,
-            cy: 50,
-            payload: { x: 12, y: 23, z: 78 },
-            size: 64,
-          },
-          size: 0,
-          tooltipPayload: [
-            {
-              dataKey: "cx",
-              name: undefined,
-              payload: {
-                cx: 10,
-                cy: 50,
-                payload: { x: 12, y: 23, z: 78 },
-                size: 64,
-              },
-              type: undefined,
-              unit: "",
-              value: 10,
-              graphicalItemId: expect.stringMatching(/^recharts-scatter-.+/),
-            },
-            {
-              dataKey: "cx",
-              name: undefined,
-              payload: {
-                cx: 10,
-                cy: 50,
-                payload: { x: 12, y: 23, z: 78 },
-                size: 64,
-              },
-              type: undefined,
-              unit: "",
-              value: 10,
-              graphicalItemId: expect.stringMatching(/^recharts-scatter-.+/),
-            },
-          ],
-          tooltipPosition: { x: 54, y: 467.77777777777777 },
-          width: 9.0270333367641,
-          x: 49.48648333161795,
-          y: 463.2642611093957,
-        },
-        0,
-        expect.any(Object),
-      );
+      expectLastCalledWith(handleClick, firstPointItem, 0, expect.any(Object));
+    });
+
+    it("should fire onMouseOver and onMouseOut events when hovering over a scatter point", () => {
+      const handleMouseOver = vi.fn();
+      const handleMouseOut = vi.fn();
+      const { container } = render(() => (
+        <ScatterChart width={500} height={500}>
+          <Scatter
+            data={data}
+            dataKey="cx"
+            onMouseOver={handleMouseOver}
+            onMouseOut={handleMouseOut}
+          />
+        </ScatterChart>
+      ));
+
+      const firstPoint = container.querySelector(".recharts-symbols");
+      assertNotNull(firstPoint);
+      fireEvent.mouseOver(firstPoint);
+      expect(handleMouseOver).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(handleMouseOver, firstPointItem, 0, expect.any(Object));
+
+      fireEvent.mouseOut(firstPoint);
+      expect(handleMouseOut).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(handleMouseOut, firstPointItem, 0, expect.any(Object));
+    });
+
+    it("should fire onTouchMove and onTouchEnd events when touching a scatter point", () => {
+      const handleTouchMove = vi.fn();
+      const handleTouchEnd = vi.fn();
+      const { container } = render(() => (
+        <ScatterChart width={500} height={500}>
+          <Scatter
+            data={data}
+            dataKey="cx"
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+          />
+        </ScatterChart>
+      ));
+
+      const firstPoint = container.querySelector(".recharts-symbols");
+      assertNotNull(firstPoint);
+      fireEvent.touchMove(firstPoint, { touches: [{ clientX: 200, clientY: 200 }] });
+      expect(handleTouchMove).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(handleTouchMove, firstPointItem, 0, expect.any(Object));
+
+      fireEvent.touchEnd(firstPoint);
+      expect(handleTouchEnd).toHaveBeenCalledTimes(1);
+      expectLastCalledWith(handleTouchEnd, firstPointItem, 0, expect.any(Object));
     });
   });
 
@@ -402,5 +458,79 @@ describe("<Scatter />", () => {
         );
       });
     });
+  });
+
+  describe("with a z value of 0", () => {
+    type ZDatum = { x: number; y: number; z?: number | null };
+    type RenderedPoint = { size: number | undefined; z: ReadonlyArray<unknown> };
+
+    const zData: ReadonlyArray<ZDatum> = [
+      { x: 1, y: 1, z: -10 },
+      { x: 2, y: 2, z: 0 },
+      { x: 3, y: 3, z: 10 },
+    ];
+
+    function renderPoints(points: ReadonlyArray<ZDatum>): ReadonlyArray<RenderedPoint> {
+      const rendered: Array<RenderedPoint> = [];
+      rechartsTestRender(() => (
+        <ScatterChart width={400} height={400}>
+          <XAxis dataKey="x" type="number" />
+          <YAxis dataKey="y" type="number" />
+          <ZAxis dataKey="z" type="number" range={[100, 1000]} />
+          <Scatter
+            data={points}
+            isAnimationActive={false}
+            shape={(props: ScatterShapeProps) => {
+              rendered.push({
+                size: props.size,
+                z: (props.tooltipPayload ?? [])
+                  .filter((entry) => entry.dataKey === "z")
+                  .map((entry) => entry.value),
+              });
+              return <g />;
+            }}
+          />
+        </ScatterChart>
+      ));
+      return rendered;
+    }
+
+    it("should size the bubble by the z scale", () => {
+      expect(renderPoints(zData).map((point) => point.size)).toEqual([100, 550, 1000]);
+    });
+
+    it("should put z in the tooltip payload", () => {
+      expect(renderPoints(zData).map((point) => point.z)).toEqual([[-10], [0], [10]]);
+    });
+
+    it("should show z in the tooltip on hover", () => {
+      const { container } = render(() => (
+        <ScatterChart width={400} height={400}>
+          <XAxis dataKey="x" type="number" />
+          <YAxis dataKey="y" type="number" />
+          <ZAxis dataKey="z" type="number" range={[100, 1000]} />
+          <Tooltip />
+          <Scatter data={zData} isAnimationActive={false} />
+        </ScatterChart>
+      ));
+      showTooltip(container, `${scatterChartMouseHoverTooltipSelector}:nth-child(2)`);
+      expectTooltipPayload(container, "", ["x : 2", "y : 2", "z : 0"]);
+    });
+
+    it.each([undefined, null, NaN])(
+      "should keep the smallest size and no z in the tooltip when z is %s",
+      (missing) => {
+        const points = renderPoints([
+          { x: 1, y: 1, z: -10 },
+          { x: 2, y: 2, z: missing },
+          { x: 3, y: 3, z: 10 },
+        ]);
+        expect(points).toEqual([
+          { size: 100, z: [-10] },
+          { size: 100, z: [] },
+          { size: 1000, z: [10] },
+        ]);
+      },
+    );
   });
 });

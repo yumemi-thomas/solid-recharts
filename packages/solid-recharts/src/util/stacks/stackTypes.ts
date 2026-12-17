@@ -3,7 +3,7 @@ import { Series } from "d3-shape";
 import { StackId } from "../ChartUtils";
 import { DataKey } from "../types";
 import { GraphicalItemId } from "../../state/graphicalItemsSlice";
-import { MaybeStackedGraphicalItem } from "../../state/types/StackedGraphicalItem";
+import type { StackedGraphicalItem } from "../../state/types/StackedGraphicalItem";
 
 /*
  * Chart stacks come in layers:
@@ -23,10 +23,13 @@ export type AllStackGroups = Record<StackId, StackGroup>;
 /**
  * A collection of series stacked together. The series and graphical items are
  * joined by the {@link StackSeriesIdentifier}.
+ *
+ * Bar, Area and RadialBar are the only items that support stacking, and a stack is
+ * always populated from either the cartesian or the polar ones, never a mix.
  */
 export type StackGroup = {
   readonly stackedData: ReadonlyArray<StackSeries>;
-  readonly graphicalItems: ReadonlyArray<MaybeStackedGraphicalItem>;
+  readonly graphicalItems: ReadonlyArray<StackedGraphicalItem>;
 };
 
 /**

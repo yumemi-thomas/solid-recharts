@@ -1,5 +1,13 @@
-// Ported from recharts 3.8.1 src/state/selectors/combiners/combineCoordinateForDefaultIndex.ts.
-import { ChartOffsetInternal, Coordinate, LayoutType, TickItem } from "../../../util/types";
+// Ported from recharts 3.11.3 src/state/selectors/combiners/combineCoordinateForDefaultIndex.ts.
+import {
+  ChartOffsetInternal,
+  Coordinate,
+  LayoutType,
+  PolarCoordinate,
+  PolarViewBoxRequired,
+  TickItem,
+} from "../../../util/types";
+import { polarToCartesian } from "../../../util/PolarUtils";
 import { TooltipIndex, TooltipPayloadConfiguration } from "../../tooltipSlice";
 
 export const combineCoordinateForDefaultIndex = (
@@ -10,14 +18,18 @@ export const combineCoordinateForDefaultIndex = (
   tooltipTicks: ReadonlyArray<TickItem> | undefined,
   defaultIndex: TooltipIndex | undefined,
   tooltipConfigurations: ReadonlyArray<TooltipPayloadConfiguration>,
-): Coordinate | undefined => {
+  polarViewBox: PolarViewBoxRequired | undefined,
+): Coordinate | PolarCoordinate | undefined => {
   if (defaultIndex == null) {
     return undefined;
   }
-  // With defaultIndex alone we can't decide which of multiple tooltips to show,
-  // so we choose the first configuration.
+  /*
+   * With defaultIndex alone, we don't have enough information to decide _which_ of the multiple tooltips to display.
+   * Maybe one day we could add new prop `activeGraphicalItemId` to the chart to help with that.
+   * Until then, we choose the first one.
+   */
   const firstConfiguration = tooltipConfigurations[0];
-  const maybePosition: Coordinate | undefined = firstConfiguration?.getPosition(defaultIndex);
+  const maybePosition = firstConfiguration?.getPosition(defaultIndex);
   if (maybePosition != null) {
     return maybePosition;
   }
@@ -32,8 +44,43 @@ export const combineCoordinateForDefaultIndex = (
         y: (offset.top + height) / 2,
       };
     }
+    case "radial": {
+      if (polarViewBox) {
+        const { cx, cy, innerRadius, outerRadius, startAngle, endAngle } = polarViewBox;
+        const radius = tick.coordinate;
+        const angle = (startAngle + endAngle) / 2;
+        return {
+          ...polarToCartesian(cx, cy, outerRadius, angle),
+          cx,
+          cy,
+          radius,
+          angle,
+          startAngle,
+          endAngle,
+          innerRadius,
+          outerRadius,
+          clockWise: false,
+        };
+      }
+      return {
+        x: (offset.left + width) / 2,
+        y: tick.coordinate,
+      };
+    }
+    case "centric": {
+      if (polarViewBox == null) {
+        return undefined;
+      }
+      const { cx, cy, outerRadius } = polarViewBox;
+      const angle = tick.coordinate;
+      return {
+        ...polarViewBox,
+        ...polarToCartesian(cx, cy, outerRadius, angle),
+        angle,
+        radius: outerRadius,
+      };
+    }
     default: {
-      // Conflates vertical/radial/centric layouts — same TODO as recharts.
       return {
         x: (offset.left + width) / 2,
         y: tick.coordinate,

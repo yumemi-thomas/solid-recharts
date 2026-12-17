@@ -7,9 +7,15 @@
 import { createEffect, createSignal, flush, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { describe, expect, it, vi } from "vitest";
-import { Radar, RadarChart } from "../../src";
+import {
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
+  RechartsThemeProvider,
+} from "../../src";
 import type { RadarProps } from "../../src";
-import type { RadarShapeProps } from "../../src/polar/Radar";
+import type { RadarComposedData, RadarShapeProps } from "../../src/polar/Radar";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { useAppSelector } from "../../src/state/hooks";
 import { selectPolarItemsSettings } from "../../src/state/selectors/polarSelectors";
@@ -18,6 +24,12 @@ import type { RadarSettings } from "../../src/state/types/RadarSettings";
 import { createSelectorTestCase } from "../helper/createSelectorTestCase";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { selectRadiusAxis } from "../../src/state/selectors/polarAxisSelectors";
+import { selectPolarAngleAxisTicks } from "../../src/state/selectors/polarScaleSelectors";
+import { selectRadarPoints } from "../../src/state/selectors/radarSelectors";
+import { selectTooltipAxisTicks } from "../../src/state/selectors/tooltipSelectors";
+import { expectRadarPolygons, getRadarDots } from "../helper/expectRadarPolygons";
+import { assertNotNull } from "../helper/assertNotNull";
+import type { TickItem } from "../../src/util/types";
 import { defaultAxisId } from "../../src/state/cartesianAxisSlice";
 
 const GOLDEN_RADAR_PATH =
@@ -71,6 +83,102 @@ describe("<Radar />", () => {
 
   // Element/object-form shape/label/dot need React.cloneElement and are
   // PERMANENT-N/A; the FUNCTION form is portable and ported below.
+  describe.each([
+    {
+      direction: "clockwise",
+      startAngle: 90,
+      endAngle: -270,
+      expectedAngles: [90, 45, 0, -45, -90, -135, -180, -225],
+      expectedPolygon:
+        "M250,167.68L313.7527,186.2473L445.804,250L319.2965,319.2965L250,419.344L159.9146,340.0854L100.06,250L199.4136,199.4136L250,167.68Z",
+    },
+    {
+      direction: "counter-clockwise",
+      startAngle: -270,
+      endAngle: 90,
+      expectedAngles: [-270, -225, -180, -135, -90, -45, 0, 45],
+      expectedPolygon:
+        "M250,167.68L186.2473,186.2473L54.196,250L180.7035,319.2965L250,419.344L340.0854,340.0854L399.94,250L300.5864,199.4136L250,167.68Z",
+    },
+  ])(
+    "in a chart rotating $direction",
+    ({ startAngle, endAngle, expectedAngles, expectedPolygon }) => {
+      const renderTestCase = createSelectorTestCase((props) => (
+        <RadarChart
+          width={500}
+          height={500}
+          data={exampleRadarData}
+          startAngle={startAngle}
+          endAngle={endAngle}
+        >
+          <PolarAngleAxis dataKey="name" />
+          <Radar dataKey="value" id="radar-value" isAnimationActive={false} />
+          {props.children}
+        </RadarChart>
+      ));
+
+      it("should put every point on the angle axis tick that carries the same category", () => {
+        const ticks: ReadonlyArray<TickItem> | undefined = renderTestCase((state) =>
+          selectPolarAngleAxisTicks(state, "angleAxis", defaultAxisId, false),
+        ).spy.mock.lastCall?.[0];
+        const radarPoints: RadarComposedData | undefined = renderTestCase((state) =>
+          selectRadarPoints(state, defaultAxisId, defaultAxisId, false, "radar-value"),
+        ).spy.mock.lastCall?.[0];
+        assertNotNull(ticks);
+        assertNotNull(radarPoints);
+
+        const expected = exampleRadarData.map((entry, index) => [
+          entry.name,
+          expectedAngles[index],
+        ]);
+        expect(ticks.map((tick) => [tick.value, tick.coordinate])).toEqual(expected);
+        expect(radarPoints.points.map((point) => [point.name, point.angle])).toEqual(expected);
+      });
+
+      it("should put the first category on startAngle", () => {
+        const ticks: ReadonlyArray<TickItem> | undefined = renderTestCase((state) =>
+          selectPolarAngleAxisTicks(state, "angleAxis", defaultAxisId, false),
+        ).spy.mock.lastCall?.[0];
+        assertNotNull(ticks);
+
+        expect(ticks[0]?.coordinate).toBe(startAngle);
+      });
+
+      it("should render a polygon", () => {
+        const { container } = renderTestCase();
+
+        expectRadarPolygons(container, [{ d: expectedPolygon, fill: null, fillOpacity: null }]);
+      });
+    },
+  );
+
+  describe("with a reversed angle axis", () => {
+    const renderTestCase = createSelectorTestCase((props) => (
+      <RadarChart width={500} height={500} data={exampleRadarData}>
+        <PolarAngleAxis dataKey="name" reversed />
+        <Radar dataKey="value" isAnimationActive={false} />
+        {props.children}
+      </RadarChart>
+    ));
+
+    it("should give the tooltip the same ticks as the angle axis", () => {
+      const axisTicks: ReadonlyArray<TickItem> | undefined = renderTestCase((state) =>
+        selectPolarAngleAxisTicks(state, "angleAxis", defaultAxisId, false),
+      ).spy.mock.lastCall?.[0];
+      const tooltipTicks: ReadonlyArray<TickItem> | undefined =
+        renderTestCase(selectTooltipAxisTicks).spy.mock.lastCall?.[0];
+      assertNotNull(axisTicks);
+      assertNotNull(tooltipTicks);
+
+      const expected = exampleRadarData.map((entry, index) => [
+        entry.name,
+        [-270, -225, -180, -135, -90, -45, 0, 45][index],
+      ]);
+      expect(axisTicks.map((tick) => [tick.value, tick.coordinate])).toEqual(expected);
+      expect(tooltipTicks.map((tick) => [tick.value, tick.coordinate])).toEqual(expected);
+    });
+  });
+
   it("Render customized shape when shape is set to be a function", () => {
     const CustomizedShape = (props: RadarShapeProps): JSX.Element => {
       const d = (): string =>
@@ -90,6 +198,33 @@ describe("<Radar />", () => {
     flush();
 
     expect(screen.getAllByTestId("customized-shape")).toHaveLength(1);
+  });
+
+  it("does not pass dotFill to a custom shape function", () => {
+    const receivedProps: Array<{ dotFill?: string }> = [];
+    const CustomShape = (props: RadarShapeProps & { dotFill?: string }) => {
+      receivedProps.push(props);
+      return <path data-testid="customized-shape" data-dot-fill={props.dotFill} />;
+    };
+
+    const { container } = render(() => (
+      <RechartsThemeProvider value={{ graphicalItems: [{ fill: "purple", stroke: "teal" }] }}>
+        <RadarChart width={500} height={500} data={exampleRadarData}>
+          <Radar dataKey="value" dot isAnimationActive={false} shape={CustomShape} />
+        </RadarChart>
+      </RechartsThemeProvider>
+    ));
+
+    expect(receivedProps).not.toHaveLength(0);
+    receivedProps.forEach((props) => {
+      expect(props).not.toHaveProperty("dotFill");
+    });
+    expect(screen.getByTestId("customized-shape")).not.toHaveAttribute("data-dot-fill");
+    const dots = container.querySelectorAll(".recharts-radar-dot");
+    expect(dots).not.toHaveLength(0);
+    dots.forEach((dot) => {
+      expect(dot).toHaveAttribute("fill", "teal");
+    });
   });
 
   it("Render customized label when label is set to be a function", () => {
@@ -217,6 +352,59 @@ describe("<Radar />", () => {
       fireEvent.touchEnd(polygon!);
       expect(handleTouchEnd).toHaveBeenCalled();
       expectLastCalledWith(handleTouchEnd, expect.objectContaining({ type: "touchend" }));
+    });
+  });
+
+  describe("null values", () => {
+    const data = [
+      { subject: "Math", score: 80, range: [20, 80] },
+      { subject: "Physics", score: 60, range: [30, 60] },
+      { subject: "History", score: null, range: [null, 50] },
+      { subject: "Art", score: 70, range: [40, 70] },
+    ];
+
+    function renderRadar(props: Partial<RadarProps>) {
+      return render(() => (
+        <RadarChart width={400} height={400} data={data}>
+          <PolarAngleAxis dataKey="subject" />
+          <PolarRadiusAxis domain={[0, 100]} />
+          <Radar dataKey="score" dot isAnimationActive={false} {...props} />
+        </RadarChart>
+      ));
+    }
+
+    it("should leave a gap at a null value instead of drawing it at the center", () => {
+      const { container } = renderRadar({ connectNulls: false });
+
+      expectRadarPolygons(container, [
+        { d: "M200,75.2L293.6,200M90.8,200L200,75.2", fill: "none", fillOpacity: null },
+      ]);
+      expect(getRadarDots(container)).toHaveLength(3);
+    });
+
+    it("should join the points around a null value when connectNulls is set", () => {
+      const { container } = renderRadar({ connectNulls: true });
+
+      expectRadarPolygons(container, [
+        { d: "M200,75.2L293.6,200L90.8,200L200,75.2Z", fill: null, fillOpacity: null },
+      ]);
+      expect(getRadarDots(container)).toHaveLength(3);
+    });
+
+    it("should leave a gap in the base line at a null low value of a range", () => {
+      const { container } = renderRadar({ dataKey: "range" });
+
+      const path = container.querySelector(".recharts-radar-polygon .recharts-polygon path");
+      assertNotNull(path);
+      expect(path.getAttribute("d")).toBe(
+        "M200,75.2L293.6,200L200,278L90.8,200L200,75.2L137.6,200M246.8,200L200,168.8L137.6,200",
+      );
+    });
+
+    it("should not write NaN into the DOM for a null value with labels", () => {
+      const { container } = renderRadar({ label: true });
+
+      expect(container.innerHTML).not.toContain("NaN");
     });
   });
 

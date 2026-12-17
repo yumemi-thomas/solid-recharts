@@ -34,6 +34,7 @@ import { afterEach, aroundEach, expect, vi } from "vitest";
 import { captureArtifact } from "@solidjs/diagnostics";
 import { cleanup } from "@solidjs/testing-library";
 import { acceptedDiagnosticsFor } from "./utils/diagnostics-allowlist";
+import { restoreHTMLElementProperties } from "./helper/mockHTMLElementProperty";
 
 // GLOBAL DIAGNOSTICS GUARD — always on, every test, no opt-out.
 //
@@ -61,5 +62,6 @@ aroundEach(async (runTest, { task }) => {
 afterEach(() => {
   // Unmount first so cleanup-time diagnostics (e.g. onCleanup misuse) are caught.
   cleanup();
+  restoreHTMLElementProperties();
   vi.clearAllTimers();
 });

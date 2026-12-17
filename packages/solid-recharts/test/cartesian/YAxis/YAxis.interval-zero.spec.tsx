@@ -17,7 +17,7 @@ describe("YAxis interval={0} with custom ticks - comprehensive tests", () => {
 
   const yAxisTickTexts = (container: Element): ReadonlyArray<string | null> =>
     Array.from(
-      container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value"),
+      container.querySelectorAll(".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value"),
     ).map((tick) => tick.textContent);
 
   it("should display all 9 ticks with interval={0} - standard size", () => {

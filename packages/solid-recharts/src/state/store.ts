@@ -54,6 +54,12 @@ import {
   type ReferenceElementState,
 } from "./referenceElementsSlice";
 import { createErrorBarSlice, type ErrorBarsActions, type ErrorBarsState } from "./errorBarSlice";
+import { createZoomSlice, type ZoomActions, type ZoomState } from "./zoomSlice";
+import {
+  createZoomSettingsSlice,
+  type ZoomSettingsActions,
+  type ZoomSettingsState,
+} from "./zoomSettingsSlice";
 
 export type RechartsRootState = {
   chartData: ChartDataState;
@@ -72,6 +78,8 @@ export type RechartsRootState = {
   legend: LegendState;
   referenceElements: ReferenceElementState;
   errorBars: ErrorBarsState;
+  zoom: ZoomState;
+  zoomSettings: ZoomSettingsState;
 };
 
 export type RechartsActions = {
@@ -91,6 +99,8 @@ export type RechartsActions = {
   legend: LegendActions;
   referenceElements: ReferenceElementsActions;
   errorBars: ErrorBarsActions;
+  zoom: ZoomActions;
+  zoomSettings: ZoomSettingsActions;
 };
 
 export interface RechartsStore {
@@ -121,6 +131,8 @@ export function createRechartsStore(preloadedState?: Partial<RechartsRootState>)
   const legend = createLegendSlice(preloadedState?.legend);
   const referenceElements = createReferenceElementsSlice(preloadedState?.referenceElements);
   const errorBars = createErrorBarSlice(preloadedState?.errorBars);
+  const zoom = createZoomSlice(preloadedState?.zoom);
+  const zoomSettings = createZoomSettingsSlice(preloadedState?.zoomSettings);
 
   return {
     state: {
@@ -143,6 +155,8 @@ export function createRechartsStore(preloadedState?: Partial<RechartsRootState>)
       legend: legend.state,
       referenceElements: referenceElements.state,
       errorBars: errorBars.state,
+      zoom: zoom.state,
+      zoomSettings: zoomSettings.state,
     },
     actions: {
       chartData: chartData.actions,
@@ -161,6 +175,8 @@ export function createRechartsStore(preloadedState?: Partial<RechartsRootState>)
       legend: legend.actions,
       referenceElements: referenceElements.actions,
       errorBars: errorBars.actions,
+      zoom: zoom.actions,
+      zoomSettings: zoomSettings.actions,
     },
   };
 }

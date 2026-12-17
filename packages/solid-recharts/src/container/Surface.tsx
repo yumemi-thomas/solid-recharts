@@ -1,6 +1,6 @@
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
-import { omit } from "solid-js";
+import { omit, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 export interface CartesianViewBox {
@@ -60,7 +60,7 @@ export const Surface = (props: SurfaceProps) => {
       height={props.height}
       style={props.style}
       viewBox={`${svgView().x ?? 0} ${svgView().y ?? 0} ${svgView().width} ${svgView().height}`}
-      ref={props.ref}
+      ref={untrack(() => props.ref)}
     >
       <title>{props.title}</title>
       <desc>{props.desc}</desc>

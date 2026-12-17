@@ -57,13 +57,11 @@ export function pickEventHandlers(input: unknown): Record<string, unknown> {
   if (input == null || typeof input !== "object" || Array.isArray(input)) {
     return {};
   }
-  const inputProps: Record<string, unknown> = { ...input };
-  const out: Record<string, unknown> = {};
-  Object.keys(inputProps).forEach((key) => {
-    const value = inputProps[key];
-    if (isEventKey(key) && typeof value === "function") {
-      out[key] = value;
-    }
-  });
-  return out;
+  // Read event props only: on component props, reading `children` creates the children again.
+  return Object.fromEntries(
+    Object.keys(input)
+      .filter(isEventKey)
+      .map((key): [string, unknown] => [key, Reflect.get(input, key)])
+      .filter(([, value]) => typeof value === "function"),
+  );
 }

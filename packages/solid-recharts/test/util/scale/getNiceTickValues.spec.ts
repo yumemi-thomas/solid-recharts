@@ -107,6 +107,13 @@ describe("getNiceTickValues", () => {
       expect(step.tickMin.toNumber()).toBe(-100);
       expect(step.tickMax.toNumber()).toBe(100);
     });
+
+    it("should use 3 ticks when the interval contains 0 but fewer are requested", () => {
+      const step = calculateStep(-100, 100, 2, true, 0);
+      expect(step.step.toNumber()).toBe(100);
+      expect(step.tickMin.toNumber()).toBe(-100);
+      expect(step.tickMax.toNumber()).toBe(100);
+    });
   });
 
   describe("getNiceTickValues", () => {
@@ -280,9 +287,44 @@ describe("getNiceTickValues", () => {
       expect(scales).toEqual([-100, Infinity, Infinity, Infinity, Infinity]);
     });
 
+    it("should always return at least two ticks for an infinite domain", () => {
+      // `count` is clamped to a minimum of 2, so the Infinity branch must use it too.
+      // Passing 0 or 1 used to build Array(-1) (RangeError) or a single-element array.
+      expect(getNiceTickValues([0, Infinity], 0)).toEqual([0, Infinity]);
+      expect(getNiceTickValues([0, Infinity], 1)).toEqual([0, Infinity]);
+      expect(getNiceTickValues([-Infinity, 100], 0)).toEqual([-Infinity, 100]);
+      expect(getNiceTickValues([-Infinity, 100], 1)).toEqual([-Infinity, 100]);
+    });
+
     it("should return correct ticks with very small values [0, 0.000013202017268238587, 5]", () => {
       const scales = getNiceTickValues([0, 0.000013202017268238587], 5);
       expect(scales).toEqual([0, 0.0000035, 0.000007, 0.0000105, 0.000014]);
+    });
+
+    it("should return 3 ticks when the interval contains 0 and only 2 ticks are requested", () => {
+      expect(getNiceTickValues([-10, 10], 2)).toEqual([-10, 0, 10]);
+      expect(getNiceTickValues([-1, 100], 2)).toEqual([-100, 0, 100]);
+    });
+
+    it("should return 3 ticks when the interval contains 0, 2 ticks are requested and decimals are not allowed", () => {
+      expect(getNiceTickValues([-0.5, 0.5], 2, false)).toEqual([-1, 0, 1]);
+    });
+
+    it("should return 3 reversed ticks when min is bigger than max, the interval contains 0 and 2 ticks are requested", () => {
+      expect(getNiceTickValues([10, -10], 2)).toEqual([10, 0, -10]);
+    });
+
+    it("should return 3 ticks when the interval contains 0, 2 ticks are requested and niceTicks is 'snap125'", () => {
+      expect(getNiceTickValues([-10, 10], 2, true, "snap125")).toEqual([-10, 0, 10]);
+    });
+
+    it("should still return 2 ticks when the interval only touches 0 at an end", () => {
+      expect(getNiceTickValues([0, 10], 2)).toEqual([0, 10]);
+      expect(getNiceTickValues([-10, 0], 2)).toEqual([-10, 0]);
+      expect(getNiceTickValues([0, 10], 2, true, "snap125")).toEqual([0, 10]);
+      expect(getNiceTickValues([-10, 0], 2, true, "snap125")).toEqual([-10, 0]);
+      expect(getNiceTickValues([0, 10], 2, false)).toEqual([0, 10]);
+      expect(getNiceTickValues([-10, 0], 2, false, "snap125")).toEqual([-10, 0]);
     });
   });
 
@@ -382,6 +424,11 @@ describe("getNiceTickValues", () => {
     it("should handle very large numbers [0, 1e100], 6", () => {
       const scales = getNiceTickValues([0, 1e100], 6, true, "snap125");
       expect(scales).toEqual([0, 2e99, 4e99, 6e99, 8e99, 1e100]);
+    });
+
+    it("should return 3 ticks when the interval contains 0 and only 2 ticks are requested", () => {
+      expect(getNiceTickValues([-10, 10], 2, true, "snap125")).toEqual([-10, 0, 10]);
+      expect(getNiceTickValues([-10, 10], 2, false, "snap125")).toEqual([-10, 0, 10]);
     });
   });
 

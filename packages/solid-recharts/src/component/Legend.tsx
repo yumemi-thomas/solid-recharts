@@ -1,16 +1,16 @@
-// Ported from recharts 3.8.1 src/component/Legend.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/component/Legend.tsx.
 //
 // MINIMAL PORT — renders the legend into the wrapper via a Portal, dispatches the
 // legend settings + measured size into the store, and positions the wrapper div.
 // Deferred (documented): custom `content` element cloning (a function content is
-// supported), onBBoxUpdate, React.memo. Solid deviations: createPortal →
+// supported), React.memo. Solid deviations: createPortal →
 // `<Portal mount>`; useLayoutEffect dispatches → createEffect; hooks return
 // accessors; `className`→`class`, React CSSProperties → JSX.CSSProperties.
 //
 // The size dispatcher is mounted only while the legend reports its size (3.10.1
 // src/component/Legend.tsx:304-305, 376), so a reactive `position`/`portal` moves it
 // in and out and the size is reset to 0 whenever it unmounts (:251-255).
-import { createEffect, createMemo, merge, Show } from "solid-js";
+import { createEffect, createMemo, Show } from "solid-js";
 import { JSX, Portal } from "@solidjs/web";
 import {
   ContentType,
@@ -25,7 +25,8 @@ import { Margin } from "../util/types";
 import { getUniqPayload, UniqueOption } from "../util/payload/getUniqPayload";
 import { useLegendPayload } from "../context/legendPayloadContext";
 import { useLegendPortal } from "../context/legendPortalContext";
-import { ElementOffset, useElementOffset } from "../util/useElementOffset";
+import type { ElementOffset } from "../util/useElementOffset";
+import { useElementSize } from "../util/useElementSize";
 import { useChartHeight, useChartWidth, useMargin } from "../context/chartLayoutContext";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import {
@@ -39,6 +40,8 @@ import { selectChartViewBox } from "../state/selectors/selectChartOffsetInternal
 import { unregisterOnCleanup } from "../state/unregisterOnCleanup";
 import type { RechartsRootState } from "../state/store";
 import type { CartesianLayout, Size } from "../util/types";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
 
 function defaultUniqBy(entry: LegendPayload): string | undefined {
   return entry.value;
@@ -58,6 +61,7 @@ export type LegendProps = Omit<DefaultLegendContentProps, "payload" | "layout"> 
   width?: number | string;
   height?: number | string;
   payloadUniqBy?: UniqueOption<LegendPayload>;
+  onBBoxUpdate?: (box: ElementOffset | null) => void;
   portal?: HTMLElement | null;
   itemSorter?: LegendItemSorter | null;
   layout?: CartesianLayout | "auto";
@@ -138,7 +142,7 @@ function selectPositionViewBox(state: RechartsRootState, position: CartesianPosi
 function getOutsidePositionOffset(
   position: CartesianPosition | undefined,
   offset: number,
-  box: ElementOffset,
+  box: Size,
 ): { top?: number; left?: number } {
   if (position === "top") return { top: box.height + offset };
   if (position === "bottom") return { top: -box.height - offset };
@@ -157,7 +161,7 @@ function getDefaultPosition(
   margin: Margin | undefined,
   chartWidth: number,
   chartHeight: number,
-  box: ElementOffset,
+  box: Size,
 ): JSX.CSSProperties {
   const { layout, align, verticalAlign } = props;
   let hPos: JSX.CSSProperties = {};
@@ -191,19 +195,38 @@ function getDefaultPosition(
 }
 
 export const Legend = (props: LegendProps): JSX.Element => {
-  const merged = merge(legendDefaultProps, props);
+  const merged = resolveDefaultProps(props, legendDefaultProps);
+  const theme = useRechartsTheme();
+  const position = (): CartesianPosition | undefined => props.position ?? theme()?.legend?.position;
+  const offset = (): number => props.offset ?? theme()?.legend?.offset ?? legendDefaultProps.offset;
+  const wrapperStyle = createMemo((): JSX.CSSProperties | undefined => {
+    const themedStyle = theme()?.legend?.wrapperStyle;
+    return props.wrapperStyle == null && themedStyle == null
+      ? undefined
+      : { ...themedStyle, ...props.wrapperStyle };
+  });
   const layout = (): CartesianLayout =>
     props.layout != null && props.layout !== "auto"
       ? props.layout
-      : getLayoutForPosition(props.position);
+      : getLayoutForPosition(position());
   const store = useAppStore();
   const contextPayload = useLegendPayload();
   const legendPortalFromContext = useLegendPortal();
   const margin = useMargin();
   const chartWidth = useChartWidth();
   const chartHeight = useChartHeight();
-  const positionViewBox = useAppSelector((state) => selectPositionViewBox(state, props.position));
-  const [lastBoundingBox, updateBoundingBox] = useElementOffset();
+  const positionViewBox = useAppSelector((state) => selectPositionViewBox(state, position()));
+  const [lastBoundingBox, updateBoundingBox] = useElementSize({
+    box: "border-box",
+    initialSize: { width: 0, height: 0 },
+    observe: true,
+    // Ignore 1px changes, which could otherwise loop: the size of the element changes the layout around it
+    threshold: 1,
+    // The items may change the size of their content without resizing the wrapper
+    get extraDependencies() {
+      return [contextPayload()];
+    },
+  });
 
   // Push the legend settings into the store (drives the offset's legend space).
   createEffect(
@@ -212,8 +235,8 @@ export const Legend = (props: LegendProps): JSX.Element => {
       layout: layout(),
       verticalAlign: merged.verticalAlign,
       itemSorter: merged.itemSorter,
-      position: props.position,
-      offset: merged.offset,
+      position: position(),
+      offset: offset(),
     }),
     (settings) => {
       store?.actions.legend.setLegendSettings(settings);
@@ -223,7 +246,7 @@ export const Legend = (props: LegendProps): JSX.Element => {
   // The measured size is only reported for an outside position and when no portal is
   // supplied from props (nothing needs it otherwise), matching recharts.
   const shouldReportDimensions = createMemo(
-    () => props.portal == null && (props.position == null || isOutsidePosition(props.position)),
+    () => props.portal == null && (position() == null || isOutsidePosition(position())),
   );
 
   const portal = (): HTMLElement | null => props.portal ?? legendPortalFromContext();
@@ -251,16 +274,16 @@ export const Legend = (props: LegendProps): JSX.Element => {
       layout: layout(),
       verticalAlign: merged.verticalAlign,
       content: merged.content,
-      offset: merged.offset,
+      offset: offset(),
       ...(merged.iconType == null ? {} : { iconType: merged.iconType }),
       ...(merged.formatter == null ? {} : { formatter: merged.formatter }),
       ...(merged.onClick == null ? {} : { onClick: merged.onClick }),
       ...(merged.onMouseEnter == null ? {} : { onMouseEnter: merged.onMouseEnter }),
       ...(merged.onMouseLeave == null ? {} : { onMouseLeave: merged.onMouseLeave }),
-      ...(merged.wrapperStyle == null ? {} : { wrapperStyle: merged.wrapperStyle }),
+      ...(wrapperStyle() == null ? {} : { wrapperStyle: wrapperStyle() }),
       ...(merged.payloadUniqBy == null ? {} : { payloadUniqBy: merged.payloadUniqBy }),
       ...(merged.portal == null ? {} : { portal: merged.portal }),
-      ...(props.position == null ? {} : { position: props.position }),
+      ...(position() == null ? {} : { position: position() }),
       ...widthOrHeight,
       margin: m,
       chartWidth: w,
@@ -271,7 +294,7 @@ export const Legend = (props: LegendProps): JSX.Element => {
 
   const outerStyle = (): JSX.CSSProperties => {
     if (props.portal != null) {
-      return merged.wrapperStyle ?? {};
+      return wrapperStyle() ?? {};
     }
     const w = chartWidth();
     const h = chartHeight();
@@ -280,18 +303,14 @@ export const Legend = (props: LegendProps): JSX.Element => {
     const widthOrHeight = getWidthOrHeight(layout(), merged.height, merged.width, maxWidth);
     const vb = positionViewBox();
     const positionResult =
-      props.position == null || vb == null
+      position() == null || vb == null
         ? null
         : getCartesianPosition({
             viewBox: vb,
-            position: props.position,
-            offset: merged.offset,
+            position: position(),
+            offset: offset(),
           });
-    const outsideOffset = getOutsidePositionOffset(
-      props.position,
-      merged.offset,
-      lastBoundingBox(),
-    );
+    const outsideOffset = getOutsidePositionOffset(position(), offset(), lastBoundingBox());
     const positionStyle: JSX.CSSProperties = positionResult
       ? {
           width: "max-content",
@@ -311,7 +330,7 @@ export const Legend = (props: LegendProps): JSX.Element => {
           ),
         }
       : getDefaultPosition(
-          merged.wrapperStyle,
+          wrapperStyle(),
           { layout: layout(), align: merged.align, verticalAlign: merged.verticalAlign },
           m,
           w ?? 0,
@@ -325,7 +344,7 @@ export const Legend = (props: LegendProps): JSX.Element => {
       width: toCssLength(widthOrHeight?.width ?? merged.width),
       height: toCssLength(widthOrHeight?.height ?? merged.height),
       ...positionStyle,
-      ...merged.wrapperStyle,
+      ...wrapperStyle(),
     };
   };
 
@@ -336,7 +355,7 @@ export const Legend = (props: LegendProps): JSX.Element => {
         contextPayload() != null &&
         chartWidth() != null &&
         chartHeight() != null &&
-        (props.position == null || positionViewBox() != null)
+        (position() == null || positionViewBox() != null)
           ? portal()
           : null
       }

@@ -12,7 +12,7 @@
 //     deterministic controller through `AnimationControllerProvider`.
 //   - A keyed `<Show when={animationId()}>` wraps the driver so a new animation
 //     cycle remounts it cleanly (same NO_OWNER-safe shape Bar already used).
-import { createMemo, createSignal, untrack, Show } from "solid-js";
+import { type Accessor, createMemo, createSignal, untrack, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAnimationId } from "../util/useAnimationId";
 import { noop } from "../util/DataUtils";
@@ -67,6 +67,13 @@ export type AnimationInterpolateFn<ItemType, LayoutType extends CartesianLayout 
   layout: LayoutType,
 ) => ReadonlyArray<ItemType>;
 
+/** What one frame of the animation renders. */
+export type AnimatedItemsFrame<ItemType> = {
+  items: ReadonlyArray<ItemType>;
+  animationElapsedTime: number;
+  isEntrance: boolean;
+};
+
 export type AnimatedItemsProps<ItemType, LayoutType extends CartesianLayout | PolarLayout> = {
   /** Opaque input to detect when a new animation should start (changes by reference → new cycle). */
   animationInput: unknown;
@@ -94,12 +101,18 @@ export type AnimatedItemsProps<ItemType, LayoutType extends CartesianLayout | Po
   animationMatchBy?: AnimationMatchByProp<ItemType>;
   /** Optional guard for committing the previous-items ref. Default: `(t) => t > 0`. */
   shouldUpdatePreviousRef?: (animationElapsedTime: number) => boolean;
-  /** Render with interpolated items + animation state. */
-  children: (
+  /** Render with interpolated items + animation state. Called again for every frame. */
+  children?: (
     items: ReadonlyArray<ItemType>,
     animationElapsedTime: number,
     isEntrance: boolean,
   ) => JSX.Element;
+  /**
+   * Like `children`, but called once per animation with the frame as an accessor.
+   * The shapes stay mounted and only their attributes change from frame to frame (recharts #8064, #8229).
+   * Wins over `children`.
+   */
+  renderFrame?: (frame: Accessor<AnimatedItemsFrame<ItemType>>) => JSX.Element;
   layout: LayoutType;
 };
 
@@ -128,6 +141,35 @@ export function AnimatedItems<ItemType, LayoutType extends CartesianLayout | Pol
     matchAnimationItems(rawPrevItems(), props.items, props.animationMatchBy ?? matchByIndex),
   );
 
+  const computeFrame = (animationElapsedTime: number): AnimatedItemsFrame<ItemType> | undefined => {
+    const items = props.items;
+    // Match upstream's OBSERVABLE `isEntrance`: true only DURING the entrance
+    // animation (no prev items AND not yet settled). React's snapshot refreshes
+    // the frozen start value at t=1 so its isEntrance flips false on the settled
+    // frame; our memo-based snapshot can't, so we encode that result here with
+    // `< 1` instead — keeping every consumer (and future ones) in parity without
+    // a per-consumer `&& t < 1` guard. (See useAnimationStartSnapshot.)
+    const isEntrance = rawPrevItems() == null && animationElapsedTime < 1;
+    const stepData =
+      items == null
+        ? items
+        : props.animationInterpolateFn(
+            animationItems(),
+            animationElapsedTime,
+            untrack(() => props.layout),
+          );
+    const canUpdate = props.shouldUpdatePreviousRef
+      ? props.shouldUpdatePreviousRef(animationElapsedTime)
+      : animationElapsedTime > 0;
+    snapshot.syncStepValue(stepData, animationElapsedTime, canUpdate);
+    return stepData == null ? undefined : { items: stepData, animationElapsedTime, isEntrance };
+  };
+
+  const renderStable = (time: Accessor<number>): JSX.Element => {
+    const frame = createMemo(() => computeFrame(time()));
+    return <Show when={frame()}>{(current) => props.renderFrame?.(current)}</Show>;
+  };
+
   return (
     <Show when={animationId()} keyed>
       {(keyedAnimationId) => (
@@ -139,32 +181,14 @@ export function AnimatedItems<ItemType, LayoutType extends CartesianLayout | Pol
           isActive={props.isAnimationActive}
           onAnimationStart={props.onAnimationStart ?? noop}
           onAnimationEnd={props.onAnimationEnd ?? noop}
+          renderStable={props.renderFrame == null ? undefined : renderStable}
         >
           {(animationElapsedTime) => {
-            const items = props.items;
-            // Match upstream's OBSERVABLE `isEntrance`: true only DURING the entrance
-            // animation (no prev items AND not yet settled). React's snapshot refreshes
-            // the frozen start value at t=1 so its isEntrance flips false on the settled
-            // frame; our memo-based snapshot can't, so we encode that result here with
-            // `< 1` instead — keeping every consumer (and future ones) in parity without
-            // a per-consumer `&& t < 1` guard. (See useAnimationStartSnapshot.)
-            const isEntrance = rawPrevItems() == null && animationElapsedTime < 1;
-            const stepData =
-              items == null
-                ? items
-                : props.animationInterpolateFn(
-                    animationItems(),
-                    animationElapsedTime,
-                    untrack(() => props.layout),
-                  );
-            const canUpdate = props.shouldUpdatePreviousRef
-              ? props.shouldUpdatePreviousRef(animationElapsedTime)
-              : animationElapsedTime > 0;
-            snapshot.syncStepValue(stepData, animationElapsedTime, canUpdate);
-            if (stepData == null) {
+            const frame = computeFrame(animationElapsedTime);
+            if (frame == null) {
               return null;
             }
-            return props.children(stepData, animationElapsedTime, isEntrance);
+            return props.children?.(frame.items, frame.animationElapsedTime, frame.isEntrance);
           }}
         </JavascriptAnimate>
       )}

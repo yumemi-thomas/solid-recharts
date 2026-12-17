@@ -749,7 +749,7 @@ describe("XAxis padding", () => {
 
         expectLastCalledWith(spy, [90, 170]);
         const allTicks = container.querySelectorAll(
-          ".recharts-xAxis .recharts-cartesian-axis-tick-value",
+          ".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
         );
         expect(allTicks).toHaveLength(expectedTickCount);
       },

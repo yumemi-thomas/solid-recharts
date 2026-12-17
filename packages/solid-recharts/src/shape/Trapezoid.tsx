@@ -15,6 +15,8 @@
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import { createEffect, createSignal, Show, omit, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { getShapeBounds, useShapeFill } from "../fill/fillDefinitions";
 import type { AnimationDuration } from "../util/types";
 import type { EasingInput } from "../animation/easing";
 import { svgPropertiesAndEvents } from "../util/svgPropertiesAndEvents";
@@ -42,6 +44,15 @@ const getTrapezoidPath = (
 };
 
 interface TrapezoidOwnProps {
+  /**
+   * The fill of the trapezoid. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. Recharts renders the definition with a unique ID.
+   * Set the `color` of the fill object: there is no theme color to fall back to.
+   *
+   * @since 3.11
+   * @example <Trapezoid fill={{ color: "blue", definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
   class?: string;
   /** Rides through to the <path> as a bare `name` attribute (React's SVGProps
    * accepts it; Solid's PathSVGAttributes doesn't, so it's declared here). */
@@ -63,7 +74,10 @@ interface TrapezoidOwnProps {
   animationEasing?: EasingInput;
 }
 
-export type TrapezoidProps = Omit<CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>, "class"> &
+export type TrapezoidProps = Omit<
+  CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
+  "class" | "fill"
+> &
   TrapezoidOwnProps;
 
 export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
@@ -146,86 +160,101 @@ export const Trapezoid = (props: TrapezoidProps): JSX.Element => {
   const restStatic = omit(props, "class");
   const restAnimated = omit(props, "class", "style");
 
+  const fill = useShapeFill(
+    () => props.fill,
+    () =>
+      getShapeBounds(Math.max(Math.abs(upperWidth()), Math.abs(lowerWidth())), Math.abs(height())),
+  );
+
   const staticPath = (): JSX.Element => (
     <path
-      {...svgPropertiesAndEvents({ ...restStatic })}
+      {...svgPropertiesAndEvents({ ...restStatic, fill: fill.paint() })}
       class={layerClass()}
       d={getTrapezoidPath(x(), y(), upperWidth(), lowerWidth(), height())}
     />
   );
 
   return (
-    <Show when={valid()}>
-      <g>
-        <Show when={isUpdateAnimationActive()} fallback={staticPath()}>
-          {/* Keyed on animationId: a geometry change → new id → this recreates
+    <>
+      {fill.renderDefinition()}
+      <Show when={valid()}>
+        <g>
+          <Show when={isUpdateAnimationActive()} fallback={staticPath()}>
+            {/* Keyed on animationId: a geometry change → new id → this recreates
               the JavascriptAnimate, restarting the animation from the (updated)
               prev values — the Solid equivalent of recharts' key={animationId}. */}
-          <Show when={animationId()} keyed>
-            {(animId) => (
-              <JavascriptAnimate
-                animationId={animId}
-                canBegin={totalLength() > 0}
-                duration={animationDuration()}
-                easing={animationEasing()}
-                isActive={isUpdateAnimationActive()}
-                begin={animationBegin()}
-              >
-                {(t) => {
-                  // The render-prop child is NOT an auto-tracking scope: read a
-                  // per-frame SNAPSHOT via untrack (prop changes restart the
-                  // animation via the keyed id, so each invocation sees fresh
-                  // values; untrack also clears STRICT_READ).
-                  const snap = untrack(() => ({
-                    uw: upperWidth(),
-                    lw: lowerWidth(),
-                    h: height(),
-                    cx: x(),
-                    cy: y(),
-                    len: totalLength(),
-                    dur: animationDuration(),
-                    easing: animationEasing(),
-                  }));
-                  const currUpperWidth = interpolate(prevUpperWidth, snap.uw, t);
-                  const currLowerWidth = interpolate(prevLowerWidth, snap.lw, t);
-                  const currHeight = interpolate(prevHeight, snap.h, t);
-                  const currX = interpolate(prevX, snap.cx, t);
-                  const currY = interpolate(prevY, snap.cy, t);
-                  if (pathEl) {
-                    prevUpperWidth = currUpperWidth;
-                    prevLowerWidth = currLowerWidth;
-                    prevHeight = currHeight;
-                    prevX = currX;
-                    prevY = currY;
-                  }
-                  const len = snap.len;
-                  const from = `0px ${len === -1 ? 1 : len}px`;
-                  const to = `${len}px ${len}px`;
-                  const transition = getTransitionVal(
-                    ["strokeDasharray"],
-                    snap.dur,
-                    typeof snap.easing === "string" ? snap.easing : "ease",
-                  );
-                  const dashStyle: JSX.CSSProperties =
-                    t > 0 ? { transition, "stroke-dasharray": to } : { "stroke-dasharray": from };
-                  // `props.style` may be a string in Solid JSX; only merge object styles.
-                  const userStyle: JSX.CSSProperties =
-                    typeof props.style === "object" && props.style != null ? props.style : {};
-                  return (
-                    <path
-                      {...svgPropertiesAndEvents({ ...restAnimated })}
-                      ref={measurePath}
-                      class={layerClass()}
-                      d={getTrapezoidPath(currX, currY, currUpperWidth, currLowerWidth, currHeight)}
-                      style={{ ...dashStyle, ...userStyle }}
-                    />
-                  );
-                }}
-              </JavascriptAnimate>
-            )}
+            <Show when={animationId()} keyed>
+              {(animId) => (
+                <JavascriptAnimate
+                  animationId={animId}
+                  canBegin={totalLength() > 0}
+                  duration={animationDuration()}
+                  easing={animationEasing()}
+                  isActive={isUpdateAnimationActive()}
+                  begin={animationBegin()}
+                >
+                  {(t) => {
+                    // The render-prop child is NOT an auto-tracking scope: read a
+                    // per-frame SNAPSHOT via untrack (prop changes restart the
+                    // animation via the keyed id, so each invocation sees fresh
+                    // values; untrack also clears STRICT_READ).
+                    const snap = untrack(() => ({
+                      uw: upperWidth(),
+                      lw: lowerWidth(),
+                      h: height(),
+                      cx: x(),
+                      cy: y(),
+                      len: totalLength(),
+                      dur: animationDuration(),
+                      easing: animationEasing(),
+                    }));
+                    const currUpperWidth = interpolate(prevUpperWidth, snap.uw, t);
+                    const currLowerWidth = interpolate(prevLowerWidth, snap.lw, t);
+                    const currHeight = interpolate(prevHeight, snap.h, t);
+                    const currX = interpolate(prevX, snap.cx, t);
+                    const currY = interpolate(prevY, snap.cy, t);
+                    if (pathEl) {
+                      prevUpperWidth = currUpperWidth;
+                      prevLowerWidth = currLowerWidth;
+                      prevHeight = currHeight;
+                      prevX = currX;
+                      prevY = currY;
+                    }
+                    const len = snap.len;
+                    const from = `0px ${len === -1 ? 1 : len}px`;
+                    const to = `${len}px ${len}px`;
+                    const transition = getTransitionVal(
+                      ["strokeDasharray"],
+                      snap.dur,
+                      typeof snap.easing === "string" ? snap.easing : "ease",
+                    );
+                    const dashStyle: JSX.CSSProperties =
+                      t > 0 ? { transition, "stroke-dasharray": to } : { "stroke-dasharray": from };
+                    // `props.style` may be a string in Solid JSX; only merge object styles.
+                    const userStyle: JSX.CSSProperties =
+                      typeof props.style === "object" && props.style != null ? props.style : {};
+                    return (
+                      <path
+                        {...svgPropertiesAndEvents({ ...restAnimated, fill: fill.paint() })}
+                        ref={measurePath}
+                        class={layerClass()}
+                        d={getTrapezoidPath(
+                          currX,
+                          currY,
+                          currUpperWidth,
+                          currLowerWidth,
+                          currHeight,
+                        )}
+                        style={{ ...dashStyle, ...userStyle }}
+                      />
+                    );
+                  }}
+                </JavascriptAnimate>
+              )}
+            </Show>
           </Show>
-        </Show>
-      </g>
-    </Show>
+        </g>
+      </Show>
+    </>
   );
 };

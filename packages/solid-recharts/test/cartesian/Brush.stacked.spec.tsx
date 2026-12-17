@@ -56,6 +56,7 @@ const barSettings = (dataKey: string) => ({
   isPanorama: false,
   maxBarSize: undefined,
   minPointSize: 0,
+  strokeWidth: undefined,
   stackId: "a",
   type: "bar",
   xAxisId: 0,

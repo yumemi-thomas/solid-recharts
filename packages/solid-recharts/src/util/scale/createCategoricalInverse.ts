@@ -52,8 +52,10 @@ export function createCategoricalInverse(
     return undefined;
   }
   const domain = allDataPointsOnAxis ?? scale.domain();
+  // Banded scales return the start of each band, but chart categories are centered in it.
+  const offset = (scale.bandwidth?.() ?? 0) / 2;
   // Build an array of pixel positions for each domain value.
-  const pixelPositions: number[] = domain.map((d) => scale(d) ?? 0);
+  const pixelPositions: number[] = domain.map((d) => (scale(d) ?? 0) + offset);
   const range = scale.range();
 
   if (domain.length === 0 || range.length < 2) {

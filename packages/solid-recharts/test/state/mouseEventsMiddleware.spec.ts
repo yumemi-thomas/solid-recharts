@@ -2,7 +2,11 @@ import { flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HTMLMousePointer } from "../../src/util/types";
 import { createRechartsStore } from "../../src/state/store";
-import { dispatchMouseClick, dispatchMouseMove } from "../../src/state/mouseEventsMiddleware";
+import {
+  dispatchMouseClick,
+  dispatchMouseLeaveChart,
+  dispatchMouseMove,
+} from "../../src/state/mouseEventsMiddleware";
 import { getMockDomRect } from "../helper/mockGetBoundingClientRect";
 
 function createMockMousePointer(x: number, y: number): HTMLMousePointer {
@@ -71,5 +75,29 @@ describe("mouseMoveMiddleware", () => {
     vi.runOnlyPendingTimers();
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("should cancel the pending requestAnimationFrame when the mouse leaves the chart", () => {
+    dispatchMouseMove(store, createMockMousePointer(100, 100));
+    expect(vi.getTimerCount()).toBe(1);
+
+    dispatchMouseLeaveChart(store);
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("should cancel the pending timeout when the mouse leaves the chart", () => {
+    store.actions.eventSettings.setEventSettings({ throttleDelay: 50, throttledEvents: "all" });
+    flush();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+
+    dispatchMouseMove(store, createMockMousePointer(100, 100));
+    expect(setTimeoutSpy).toHaveBeenCalledTimes(1);
+    const timeoutId = setTimeoutSpy.mock.results[0]?.value;
+
+    dispatchMouseLeaveChart(store);
+
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(timeoutId);
   });
 });

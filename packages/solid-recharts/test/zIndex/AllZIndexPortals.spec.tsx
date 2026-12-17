@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 test/zIndex/AllZIndexPortals.spec.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 test/zIndex/AllZIndexPortals.spec.tsx.
 //
 // Harness adaptation (Tier-A, behaviour byte-identical): recharts wraps the
 // component in react-redux `<Provider store context>` and dispatches actions via
@@ -43,14 +43,20 @@ describe("AllZIndexPortals", () => {
         Number.NEGATIVE_INFINITY,
       ) + 1;
 
-    // all z-index portals should be rendered (they are <g> elements with tabIndex={-1})
-    expect(container.querySelectorAll('g[tabindex="-1"]')).toHaveLength(allZIndexes.length);
+    // all z-index portals should be rendered (they are <g> elements with a recharts-zIndex-layer_ class)
+    const initialPortals = container.querySelectorAll('g[class*="recharts-zIndex-layer_"]');
+    expect(initialPortals).toHaveLength(allZIndexes.length);
+    // each portal should have tabIndex=-1 (out of Tab order) and outline: none (no pointer focus ring)
+    initialPortals.forEach((portal) => {
+      expect(portal).toHaveAttribute("tabindex", "-1");
+      expect(portal).toHaveStyle({ outlineStyle: "none" });
+    });
 
     store.actions.zIndex.registerZIndexPortal({ zIndex: newZIndexDefinitelyNotOneOfTheDefaults });
     flush();
 
     // After registering, should have one more z-index portal
-    const zIndexPortals = container.querySelectorAll('g[tabindex="-1"]');
+    const zIndexPortals = container.querySelectorAll('g[class*="recharts-zIndex-layer_"]');
     expect(zIndexPortals).toHaveLength(allZIndexes.length + 1);
   });
 
@@ -68,7 +74,9 @@ describe("AllZIndexPortals", () => {
 
     const state = store.state;
 
-    const renderedElements = Array.from(container.querySelectorAll('g[tabindex="-1"]'));
+    const renderedElements = Array.from(
+      container.querySelectorAll('g[class*="recharts-zIndex-layer_"]'),
+    );
     const storedElementIds = Object.values(state.zIndex.zIndexMap)
       .map((entry) => entry.element?.id)
       .filter(isNotNil);

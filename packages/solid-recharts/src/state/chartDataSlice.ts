@@ -58,6 +58,27 @@ export const initialChartDataState: ChartDataState = {
   dataEndIndex: 0,
 };
 
+/**
+ * Brush start and end indexes address the chart-level data array. Their initial value is
+ * `0` and `0`, which is also a valid selection of the first data item, so they can only be
+ * applied when the chart has data of its own. Charts where every graphical item brings its
+ * own data leave the indexes at the initial value, and slicing with them would cut every
+ * item array down to its first entry.
+ *
+ * @param chartDataState the chart data slice state
+ * @returns a `[startIndex, endIndex]` pair, inclusive on both ends
+ */
+export function getBrushSliceIndexes({
+  chartData,
+  dataStartIndex,
+  dataEndIndex,
+}: ChartDataState): [startIndex: number, endIndex: number] {
+  if (chartData == null || chartData.length === 0) {
+    return [0, Infinity];
+  }
+  return [dataStartIndex, dataEndIndex];
+}
+
 type BrushStartEndIndexActionPayload = Partial<BrushStartEndIndex>;
 
 export interface ChartDataActions {
@@ -94,6 +115,10 @@ export function createChartDataSlice(
         if (chartData.length > 0 && s.dataEndIndex !== chartData.length - 1) {
           s.dataEndIndex = chartData.length - 1;
         }
+        // A start index from the previous data can point outside the new data.
+        if (chartData.length > 0) {
+          s.dataStartIndex = Math.min(Math.max(s.dataStartIndex, 0), chartData.length - 1);
+        }
       });
     },
     setComputedData(computedData) {
@@ -103,11 +128,17 @@ export function createChartDataSlice(
     },
     setDataStartEndIndexes({ startIndex, endIndex }) {
       setState((s) => {
+        // Keep both indexes inside the data, so a brush range that is out of bounds cannot
+        // produce NaN positions.
+        const lastIndex =
+          s.chartData != null && s.chartData.length > 0 ? s.chartData.length - 1 : undefined;
+        const clamp = (index: number): number =>
+          lastIndex == null ? index : Math.min(Math.max(index, 0), lastIndex);
         if (startIndex != null) {
-          s.dataStartIndex = startIndex;
+          s.dataStartIndex = clamp(startIndex);
         }
         if (endIndex != null) {
-          s.dataEndIndex = endIndex;
+          s.dataEndIndex = clamp(endIndex);
         }
       });
     },

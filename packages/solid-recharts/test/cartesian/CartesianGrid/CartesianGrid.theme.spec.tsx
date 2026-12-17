@@ -13,6 +13,7 @@ import {
   RechartsThemeProvider,
 } from "../../../src";
 import { generateMockData } from "../../_data";
+import { assertNotNull } from "../../helper/assertNotNull";
 
 const mockData = generateMockData(5, 2);
 
@@ -38,11 +39,27 @@ describe("CartesianGrid theme", () => {
           </MyChart>
         ));
         const allLines = container.querySelectorAll(".recharts-cartesian-grid line");
+        expect(allLines.length).toBeGreaterThan(0);
         allLines.forEach((line) => {
           expect(line.getAttribute("stroke")).toBe("#ccc");
           expect(line.getAttribute("stroke-width")).toBe(null);
           expect(line.getAttribute("stroke-opacity")).toBe(null);
           expect(line.getAttribute("stroke-dasharray")).toBe(null);
+        });
+      });
+
+      it("should not provide any defaults when a theme exists but does not define grid styles", () => {
+        const { container } = rechartsTestRender(() => (
+          <RechartsThemeProvider value={{ graphicalItems: [] }}>
+            <MyChart>
+              <CartesianGrid />
+            </MyChart>
+          </RechartsThemeProvider>
+        ));
+        const allLines = container.querySelectorAll(".recharts-cartesian-grid line");
+        expect(allLines.length).toBeGreaterThan(0);
+        allLines.forEach((line) => {
+          expect(line).not.toHaveAttribute("stroke");
         });
       });
     });
@@ -60,6 +77,7 @@ describe("CartesianGrid theme", () => {
           </MyChart>
         ));
         const allLines = container.querySelectorAll(".recharts-cartesian-grid line");
+        expect(allLines.length).toBeGreaterThan(0);
         allLines.forEach((line) => {
           expect(line.getAttribute("stroke")).toBe("gold");
           expect(line.getAttribute("stroke-width")).toBe("2");
@@ -74,11 +92,12 @@ describe("CartesianGrid theme", () => {
         const { container } = rechartsTestRender(() => (
           <RechartsThemeProvider
             value={{
+              graphicalItems: [],
               grid: {
                 stroke: "gold",
                 strokeWidth: 2,
                 strokeOpacity: 0.9,
-                strokeDasharray: [1, 2, 3, 4],
+                strokeDasharray: "1, 2, 3, 4",
               },
             }}
           >
@@ -88,11 +107,12 @@ describe("CartesianGrid theme", () => {
           </RechartsThemeProvider>
         ));
         const allLines = container.querySelectorAll(".recharts-cartesian-grid line");
+        expect(allLines.length).toBeGreaterThan(0);
         allLines.forEach((line) => {
           expect(line.getAttribute("stroke")).toBe("gold");
           expect(line.getAttribute("stroke-width")).toBe("2");
           expect(line.getAttribute("stroke-opacity")).toBe("0.9");
-          expect(line.getAttribute("stroke-dasharray")).toBe("1,2,3,4");
+          expect(line.getAttribute("stroke-dasharray")).toBe("1, 2, 3, 4");
         });
       });
     });
@@ -102,11 +122,12 @@ describe("CartesianGrid theme", () => {
         const { container } = rechartsTestRender(() => (
           <RechartsThemeProvider
             value={{
+              graphicalItems: [],
               grid: {
                 stroke: "red",
                 strokeWidth: 21,
                 strokeOpacity: 0.11,
-                strokeDasharray: [1, 12, 3, 4],
+                strokeDasharray: "1, 12, 3, 4",
               },
             }}
           >
@@ -121,6 +142,7 @@ describe("CartesianGrid theme", () => {
           </RechartsThemeProvider>
         ));
         const allLines = container.querySelectorAll(".recharts-cartesian-grid line");
+        expect(allLines.length).toBeGreaterThan(0);
         allLines.forEach((line) => {
           expect(line.getAttribute("stroke")).toBe("gold");
           expect(line.getAttribute("stroke-width")).toBe("2");
@@ -138,7 +160,8 @@ describe("CartesianGrid theme", () => {
           </MyChart>
         ));
         const firstLine = container.querySelector(".recharts-cartesian-grid line");
-        return firstLine?.getAttribute("stroke-dasharray") ?? null;
+        assertNotNull(firstLine);
+        return firstLine.getAttribute("stroke-dasharray");
       }
 
       it("should use strings as-is", () => {
@@ -189,7 +212,7 @@ describe("CartesianGrid theme", () => {
     describe("when defined as a theme", () => {
       it("should follow the theme fill", () => {
         const { container } = rechartsTestRender(() => (
-          <RechartsThemeProvider value={{ grid: { fill: "purple" } }}>
+          <RechartsThemeProvider value={{ graphicalItems: [], grid: { fill: "purple" } }}>
             <MyChart>
               <CartesianGrid />
             </MyChart>
@@ -202,7 +225,9 @@ describe("CartesianGrid theme", () => {
 
       it("should follow the theme fillOpacity when combined with fill", () => {
         const { container } = rechartsTestRender(() => (
-          <RechartsThemeProvider value={{ grid: { fill: "lime", fillOpacity: 0.5 } }}>
+          <RechartsThemeProvider
+            value={{ graphicalItems: [], grid: { fill: "lime", fillOpacity: 0.5 } }}
+          >
             <MyChart>
               <CartesianGrid />
             </MyChart>
@@ -218,7 +243,7 @@ describe("CartesianGrid theme", () => {
     describe("when defined as both a prop and a theme", () => {
       it("should follow the prop fill", () => {
         const { container } = rechartsTestRender(() => (
-          <RechartsThemeProvider value={{ grid: { fill: "red" } }}>
+          <RechartsThemeProvider value={{ graphicalItems: [], grid: { fill: "red" } }}>
             <MyChart>
               <CartesianGrid fill="gold" />
             </MyChart>
@@ -231,7 +256,9 @@ describe("CartesianGrid theme", () => {
 
       it("should follow the prop fillOpacity when combined with fill", () => {
         const { container } = rechartsTestRender(() => (
-          <RechartsThemeProvider value={{ grid: { fill: "red", fillOpacity: 0.1 } }}>
+          <RechartsThemeProvider
+            value={{ graphicalItems: [], grid: { fill: "red", fillOpacity: 0.1 } }}
+          >
             <MyChart>
               <CartesianGrid fill="gold" fillOpacity={0.9} />
             </MyChart>

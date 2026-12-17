@@ -1,4 +1,4 @@
-// Port of recharts 3.9.0 test/cartesian/Bar.animation.spec.tsx.
+// Ported from recharts 3.11.3 test/cartesian/Bar.animation.spec.tsx.
 // Proves the wired Bar ENTER / re-animation: rectangles grow from the baseline
 // (t=0 → zero height, no rect) to full (t=1), driven via AnimationControllerProvider
 // + the new-engine MockControllerAnimationManager (deterministic progress → t mapping
@@ -21,17 +21,14 @@
 //     propagation to a flush boundary.
 //
 // PERMANENT-N/A (NOT ported):
-//   - "when changing dataKey prop" re-animation: swapping `dataKey` in place trips
-//     STRICT_READ_UNTRACKED inside <Bar> (the item-tooltip dispatch hooks read
-//     `merged.dataKey` at the component-body top level). The data-array-swap cases
-//     below exercise the same re-animation mechanism without touching dataKey.
 //   - "when the Bar has a key prop to force re-animation": React `key`-remount
 //     mechanism (no Solid equivalent); the data-swap re-animation cases cover the
 //     same "restart from the beginning" behaviour.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { render, fireEvent } from "@solidjs/testing-library";
-import { BarChart, Bar } from "../../src";
+import { BarChart, Bar, type BarShapeProps } from "../../src";
+import { assertNotNull } from "../helper/assertNotNull";
 import { AnimationControllerProvider } from "../../src/animation/useAnimationController";
 import { MockControllerAnimationManager as MockProgressAnimationManager } from "../animation/mockControllerAnimationManager";
 import type { MockAnimationManager } from "../animation/mockControllerAnimationManager";
@@ -271,6 +268,127 @@ describe("Bar animation", () => {
         "M 9.5,59 h 36 v 36 h -36 Z",
         "M 54.5,26.495 h 36 v 68.505 h -36 Z",
       ]);
+    });
+
+    // https://github.com/recharts/recharts/issues/8064
+    it("should update the same rectangle elements instead of remounting them on every frame", async () => {
+      const manager = new MockProgressAnimationManager("bar-anim");
+      const { container } = renderTestCase(manager);
+      flush();
+
+      await manager.setAnimationProgress(0.1);
+      flush();
+      const initialBarPaths = Array.from(getAllBarPaths(container));
+      expect(initialBarPaths).toHaveLength(2);
+
+      await inSequence([0.3, 0.6, 0.9], async (progress) => {
+        await manager.setAnimationProgress(progress);
+        flush();
+        const currentBarPaths = Array.from(getAllBarPaths(container));
+        expect(currentBarPaths).toHaveLength(initialBarPaths.length);
+        currentBarPaths.forEach((bar, index) => {
+          expect(bar).toBe(initialBarPaths[index]);
+        });
+      });
+
+      await manager.completeAnimation();
+      flush();
+      const finalBarPaths = Array.from(getAllBarPaths(container));
+      expect(finalBarPaths).toHaveLength(initialBarPaths.length);
+      finalBarPaths.forEach((bar, index) => {
+        expect(bar).toBe(initialBarPaths[index]);
+      });
+    });
+  });
+
+  describe("shape prop", () => {
+    function CustomShape(props: BarShapeProps) {
+      return (
+        <path
+          class="custom-bar-shape"
+          data-t={props.animationElapsedTime}
+          data-is-animating={String(props.isAnimating)}
+          data-is-entrance={String(props.isEntrance)}
+        />
+      );
+    }
+
+    it("should pass animationElapsedTime, isAnimating, isEntrance props to custom shape", async () => {
+      const manager = new MockProgressAnimationManager("bar-anim");
+      const { container } = render(() => (
+        <AnimationControllerProvider value={manager.factory}>
+          <BarChart width={100} height={100} data={smallerData}>
+            <Bar dataKey="pv" isAnimationActive animationEasing="linear" shape={CustomShape} />
+          </BarChart>
+        </AnimationControllerProvider>
+      ));
+      flush();
+
+      await manager.setAnimationProgress(0.5);
+      flush();
+      const shapeDuringAnimation = container.querySelector(".custom-bar-shape");
+      assertNotNull(shapeDuringAnimation);
+      expect(shapeDuringAnimation.getAttribute("data-t")).toBe("0.5");
+      expect(shapeDuringAnimation.getAttribute("data-is-animating")).toBe("true");
+      expect(shapeDuringAnimation.getAttribute("data-is-entrance")).toBe("true");
+
+      await manager.completeAnimation();
+      flush();
+      const shapeAfterAnimation = container.querySelector(".custom-bar-shape");
+      assertNotNull(shapeAfterAnimation);
+      expect(shapeAfterAnimation.getAttribute("data-t")).toBe("1");
+      expect(shapeAfterAnimation.getAttribute("data-is-animating")).toBe("false");
+      expect(shapeAfterAnimation.getAttribute("data-is-entrance")).toBe("false");
+    });
+  });
+
+  describe("when changing dataKey prop", () => {
+    function renderTestCase(manager: MockProgressAnimationManager) {
+      const [dataKey, setDataKey] = createSignal("pv");
+      const { container } = render(() => (
+        <AnimationControllerProvider value={manager.factory}>
+          <BarChart width={100} height={100} data={smallerData}>
+            <Bar
+              dataKey={dataKey()}
+              isAnimationActive
+              onAnimationStart={onAnimationStart}
+              onAnimationEnd={onAnimationEnd}
+            />
+          </BarChart>
+        </AnimationControllerProvider>
+      ));
+      flush();
+      const changeDataKey = (): void => {
+        setDataKey("uv");
+        flush();
+      };
+      return { container, changeDataKey };
+    }
+
+    it("should animate bar heights after the initial animation completes", async () => {
+      const manager = new MockProgressAnimationManager("bar-anim");
+      const { container, changeDataKey } = renderTestCase(manager);
+      await manager.completeAnimation();
+      flush();
+
+      changeDataKey();
+
+      const { heights } = await expectBarHeightAnimation(container, manager, 3);
+      expectDistinctSteps(heights);
+      expect(heights[heights.length - 1]).toEqual(["90", "67.5"]);
+    });
+
+    it("should animate the bar heights from the intermediate state", async () => {
+      const manager = new MockProgressAnimationManager("bar-anim");
+      const { container, changeDataKey } = renderTestCase(manager);
+      await manager.setAnimationProgress(0.5);
+      flush();
+
+      changeDataKey();
+
+      const { heights } = await expectBarHeightAnimation(container, manager, 3);
+      expectDistinctSteps(heights);
+      expect(heights[heights.length - 1]).toEqual(["90", "67.5"]);
     });
   });
 

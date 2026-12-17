@@ -22,6 +22,7 @@ import {
   expectPieSectorAngles,
   selectPieSectors,
 } from "../helper/expectPieSectors";
+import { rechartsTestRender } from "../helper/rechartsTestRender";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { selectDisplayedData, selectPieLegend } from "../../src/state/selectors/pieSelectors";
 import { render, fireEvent } from "@solidjs/testing-library";
@@ -220,6 +221,138 @@ describe("<PieChart />", () => {
       { startAngle: 330, endAngle: 350 },
       { startAngle: 350, endAngle: 0 },
     ]);
+  });
+
+  describe("missing values with a function dataKey", () => {
+    type Datum = { name: string; value?: number };
+    const sparseData: Array<Datum> = [
+      { name: "A", value: 1 },
+      { name: "Missing" },
+      { name: "B", value: 1 },
+    ];
+    const getValue = (entry: Datum): number | undefined => entry.value;
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate a minimum-angle slice for dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={sparseData} dataKey={dataKey} minAngle={10} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 180 },
+          { startAngle: 180, endAngle: 0 },
+        ]);
+      },
+    );
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate padding for missing data with dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={sparseData} dataKey={dataKey} paddingAngle={5} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 175 },
+          { startAngle: 180, endAngle: 355 },
+        ]);
+      },
+    );
+  });
+
+  describe("null values", () => {
+    type Datum = { name: string; value: number | null };
+    const nullData: Array<Datum> = [
+      { name: "A", value: 1 },
+      { name: "Missing", value: null },
+      { name: "B", value: 1 },
+    ];
+    const getValue = (entry: Datum): number | null => entry.value;
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate a minimum-angle slice to a null value with dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={nullData} dataKey={dataKey} minAngle={10} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 180 },
+          { startAngle: 180, endAngle: 0 },
+        ]);
+      },
+    );
+
+    test.each<"value" | typeof getValue>(["value", getValue])(
+      "does not allocate padding to a null value with dataKey %s",
+      (dataKey) => {
+        const renderTestCase = createSelectorTestCase((props) => (
+          <PieChart width={400} height={400}>
+            <Pie data={nullData} dataKey={dataKey} paddingAngle={5} isAnimationActive={false} />
+            {props.children}
+          </PieChart>
+        ));
+        const { container } = renderTestCase();
+        expectPieSectorAngles(container, [
+          { startAngle: 0, endAngle: 175 },
+          { startAngle: 180, endAngle: 355 },
+        ]);
+      },
+    );
+  });
+
+  describe("zero values at the start with paddingAngle", () => {
+    const dataStartingWithZero = [
+      { name: "Zero", value: 0 },
+      { name: "A", value: 1 },
+      { name: "B", value: 1 },
+    ];
+
+    test("keeps a half pie between startAngle and endAngle", () => {
+      const { container } = rechartsTestRender(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            data={dataStartingWithZero}
+            dataKey="value"
+            startAngle={180}
+            endAngle={0}
+            paddingAngle={10}
+            isAnimationActive={false}
+          />
+        </PieChart>
+      ));
+      expectPieSectorAngles(container, [
+        { startAngle: 180, endAngle: 95 },
+        { startAngle: 85, endAngle: 0 },
+      ]);
+    });
+
+    test("starts a full pie at startAngle", () => {
+      const { container } = rechartsTestRender(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            data={dataStartingWithZero}
+            dataKey="value"
+            paddingAngle={10}
+            isAnimationActive={false}
+          />
+        </PieChart>
+      ));
+      expectPieSectorAngles(container, [
+        { startAngle: 0, endAngle: 170 },
+        { startAngle: 180, endAngle: 350 },
+      ]);
+    });
   });
 
   test("Renders 6 sectors in simple PieChart", () => {
@@ -846,6 +979,39 @@ describe("<PieChart />", () => {
       expect(labelSpy).toHaveBeenCalled();
       const labelProps = labelSpy.mock.calls[0]?.[0];
       expect(labelProps?.viewBox).toMatchObject({ innerRadius: 0 });
+    });
+
+    test("should pass the Pie center to custom Label content with position=center", () => {
+      const labelSpy = vi.fn().mockReturnValue(null);
+
+      rechartsTestRender(() => (
+        <PieChart width={400} height={400}>
+          <Pie
+            dataKey="value"
+            isAnimationActive={false}
+            data={[
+              { name: "Group A", value: 400 },
+              { name: "Group B", value: 300 },
+            ]}
+            cx={100}
+            cy={300}
+            innerRadius={60}
+            outerRadius={90}
+          >
+            <Label position="center" content={labelSpy} />
+          </Pie>
+        </PieChart>
+      ));
+
+      vi.runOnlyPendingTimers();
+      flush();
+
+      expect(labelSpy).toHaveBeenCalled();
+      const props = labelSpy.mock.lastCall?.[0];
+      expect(props.viewBox.cx).toBe(105);
+      expect(props.viewBox.cy).toBe(305);
+      expect(props.x).toBe(105);
+      expect(props.y).toBe(305);
     });
 
     test("should render children directly when Pie has no sectors", () => {

@@ -17,7 +17,7 @@ describe("YAxis with custom tickFormatter", () => {
         margin={{ top: 20, right: 20, bottom: 20, left: 20 }}
       >
         <YAxis type="category" dataKey="name" tickFormatter={tickFormatterSpy} />
-        <Line type="monotone" dataKey="uv" stroke="#ff7300" />
+        <Line type="monotone" stroke="#ff7300" />
       </LineChart>
     ));
     flush();
@@ -42,7 +42,7 @@ describe("YAxis with custom tickFormatter", () => {
         margin={{ top: 20, right: 20, bottom: 20, left: 20 }}
       >
         <YAxis type="category" dataKey="name" tickFormatter={tickFormatterSpy} />
-        <Line type="monotone" dataKey="uv" stroke="#ff7300" />
+        <Line type="monotone" stroke="#ff7300" />
       </LineChart>
     ));
     flush();

@@ -12,7 +12,7 @@
 //   - the children style is a `Record<string, string | undefined>`: the dynamic
 //     `[attributeName]` key can't be typed against Solid's stricter `JSX.CSSProperties`,
 //     so consumers read the known keys (e.g. `transform`/`transition`) into their style.
-import { createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { getTransitionVal } from "./util";
@@ -51,7 +51,13 @@ interface CSSTransitionAnimateProps {
   attributeName: string;
   onAnimationStart?: () => void;
   onAnimationEnd?: () => void;
-  children: (style: CSSTransitionStyle) => JSX.Element;
+  /** Called again for every style change, so everything it renders is created anew. */
+  children?: (style: CSSTransitionStyle) => JSX.Element;
+  /**
+   * Called once, with the style as an accessor, so the elements it renders stay mounted
+   * and the browser can run the CSS transition between two styles. Wins over `children`.
+   */
+  renderStable?: (style: Accessor<CSSTransitionStyle>) => JSX.Element;
 }
 
 export function CSSTransitionAnimate(props: CSSTransitionAnimateProps): JSX.Element {
@@ -139,5 +145,6 @@ export function CSSTransitionAnimate(props: CSSTransitionAnimateProps): JSX.Elem
     return { [props.attributeName]: props.from };
   });
 
-  return <>{props.children(styleObject())}</>;
+  const renderStable = untrack(() => props.renderStable);
+  return <>{renderStable == null ? props.children?.(styleObject()) : renderStable(styleObject)}</>;
 }

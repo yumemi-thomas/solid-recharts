@@ -27,7 +27,7 @@ The regression gate (`test/state/selectors/selectorMemoization.spec.tsx`) proves
 
 **Remaining follow-up:** the tooltip-axis chain in `tooltipSelectors` (`selectTooltipAxisTicks`, `selectTooltipAxisScale`, `selectTooltipAxisDomain`, …). It now sits on the cached axis spine, so its expensive work is already shared; wrapping the tooltip-specific selectors is a smaller optional increment (the interaction-dependent parts — payload/index/coordinate — must stay live).
 
-## Diagnostics (Solid 2.0.0-rc.19 `@solidjs/diagnostics`)
+## Diagnostics (Solid 2.0.5 `@solidjs/diagnostics`)
 
 The re-run budgets (`test/performance/budgets.json`) capture every scenario with the attribution engine on, which reports what this architecture costs. Each finding, what was done, and what remains — measured on a `LineChart` / `BarChart` with 5, 50 and 1000 points:
 

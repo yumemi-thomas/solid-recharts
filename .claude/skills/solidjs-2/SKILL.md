@@ -1,15 +1,15 @@
 ---
 name: solidjs-2
-description: Use this skill whenever the user is working with SolidJS 2.0 (the `next` dist-tag / release-candidate line, `@solidjs/*` packages) — writing, migrating, reviewing, or debugging Solid code. Also trigger when the user mentions migrating from Solid 1.x, or uses 1.x API names (`createResource`, `Suspense`, `SuspenseList`, `Index`, `batch`, `createComputed`, `classList`, `use:` directives, `mergeProps`, `splitProps`, `unwrap`, `ErrorBoundary`, `Context.Provider`, `onMount`, `produce`, `createMutable`, `startTransition`, `createDynamic`, `createSelector`) — every one has been renamed, split, or removed in 2.0. Also trigger on 2.0 API names (`Loading`, `Errored`, `Reveal`, `Repeat`, `keyed={false}`, `createProjection`, `createOptimistic`, `action`, `isPending`, `refresh`, `snapshot`, `flush`, `onSettled`, `ownedWrite`, `dynamic`, `@solidjs/web`, `jsxImportSource`, `merge`, `omit`, `deep`, `reconcile`). Consult this skill before answering Solid questions so you give current API advice instead of stale 1.x patterns from training.
+description: Use this skill whenever the user is working with SolidJS 2.0 (`solid-js@2`, `@solidjs/*` packages) — writing, migrating, reviewing, or debugging Solid code. Also trigger when the user mentions migrating from Solid 1.x, or uses 1.x API names (`createResource`, `Suspense`, `SuspenseList`, `Index`, `batch`, `createComputed`, `classList`, `use:` directives, `mergeProps`, `splitProps`, `unwrap`, `ErrorBoundary`, `Context.Provider`, `onMount`, `produce`, `createMutable`, `startTransition`, `createDynamic`, `createSelector`) — every one has been renamed, split, or removed in 2.0. Also trigger on 2.0 API names (`Loading`, `Errored`, `Reveal`, `Repeat`, `keyed={false}`, `createProjection`, `createOptimistic`, `action`, `isPending`, `refresh`, `snapshot`, `flush`, `onSettled`, `ownedWrite`, `dynamic`, `@solidjs/web`, `jsxImportSource`, `merge`, `omit`, `deep`, `reconcile`). Consult this skill before answering Solid questions so you give current API advice instead of stale 1.x patterns from training.
 ---
 
 # SolidJS 2.0
 
-Solid 2.0 is currently a **release candidate** (the `next` dist-tag; this skill is verified against **`2.0.0-rc.19`**). It is a **significant breaking change** from 1.x, not an incremental update — most common APIs have been renamed, split, or removed. If you have Solid knowledge from training, assume it's 1.x and verify against this skill before answering.
+Solid 2.0 is stable (the `latest` dist-tag; this skill is verified against **`2.0.5`**). It is a **significant breaking change** from 1.x, not an incremental update — most common APIs have been renamed, split, or removed. If you have Solid knowledge from training, assume it's 1.x and verify against this skill before answering.
 
 > **Two priors are dominant bug sources here:** React and Solid 1.x. Distrust pattern-matching from either. When in doubt, derive from the rules in "Mental model" below; the right answer in 2.0 is rarely a one-liner translation of either prior.
 
-The source-of-truth docs are the 2.0 RFCs plus a one-page `CHEATSHEET.md` that ships inside the `solid-js` npm package (`node_modules/solid-js/CHEATSHEET.md`). They are mirrored in `references/` (refreshed from rc.19) — read them whenever you need detail beyond what's in this file. `solid-js` also ships its own agent skills under `node_modules/solid-js/skills/` (notably `reactivity-diagnostics`, the code → repair map), and `@solidjs/diagnostics` ships `skills/agent-loops`; read them when a diagnostic code fires.
+The source-of-truth docs are the 2.0 RFCs plus a one-page `CHEATSHEET.md` that ships inside the `solid-js` npm package (`node_modules/solid-js/CHEATSHEET.md`). They are mirrored in `references/` (refreshed from 2.0.5) — read them whenever you need detail beyond what's in this file. `solid-js` also ships its own agent skills under `node_modules/solid-js/skills/` (notably `reactivity-diagnostics`, the code → repair map), and `@solidjs/diagnostics` ships `skills/agent-loops`; read them when a diagnostic code fires.
 
 ## When to read what
 
@@ -427,6 +427,9 @@ The full nesting matrix (every combination of outer × inner `order`) and SSR ca
 24. **Assuming `<For>` creates its rows eagerly** — it returns an accessor and builds the rows when that accessor is first called. Code that evaluates `children` and expects the rows' side effects to have run (registrars, collectors) must resolve them (`children()`), as `collectCells` does here.
 25. **Using `untrack` to silence a write-in-owned-scope error** — the guard is owner-based; `untrack` only stops tracking. Move the write to a handler / `onSettled`, or opt in with `{ ownedWrite: true }`.
 26. **`<Ctx value={undefined}>`** counts as "no Provider" (`ContextNotFoundError`); use `null` for an optional context.
+27. **Writing to a store or signal from a component's `onCleanup`** — throws `REACTIVE_WRITE_IN_OWNED_SCOPE`, also under `runWithOwner(null)`. Return the cleanup from `onSettled` or an effect callback instead: those may write.
+28. **Creating a memo/effect under a captured ancestor owner from a running computation** — `RUN_WITH_ANCESTOR_OWNER`. Make the owner up front (`createRoot(() => getOwner())`).
+29. **Freezing a value to keep it out of a store** — stores wrap frozen objects and arrays. Use `markRaw`.
 
 ## When you aren't sure
 
@@ -438,4 +441,4 @@ If the user is migrating an existing app, `references/migration.md` is the most 
 
 ## Writing new projects
 
-While 2.0 is a release candidate, the public `npm create solid` and `docs.solidjs.com/quick-start` flows may still scaffold 1.x projects. 2.0 starters live in [`solidjs/templates`](https://github.com/solidjs/templates) under `solid-v2/`. A 2.0 project installs `solid-js` and `@solidjs/web` from the `next` dist-tag, compiles with `@solidjs/vite-plugin` (the renamed `vite-plugin-solid`), and will find most community libraries not yet ported. Flag this tradeoff when relevant — for production work that doesn't specifically need 2.0, **1.x is still the stable choice**.
+2.0 starters live in [`solidjs/templates`](https://github.com/solidjs/templates) under `solid-v2/`. A 2.0 project installs `solid-js` and `@solidjs/web`, and compiles with `@solidjs/vite-plugin` (the renamed `vite-plugin-solid`, which is the 1.x plugin). Check that a community library supports Solid 2 before relying on it.

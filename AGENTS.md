@@ -1,6 +1,6 @@
 # AGENTS.md — solid-recharts
 
-A port of **recharts** (reference pinned at **v3.10.1**) to **SolidJS 2.0** with behavior parity
+A port of **recharts** (reference pinned at **v3.11.3**) to **SolidJS 2.0** with behavior parity
 and stronger types. The port is complete; work here is maintenance, upstream syncs, and features.
 **READ THIS BEFORE WRITING ANY CODE.**
 
@@ -8,7 +8,7 @@ and stronger types. The port is complete; work here is maintenance, upstream syn
 
 1. **Ensure the reference exists:** `pnpm run ref:verify`. If it fails, `pnpm run ref:setup`.
    Real recharts source lives at `vendor/recharts-reference/` (pinned commit
-   `ffb918798051ef040bb7f9922d3850c9c189f39f` = v3.10.1). `pnpm test` will refuse to run without it.
+   `c4491f11774a0d1272df4e6adb5fd3c3fb15d658` = v3.11.3). `pnpm test` will refuse to run without it.
 2. **Read the REAL source** for the unit: `vendor/recharts-reference/src/<path>`.
 3. **Read the REAL spec:** `vendor/recharts-reference/test/<path>`.
 4. **Cite them in your message** (file path + line range). If you cannot cite the real
@@ -57,7 +57,7 @@ README.md and the migration guide):
 
 ## SolidJS 2.0
 
-This is a **Solid 2.0 (release candidate, verified at `2.0.0-rc.19`)** codebase. **Before writing ANY Solid
+This is a **Solid 2.0 (verified at `2.0.5`)** codebase. **Before writing ANY Solid
 code, read `.claude/skills/solidjs-2/SKILL.md`.**
 Patterns from React or Solid 1.x are bugs here. Highest-frequency rules: two-arg
 `createEffect(compute, apply)`; never destructure `props` (pass through, read `props.x` in JSX); props
@@ -107,3 +107,6 @@ No `any`. No `as` assertions. `unknown` only behind guards. Sole sanctioned loos
 - `pnpm run docs:isolated` — builds the docs app in a copy that has none of the monorepo's
   `node_modules` (frozen lockfile, like Vercel). A plain `pnpm install && pnpm build` inside `app/docs`
   also has to pass, but it cannot see a missing docs dependency.
+- `pnpm run smoke:package` — builds and packs the library, installs the tarball in a throwaway app and checks
+  types, client build, SSR and the compiled fallbacks. Run it when touching the package manifest, the build or
+  public types. The published package exports `dist/`; everything in the repo aliases `solid-recharts` to the source.

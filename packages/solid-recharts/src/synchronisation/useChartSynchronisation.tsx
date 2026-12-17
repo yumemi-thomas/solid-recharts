@@ -113,6 +113,21 @@ function useTooltipSyncEventsListener(store: RechartsStore): void {
               x: box.x + (sourceWidth ? (x - sourceX) / sourceWidth : 0) * box.width,
               y: box.y + (sourceHeight ? (y - sourceY) / sourceHeight : 0) * box.height,
             };
+
+            // Scaling alone assumes that both charts place the same index at the same relative
+            // position. That is not true when the axes have different scales - for example LineChart
+            // puts points on the edges of the plot area, while BarChart puts them in the middle of
+            // each band. So along the tooltip axis, snap to where this chart renders the index.
+            const tickAtIndex = tooltipTicks?.find(
+              (tick) => String(tick.index) === String(payload.index),
+            );
+            if (tickAtIndex != null) {
+              if (layout === "horizontal") {
+                scaledCoordinate.x = tickAtIndex.coordinate;
+              } else if (layout === "vertical") {
+                scaledCoordinate.y = tickAtIndex.coordinate;
+              }
+            }
             store.actions.tooltip.setSyncInteraction({
               ...payload,
               coordinate: scaledCoordinate,
@@ -280,6 +295,24 @@ export function useTooltipChartSynchronisation(
   // fresh object each compute, so the effect can re-run with an unchanged payload
   // — guard against emitting an identical sync state twice in a row.
   let lastEmitted: string | undefined;
+  let lastSyncId: SyncId | undefined;
+  // Where the active tooltip was sent that other charts still show. Undefined if there is none.
+  let activeElsewhere: { syncId: SyncId; emitter: symbol } | undefined;
+
+  // The other charts keep the tooltip this chart sent them until they get an inactive event.
+  const deactivateElsewhere = (): void => {
+    if (activeElsewhere != null) {
+      const { syncId, emitter } = activeElsewhere;
+      activeElsewhere = undefined;
+      syncEventCenter.emit(TOOLTIP_SYNC_EVENT, syncId, inactiveSyncState, emitter);
+    }
+  };
+
+  // Unmounting under the pointer fires no mouseleave.
+  createEffect(
+    () => undefined,
+    () => deactivateElsewhere,
+  );
 
   createEffect(
     () => {
@@ -307,8 +340,19 @@ export function useTooltipChartSynchronisation(
       return { eventEmitterSymbol, syncId, isReceivingSynchronisation, payload };
     },
     ({ eventEmitterSymbol, syncId, isReceivingSynchronisation, payload }) => {
+      if (syncId !== lastSyncId) {
+        // Charts of another syncId have not seen the last event.
+        deactivateElsewhere();
+        lastSyncId = syncId;
+        lastEmitted = undefined;
+      }
       if (isReceivingSynchronisation) {
-        // Receiving sync — don't echo events back out.
+        // Receiving sync — don't echo events back out. The other chart has replaced the tooltip
+        // that this one sent, so once receiving ends the same tooltip is news again.
+        if (activeElsewhere != null) {
+          activeElsewhere = undefined;
+          lastEmitted = undefined;
+        }
         return;
       }
       if (syncId == null) {
@@ -326,6 +370,7 @@ export function useTooltipChartSynchronisation(
         return;
       }
       lastEmitted = fingerprint;
+      activeElsewhere = payload.active ? { syncId, emitter: eventEmitterSymbol } : undefined;
       syncEventCenter.emit(TOOLTIP_SYNC_EVENT, syncId, payload, eventEmitterSymbol);
     },
   );

@@ -1,4 +1,4 @@
-// Ported from recharts 3.8.1 src/cartesian/getCartesianPosition.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/getCartesianPosition.tsx.
 // Pure geometry — no framework surface — so behavior is byte-identical to recharts.
 import { getPercentValue, isNumber, isPercent } from "../util/DataUtils";
 import { CartesianViewBoxRequired, Percent, TrapezoidViewBox } from "../util/types";
@@ -274,9 +274,19 @@ export const getCartesianPosition = (
 
 const outsidePositions: ReadonlyArray<CartesianPosition> = ["top", "left", "right", "bottom"];
 
-export function isOutsidePosition(position: CartesianPosition | undefined): boolean {
+/**
+ * Returns true for positions outside of the view box: `top`, `left`, `right`, `bottom`, and `{ x, y }` objects.
+ * Every other position, including no position, is inside of the view box.
+ * Label positions that {@link getCartesianPosition} does not know, such as `outside`, render at the center.
+ *
+ * @param position Legend or label position
+ * @returns true if the position is outside of the view box
+ */
+export function isOutsidePosition(
+  position: CartesianPosition | CartesianLabelPosition | undefined,
+): boolean {
   if (position == null) {
     return false;
   }
-  return typeof position === "object" || outsidePositions.includes(position);
+  return typeof position === "object" || outsidePositions.some((p) => p === position);
 }

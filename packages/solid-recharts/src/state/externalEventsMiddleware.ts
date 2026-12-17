@@ -14,21 +14,31 @@ import {
 import { selectTooltipEventType } from "./selectors/selectTooltipEventType";
 import type { RechartsStore } from "./store";
 import { isEventThrottled } from "./isEventThrottled";
+import { createPerStoreState } from "./perStore";
 
 export type ExternalEventActionPayload<E = Event> = {
   reactEvent: E;
   handler: CategoricalChartFunc<E> | undefined;
 };
 
-const rafIdMap = new Map<string, number>();
-const timeoutIdMap = new Map<string, ReturnType<typeof setTimeout>>();
-const latestEventMap = new Map<
-  string,
-  {
-    reactEvent: Event & { currentTarget: unknown };
-    invoke: (state: MouseHandlerDataParam) => void;
-  }
->();
+/** Keyed by event type: a click must not cancel a pending mousemove. */
+type ExternalEventsState = {
+  rafIdMap: Map<string, number>;
+  timeoutIdMap: Map<string, ReturnType<typeof setTimeout>>;
+  latestEventMap: Map<
+    string,
+    {
+      reactEvent: Event & { currentTarget: unknown };
+      invoke: (state: MouseHandlerDataParam) => void;
+    }
+  >;
+};
+
+const getExternalEventsState = createPerStoreState<ExternalEventsState>(() => ({
+  rafIdMap: new Map(),
+  timeoutIdMap: new Map(),
+  latestEventMap: new Map(),
+}));
 
 export function dispatchExternalEvent<E extends Event & { currentTarget: unknown }>(
   store: RechartsStore,
@@ -39,6 +49,7 @@ export function dispatchExternalEvent<E extends Event & { currentTarget: unknown
     return;
   }
 
+  const { rafIdMap, timeoutIdMap, latestEventMap } = getExternalEventsState(store);
   const eventType = reactEvent.type;
   const eventProxy = createEventProxy(reactEvent);
 

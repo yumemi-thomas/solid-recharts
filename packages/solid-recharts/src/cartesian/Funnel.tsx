@@ -1,23 +1,13 @@
-// Ported from recharts 3.8.1 src/cartesian/Funnel.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/cartesian/Funnel.tsx.
 //
-// MINIMAL PORT — a stack of trapezoids whose widths track the dataKey value
-// (largest on top), reused by FunnelChart. `computeFunnelTrapezoids` is the pure
-// geometry function, ported faithfully (incl. `reversed` and the `lastShapeType`
-// triangle/rectangle tail). Funnel has no axes: its settings are resolved from
-// props and fed straight to the selector (no graphical-items slice registration).
+// Funnel has no axes: its settings are resolved from props and go straight to the selectors, without
+// a registration in the graphical items slice.
 //
-// Solid deviations: `resolveDefaultProps`→`merge`; `findAllByType(children, Cell)`
-// → `collectCells` (the CellReader port); the `@ts-expect-error` ranged-value casts
-// → typed narrowing. Cells + per-row fill/stroke ARE wired (cell → data → prop).
-// Tooltip (item-type) registration + per-trapezoid hover dispatch are wired.
-// Animation (the v3.9 AnimatedItems + AnimationController engine, growing each
-// trapezoid from a collapsed center via `defaultFunnelAnimateItems`),
-// function-form `shape`/`activeShape`, labels (LabelList + `label` prop), and the
-// full per-trapezoid pointer-handler set (onClick/onMouseDown/Up/Move/Over/Out/
-// Enter/Leave/onTouchStart/Move/End, props-first `(data, index, event)`) ARE wired.
-// No legend registration and no ZIndexLayer — matching recharts (upstream Funnel
-// registers no legend payload and renders inline without a zIndex portal).
-import { createMemo, For, merge, Show } from "solid-js";
+// Solid deviations: the Set* dispatch components become effects that add, replace, and remove;
+// element-form shapes are dropped; children mount next to the trapezoids instead of inside them, so
+// that they survive every change of the trapezoids. Values from the data are narrowed with type guards
+// where recharts uses `@ts-expect-error`.
+import { createMemo, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector } from "../state/hooks";
 import { useUniqueId } from "../util/useUniqueId";
@@ -32,15 +22,21 @@ import { useCartesianChartLayout } from "../context/chartLayoutContext";
 import type { EasingInput } from "../animation/easing";
 import { Layer } from "../container/Layer";
 import { FunnelTrapezoid } from "../util/FunnelUtils";
-import { collectCells } from "../component/Cell";
-import { trackData } from "../state/opaque";
+import type { CellProps } from "../component/Cell";
+import type { LegendPayload } from "../component/DefaultLegendContent";
+import { useCells } from "../util/useCells";
+import { resolveDefaultProps } from "../util/resolveDefaultProps";
+import { adaptEventsOfChild } from "../util/adaptEventsOfChild";
+import { pickSvgProps } from "../util/pickSvgProps";
+import type { CamelSvgProps } from "../util/svgPropertiesNoEvents";
 import {
   CartesianLabelListContextProvider,
   LabelListFromLabelProp,
   type CartesianLabelListEntry,
   type ImplicitLabelListType,
 } from "../component/LabelList";
-import { selectActiveIndex } from "../state/selectors/tooltipSelectors";
+import { selectActiveTooltipIndex } from "../state/selectors/tooltipSelectors";
+import { SetLegendPayload } from "../state/SetLegendPayload";
 import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import type { Formatter } from "../component/DefaultTooltipContent";
 import { TooltipPayload, TooltipPayloadConfiguration } from "../state/tooltipSlice";
@@ -67,8 +63,33 @@ import { getValueByDataKey } from "../util/ChartUtils";
 import { ChartData } from "../state/chartDataSlice";
 import {
   type ResolvedFunnelSettings,
+  selectFunnelLegend,
   selectFunnelTrapezoids,
 } from "../state/selectors/funnelSelectors";
+import type { RechartsFill } from "../fill/RechartsFill";
+import {
+  FillObjectDefinition,
+  getEntryFillId,
+  getFillUrl,
+  getIndexedEntryFillObject,
+  splitFill,
+  useThemeFillObjects,
+} from "../fill/fillDefinitions";
+import { type ColorStyles2D, getColorGraphicalItems } from "../theme/themeFill";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import { getActiveStyleOverrides } from "../theme/activeStyles";
+import {
+  getOwnStyles,
+  hasOwnColors,
+  useUnthemedColors,
+  withoutColors,
+} from "../theme/dataEntryStyles";
+import {
+  DataLabelColorsContextProvider,
+  DataLabelThemeContextProvider,
+  filledShapeLabelColors,
+  useIndexedLabelThemeResolver,
+} from "../theme/labelTheme";
 
 export type FunnelTrapezoidItem = TrapezoidViewBox & {
   value?: number | string;
@@ -79,7 +100,7 @@ export type FunnelTrapezoidItem = TrapezoidViewBox & {
   parentViewBox: CartesianViewBoxRequired;
   val: number | ReadonlyArray<number>;
   tooltipPayload: TooltipPayload;
-  /** Resolved fill (cell → data row → funnel prop). */
+  /** The color of the entry. A fill object in the props paints the entry with its definition. */
   fill?: string;
   stroke?: string;
   /** The data row's `name` rides through as an SVG attribute on the path. */
@@ -100,6 +121,22 @@ const getRealWidthHeight = (
 };
 
 const asNumber = (value: unknown): number => (typeof value === "number" ? value : 0);
+
+/**
+ * The color a trapezoid is rendered with: its fill, or its stroke when there is no fill.
+ * Tooltip and Legend both report this so they always match the chart.
+ */
+export function getFunnelEntryColor(entry: unknown): string | undefined {
+  if (entry != null && typeof entry === "object") {
+    if ("fill" in entry && typeof entry.fill === "string") {
+      return entry.fill;
+    }
+    if ("stroke" in entry && typeof entry.stroke === "string") {
+      return entry.stroke;
+    }
+  }
+  return undefined;
+}
 
 export function computeFunnelTrapezoids({
   dataKey,
@@ -166,8 +203,17 @@ export function computeFunnelTrapezoids({
       const upperWidth = maxValue === 0 ? 0 : (val / maxValue) * realWidth;
       const lowerWidth = maxValue === 0 ? 0 : (nextVal / maxValue) * realWidth;
 
+      const trapezoidColor = getFunnelEntryColor(entry);
       const tooltipPayload: TooltipPayload = [
-        { name, value: val, payload: entry, dataKey, type: tooltipType, graphicalItemId },
+        {
+          name,
+          value: val,
+          payload: entry,
+          dataKey,
+          type: tooltipType,
+          graphicalItemId,
+          ...(trapezoidColor != null ? { color: trapezoidColor, fill: trapezoidColor } : {}),
+        },
       ];
       const tooltipPosition: Coordinate = { x: x + upperWidth / 2, y: y + rowHeight / 2 };
       const trapezoidViewBox: TrapezoidViewBox = {
@@ -230,15 +276,33 @@ export type FunnelMouseEvent = (
   event: FunnelPointerEvent,
 ) => void;
 
-export interface FunnelProps<DataPointType = Record<string, unknown>, DataValueType = unknown> {
+interface FunnelOwnProps<DataPointType = Record<string, unknown>, DataValueType = unknown> {
   dataKey?: DataKey<DataPointType, DataValueType>;
   nameKey?: DataKey<DataPointType>;
   data?: ChartData;
   width?: string | number;
-  fill?: string;
+  /**
+   * The fill of the trapezoids. Either a color string, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. A fill in a data entry, or in a Cell, wins over this one.
+   *
+   * With a fill object, Recharts renders the definition of each trapezoid with a unique ID, in the chart and in the Legend icon.
+   * Tooltip and labels use the solid `color` of the fill object.
+   * If the fill object has no `color`, the trapezoids keep the theme colors and the definition gets the theme color.
+   *
+   * @defaultValue #808080
+   * @example <Funnel fill="blue" />
+   * @example <Funnel fill={{ definition: pattern(patterns.dots) }} />
+   */
+  fill?: string | RechartsFill;
   stroke?: string;
-  strokeWidth?: number;
+  strokeWidth?: number | string;
+  strokeOpacity?: number | string;
+  strokeDasharray?: number | string;
+  fillOpacity?: number | string;
+  opacity?: number | string;
+  cursor?: string;
   name?: string | number;
+  /** The icon of the trapezoids in Legend. `none` leaves them out. @defaultValue 'rect' */
   legendType?: LegendType;
   tooltipType?: TooltipType;
   /** Formats this Funnel's tooltip value; takes precedence over the Tooltip-level `formatter`. */
@@ -285,6 +349,22 @@ export interface FunnelProps<DataPointType = Record<string, unknown>, DataValueT
   /** <Cell> children supplying per-trapezoid fill/stroke/class overrides. */
   children?: JSX.Element;
 }
+
+export interface FunnelProps<DataPointType = Record<string, unknown>, DataValueType = unknown>
+  extends
+    Omit<
+      CamelSvgProps<JSX.PathSVGAttributes<SVGPathElement>>,
+      keyof FunnelOwnProps | "ref" | "style" | `on${string}`
+    >,
+    FunnelOwnProps<DataPointType, DataValueType> {
+  style?: JSX.CSSProperties;
+}
+
+/** Inside of the Funnel, the type of the data entries does not matter. */
+type UntypedFunnelProps = Omit<FunnelProps, "dataKey" | "nameKey"> & {
+  dataKey?: DataKey<unknown>;
+  nameKey?: DataKey<unknown>;
+};
 
 // Default per-frame interpolation for the Funnel trapezoids (the
 // `animationInterpolateFn` the new AnimatedItems engine drives). Mirrors recharts
@@ -344,20 +424,85 @@ export const funnelDefaultProps = {
   reversed: false,
 } as const satisfies Partial<FunnelProps>;
 
-export function Funnel<DataPointType = Record<string, unknown>, DataValueType = unknown>(
-  props: FunnelProps<DataPointType, DataValueType>,
-): JSX.Element {
-  const merged = merge(funnelDefaultProps, props);
+/** The handlers that dispatch the active item, so they are not adapted like the other events. */
+const itemDispatchEvents: ReadonlyArray<string> = ["onMouseEnter", "onMouseLeave", "onClick"];
+
+/** All theme styles set to undefined, so that an active theme overrides the legacy default colors of the Funnel. */
+const noStyles: Record<keyof ColorStyles2D, undefined> = {
+  fill: undefined,
+  fillOpacity: undefined,
+  stroke: undefined,
+  strokeOpacity: undefined,
+  strokeWidth: undefined,
+  strokeDasharray: undefined,
+};
+
+/** The selector merges the data entry with styles and Cell props, and keeps the raw entry in `payload`. */
+function getFunnelDataEntry(trapezoid: FunnelTrapezoidItem): unknown {
+  const { payload } = trapezoid;
+  return payload != null && typeof payload === "object" && "payload" in payload
+    ? payload.payload
+    : undefined;
+}
+
+/**
+ * The trapezoid already has the styles of the theme merged in,
+ * so its own colors can only be told from the raw data entry and the Cell.
+ */
+function getOwnColorSource(trapezoid: FunnelTrapezoidItem, cell: CellProps | undefined): unknown {
+  return hasOwnColors(cell) ? cell : getFunnelDataEntry(trapezoid);
+}
+
+function FunnelImpl(props: UntypedFunnelProps): JSX.Element {
+  // From here on, `fill` is the base color. The fill object only paints the shapes.
+  const explicitProps = merge(omit(props, "fill"), {
+    get fill(): string | undefined {
+      return splitFill(props.fill).color;
+    },
+  });
+  const merged = resolveDefaultProps(explicitProps, funnelDefaultProps);
   const id = useUniqueId("recharts-funnel", () => props.id);
 
-  const cells = collectCells(() => props.children);
+  const theme = useRechartsTheme();
+  const themeGraphicalItems = createMemo(() => getColorGraphicalItems(theme()?.graphicalItems));
 
-  // Funnel-level presentation that each trapezoid inherits (data/cell props win).
-  const presentationProps = createMemo<Record<string, unknown>>(() => ({
-    fill: merged.fill,
-    stroke: merged.stroke,
-    strokeWidth: merged.strokeWidth,
-  }));
+  /*
+   * Funnel is per-index: each trapezoid at index `i` picks its styles from
+   * graphicalItems[i % graphicalItems.length].
+   * If the Funnel sets its own fill or stroke, it drops the theme fill and stroke together
+   * so that its colors are not mixed with the theme colors.
+   * Other explicit style props merge with the theme field by field.
+   */
+  const hasExplicitColors = createMemo(() => hasOwnColors(explicitProps));
+  const indexedStyles = createMemo<ReadonlyArray<Record<string, unknown>>>(() => {
+    const graphicalItems = themeGraphicalItems() ?? [];
+    return graphicalItems.map((style) => ({
+      // Start without any styles, so that legacy defaults never fill in what the theme leaves out.
+      ...noStyles,
+      ...getOwnStyles(hasExplicitColors() ? withoutColors(style) : style),
+      ...getOwnStyles(explicitProps),
+    }));
+  });
+  const unthemedColors = useUnthemedColors(explicitProps);
+  /*
+   * The active styles are per-index too, same as `indexedStyles`.
+   * The theme active colors go with the theme colors, so a Funnel with its own colors drops them too.
+   */
+  const indexedActiveStyles = createMemo<ReadonlyArray<ColorStyles2D | undefined>>(() =>
+    (themeGraphicalItems() ?? []).map((style) =>
+      hasExplicitColors() ? withoutColors(style.active) : style.active,
+    ),
+  );
+  const resolveLabelTheme = useIndexedLabelThemeResolver(themeGraphicalItems);
+  const themeFillObjects = useThemeFillObjects();
+
+  const cells = useCells(() => props.children);
+
+  // What every trapezoid inherits from the Funnel.
+  const presentationProps = createMemo<Record<string, unknown>>(() => {
+    const funnelClass = merged.class;
+    return { ...pickSvgProps(merged), ...(funnelClass == null ? {} : { class: funnelClass }) };
+  });
 
   const funnelSettings = createMemo<ResolvedFunnelSettings>(() => ({
     dataKey: merged.dataKey,
@@ -369,31 +514,68 @@ export function Funnel<DataPointType = Record<string, unknown>, DataValueType = 
     customWidth: merged.width,
     cells: cells(),
     presentationProps: presentationProps(),
+    indexedStyles: indexedStyles(),
+    unthemedColors: indexedStyles().length > 0 ? unthemedColors() : undefined,
+    legendType: merged.legendType,
     id,
   }));
 
   const trapezoids = useAppSelector((state) => selectFunnelTrapezoids(state, funnelSettings()));
 
-  // Item-type tooltip: the trapezoids carry their own payload; hovering one
-  // activates the tooltip for that row.
-  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => ({
-    dataDefinedOnItem: trackData(merged.data),
-    getPosition: (index) => trapezoids()?.[Number(index)]?.tooltipPosition,
-    settings: {
-      stroke: merged.stroke,
-      strokeWidth: merged.strokeWidth,
-      fill: merged.fill,
-      dataKey: merged.dataKey,
-      name: merged.name,
-      nameKey: merged.nameKey,
-      hide: merged.hide,
-      type: merged.tooltipType,
-      color: merged.fill,
-      unit: "",
-      formatter: merged.formatter,
-      graphicalItemId: id,
-    },
-  }));
+  const trapezoidFillObjects = createMemo<ReadonlyArray<RechartsFill | undefined>>(() => {
+    const funnelFillObject = splitFill(props.fill).fillObject;
+    return (trapezoids() ?? []).map((trapezoid, index) =>
+      getIndexedEntryFillObject(
+        getFunnelDataEntry(trapezoid),
+        index,
+        funnelFillObject,
+        themeFillObjects(),
+        hasExplicitColors(),
+      ),
+    );
+  });
+
+  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => {
+    const { name, nameKey } = merged;
+    return {
+      /*
+       * Per-item tooltip payloads, like Pie: each trapezoid carries its resolved color so
+       * the tooltip item matches the chart. An explicit `name` prop overrides the per-entry names,
+       * but only for entries whose datum does not provide a name through nameKey.
+       */
+      dataDefinedOnItem: (trapezoids() ?? []).map((trapezoid) =>
+        name == null
+          ? trapezoid.tooltipPayload
+          : trapezoid.tooltipPayload.map((item) =>
+              getValueByDataKey(item.payload, nameKey) != null ? item : { ...item, name },
+            ),
+      ),
+      getPosition: (index) => trapezoids()?.[Number(index)]?.tooltipPosition,
+      settings: {
+        stroke: merged.stroke,
+        strokeWidth: merged.strokeWidth,
+        fill: merged.fill,
+        dataKey: merged.dataKey,
+        name,
+        nameKey,
+        hide: merged.hide,
+        type: merged.tooltipType,
+        color: merged.fill,
+        unit: "", // Funnel does not have unit, why?
+        formatter: merged.formatter,
+        graphicalItemId: id,
+      },
+    };
+  });
+
+  const legend = useAppSelector((state) => selectFunnelLegend(state, funnelSettings()));
+  // The Legend icon paints with the same fill object as its trapezoid.
+  const legendPayload = createMemo<ReadonlyArray<LegendPayload>>(() =>
+    (legend() ?? []).map((entry, index) => {
+      const fill = trapezoidFillObjects()[index];
+      return fill == null ? entry : { ...entry, fill };
+    }),
+  );
 
   // Getter args: the hooks read handler/dataKey at event time (fresh, never stale).
   const onItemEnter = useMouseEnterItemDispatch(
@@ -408,30 +590,8 @@ export function Funnel<DataPointType = Record<string, unknown>, DataValueType = 
     id,
   );
 
-  // Active (hovered) trapezoid index for `activeShape` (item-type tooltip).
-  const activeItemIndex = useAppSelector((state) =>
-    selectActiveIndex(state, "item", state.tooltip.settings.trigger, undefined),
-  );
+  const activeItemIndex = useAppSelector(selectActiveTooltipIndex);
 
-  // One LabelList entry per trapezoid (its labelViewBox + name/payload), provided
-  // to <LabelList> children and the `label` prop via context.
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(() =>
-    (trapezoids() ?? []).map((entry) => {
-      const viewBox: TrapezoidViewBox = entry.labelViewBox;
-      return {
-        ...viewBox,
-        value: entry.name,
-        payload: entry.payload,
-        parentViewBox: entry.parentViewBox,
-        viewBox,
-        fill: entry.fill,
-      };
-    }),
-  );
-
-  // FunnelChart runs in a "horizontal" cartesian layout; the interpolation fn
-  // ignores the layout value but AnimatedItems requires one (and a defined layout
-  // gates the render, mirroring upstream's `if (layout == null) return null`).
   const layout = useCartesianChartLayout();
 
   // Holds the latest visible trapezoid frame so a re-animation (data change) tweens
@@ -445,14 +605,11 @@ export function Funnel<DataPointType = Record<string, unknown>, DataValueType = 
     () => props.onAnimationStart?.(),
     () => props.onAnimationEnd?.(),
   );
-  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()));
 
   const layerClass = (): string =>
-    ["recharts-trapezoids", merged.class].filter((c): c is string => Boolean(c)).join(" ");
+    merged.class ? `recharts-trapezoids ${merged.class}` : "recharts-trapezoids";
 
-  // Gate: render only in a (defined) cartesian layout AND when there are trapezoids
-  // to draw. The animated subtree is created ONCE under this Show and its inner
-  // reactive reads update in place (the same NO_OWNER-safe shape Bar uses).
+  // Gate: render only in a (defined) cartesian layout AND when there are trapezoids to draw.
   const renderableTrapezoids = createMemo<ReadonlyArray<FunnelTrapezoidItem> | undefined>(() => {
     if (merged.hide || layout() == null) {
       return undefined;
@@ -461,115 +618,131 @@ export function Funnel<DataPointType = Record<string, unknown>, DataValueType = 
     return items != null && items.length > 0 ? items : undefined;
   });
 
+  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry> | undefined>(() => {
+    // Labels are hidden while the trapezoids animate.
+    if (isAnimating()) {
+      return undefined;
+    }
+    return (renderableTrapezoids() ?? []).map((entry) => {
+      const viewBox: TrapezoidViewBox = entry.labelViewBox;
+      return {
+        ...viewBox,
+        value: entry.name,
+        payload: entry.payload,
+        parentViewBox: entry.parentViewBox,
+        viewBox,
+        fill: entry.fill,
+      };
+    });
+  });
+
   return (
-    <>
-      <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-      <CartesianLabelListContextProvider value={labelContextEntries}>
-        <Show when={renderableTrapezoids()}>
-          {(items) => (
-            <Layer class={layerClass()}>
-              <AnimatedItems
-                animationInput={items()}
-                animationIdPrefix="recharts-funnel-"
-                items={items()}
-                previousItemsRef={previousTrapezoidsRef}
-                isAnimationActive={merged.isAnimationActive}
-                animationBegin={merged.animationBegin}
-                animationDuration={merged.animationDuration}
-                animationEasing={merged.animationEasing}
-                onAnimationStart={handleAnimationStart}
-                onAnimationEnd={handleAnimationEnd}
-                animationInterpolateFn={merged.animationInterpolateFn}
-                animationMatchBy={merged.animationMatchBy}
-                layout={layout() ?? "horizontal"}
-              >
-                {(frame, animationElapsedTime, isEntrance) => (
-                  <Layer>
-                    <For each={frame}>
-                      {(entry, i) => {
-                        // recharts: the hovered trapezoid resolves the `activeShape`
-                        // option, every other one resolves `shape`; both are drawn
-                        // through the shared <FunnelTrapezoid>/<Shape> wrapper, which
-                        // emits the `recharts-active-shape` (active) / `recharts-shape`
-                        // Layer and the default <Trapezoid> when the option is a
-                        // boolean/undefined.
-                        const isActive = (): boolean =>
-                          Boolean(merged.activeShape) && activeItemIndex() === String(i());
-                        // v3.9 ShapeAnimationProps forwarded into the custom-shape
-                        // invocation, mirroring upstream FunnelTrapezoids. Combine
-                        // `< 1` like upstream so the shape sees `isAnimating` through
-                        // the whole entrance frame.
-                        const shapeAnimationProps = (): ShapeAnimationProps => ({
-                          animationElapsedTime,
-                          isAnimating: isAnimating() || animationElapsedTime < 1,
-                          isEntrance,
-                        });
-                        return (
-                          <Layer
-                            class="recharts-funnel-trapezoid"
-                            onMouseEnter={onItemEnter(entry, i())}
-                            onMouseLeave={onItemLeave(entry, i())}
-                            onClick={onItemClick(entry, i())}
-                            onMouseDown={
-                              props.onMouseDown != null
-                                ? (event) => props.onMouseDown?.(entry, i(), event)
-                                : undefined
-                            }
-                            onMouseUp={
-                              props.onMouseUp != null
-                                ? (event) => props.onMouseUp?.(entry, i(), event)
-                                : undefined
-                            }
-                            onMouseMove={
-                              props.onMouseMove != null
-                                ? (event) => props.onMouseMove?.(entry, i(), event)
-                                : undefined
-                            }
-                            onMouseOver={
-                              props.onMouseOver != null
-                                ? (event) => props.onMouseOver?.(entry, i(), event)
-                                : undefined
-                            }
-                            onMouseOut={
-                              props.onMouseOut != null
-                                ? (event) => props.onMouseOut?.(entry, i(), event)
-                                : undefined
-                            }
-                            onTouchStart={
-                              props.onTouchStart != null
-                                ? (event) => props.onTouchStart?.(entry, i(), event)
-                                : undefined
-                            }
-                            onTouchMove={
-                              props.onTouchMove != null
-                                ? (event) => props.onTouchMove?.(entry, i(), event)
-                                : undefined
-                            }
-                            onTouchEnd={
-                              props.onTouchEnd != null
-                                ? (event) => props.onTouchEnd?.(entry, i(), event)
-                                : undefined
-                            }
-                          >
-                            <FunnelTrapezoid
-                              {...entry}
-                              {...shapeAnimationProps()}
-                              isActive={isActive()}
-                              option={isActive() ? merged.activeShape : merged.shape}
-                            />
-                          </Layer>
-                        );
-                      }}
-                    </For>
-                  </Layer>
-                )}
-              </AnimatedItems>
-            </Layer>
-          )}
-        </Show>
-        <LabelListFromLabelProp label={merged.label} />
-        {props.children}
-      </CartesianLabelListContextProvider>
-    </>
+    <DataLabelThemeContextProvider value={resolveLabelTheme}>
+      <DataLabelColorsContextProvider value={filledShapeLabelColors}>
+        <CartesianLabelListContextProvider value={labelListEntries}>
+          <Show when={renderableTrapezoids()}>
+            {(items) => (
+              <>
+                <SetLegendPayload id={id} legendPayload={legendPayload()} />
+                <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
+                <Layer class={layerClass()}>
+                  <Show when={trapezoidFillObjects().some((fillObject) => fillObject != null)}>
+                    <defs>
+                      <For each={trapezoidFillObjects()} keyed={false}>
+                        {(fillObject, index) => (
+                          <Show when={fillObject()}>
+                            {(fill) => (
+                              <FillObjectDefinition
+                                id={getEntryFillId(id, index)}
+                                fillObject={fill()}
+                                color={items()[index]?.fill}
+                              />
+                            )}
+                          </Show>
+                        )}
+                      </For>
+                    </defs>
+                  </Show>
+                  <AnimatedItems
+                    animationInput={items()}
+                    animationIdPrefix="recharts-funnel-"
+                    items={items()}
+                    previousItemsRef={previousTrapezoidsRef}
+                    isAnimationActive={merged.isAnimationActive}
+                    animationBegin={merged.animationBegin}
+                    animationDuration={merged.animationDuration}
+                    animationEasing={merged.animationEasing}
+                    onAnimationStart={handleAnimationStart}
+                    onAnimationEnd={handleAnimationEnd}
+                    animationInterpolateFn={merged.animationInterpolateFn}
+                    animationMatchBy={merged.animationMatchBy}
+                    layout={layout() ?? "horizontal"}
+                    renderFrame={(frame) => (
+                      <Layer>
+                        {/* Keyed by index: the trapezoids are new objects in every frame, and their
+                            elements must stay mounted while they animate (recharts #8064). */}
+                        <For each={frame().items} keyed={false}>
+                          {(entry, i) => {
+                            const events = createMemo(() => ({
+                              ...adaptEventsOfChild(props, entry, () => i, itemDispatchEvents),
+                              onMouseEnter: (event: MouseEvent) => onItemEnter(entry(), i)(event),
+                              onMouseLeave: (event: MouseEvent) => onItemLeave(entry(), i)(event),
+                              onClick: (event: MouseEvent) => onItemClick(entry(), i)(event),
+                            }));
+                            // A memo, so that a hover only updates the trapezoids that become active or inactive.
+                            const isActive = createMemo(
+                              () => Boolean(merged.activeShape) && activeItemIndex() === String(i),
+                            );
+                            const activeStyleOverrides = (): ColorStyles2D | undefined => {
+                              const activeStyles = indexedActiveStyles();
+                              return isActive() && activeStyles.length > 0
+                                ? getActiveStyleOverrides(
+                                    merged.activeShape,
+                                    activeStyles[i % activeStyles.length],
+                                    getOwnColorSource(entry(), cells()[i]),
+                                  )
+                                : undefined;
+                            };
+                            const trapezoidProps = (): FunnelTrapezoidItem &
+                              ShapeAnimationProps => ({
+                              ...entry(),
+                              fill:
+                                trapezoidFillObjects()[i] == null
+                                  ? entry().fill
+                                  : getFillUrl(getEntryFillId(id, i)),
+                              ...activeStyleOverrides(),
+                              animationElapsedTime: frame().animationElapsedTime,
+                              isAnimating: isAnimating() || frame().animationElapsedTime < 1,
+                              isEntrance: frame().isEntrance,
+                            });
+                            return (
+                              <g class="recharts-layer recharts-funnel-trapezoid" {...events()}>
+                                <FunnelTrapezoid
+                                  {...trapezoidProps()}
+                                  isActive={isActive()}
+                                  option={isActive() ? merged.activeShape : merged.shape}
+                                />
+                              </g>
+                            );
+                          }}
+                        </For>
+                      </Layer>
+                    )}
+                  />
+                  <LabelListFromLabelProp label={merged.label} />
+                </Layer>
+              </>
+            )}
+          </Show>
+          {props.children}
+        </CartesianLabelListContextProvider>
+      </DataLabelColorsContextProvider>
+    </DataLabelThemeContextProvider>
   );
+}
+
+export function Funnel<DataPointType = Record<string, unknown>, DataValueType = unknown>(
+  props: FunnelProps<DataPointType, DataValueType>,
+): JSX.Element {
+  return <FunnelImpl {...props} />;
 }

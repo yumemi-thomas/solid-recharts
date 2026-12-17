@@ -94,10 +94,9 @@ describe("XAxis tick", () => {
       </BarChart>
     ));
 
-    // For a single data point, unless barSize is given, the bar will have no width and thus not be rendered.
-    // This test merely confirms this known limitation.
+    // For a single data point without barSize, the bar fills the axis span.
     const bar = container.querySelector(".recharts-rectangle");
-    expect(bar).not.toBeInTheDocument();
+    expect(bar).toBeInTheDocument();
 
     expectXAxisTicks(container, [
       {
@@ -208,12 +207,6 @@ describe("XAxis tick", () => {
       ));
     });
 
-    // Deviation from the verbatim spec (6 calls → 12): Solid registers axis
-    // settings in a deferred effect, so the first pass renders ticks with a
-    // provisional offset (y=8) and the settled pass re-invokes the renderer with
-    // the final geometry (y=373). recharts dispatches synchronously mid-render
-    // and only ever does the settled pass. The vendor's call 1..6 assertions are
-    // therefore checked against our settled calls 7..12 — same values.
     it("should pass all TextProps and index and payload to custom tick component", () => {
       const myCustomTick: Mock = vi.fn<(props: XAxisTickContentProps) => JSX.Element>();
 
@@ -224,8 +217,8 @@ describe("XAxis tick", () => {
         </LineChart>
       ));
 
-      expect(myCustomTick).toHaveBeenCalledTimes(12);
-      expectNthCalledWith(myCustomTick, 7, {
+      expect(myCustomTick).toHaveBeenCalledTimes(6);
+      expectNthCalledWith(myCustomTick, 1, {
         angle: 0,
         // Deviation: `class` (Solid grammar), not recharts `className`.
         class: "recharts-xAxis xAxis recharts-cartesian-axis-tick-value",
@@ -256,7 +249,7 @@ describe("XAxis tick", () => {
         y: 373,
       });
 
-      expectNthCalledWith(myCustomTick, 8, {
+      expectNthCalledWith(myCustomTick, 2, {
         angle: 0,
         // Deviation: `class` (Solid grammar), not recharts `className`.
         class: "recharts-xAxis xAxis recharts-cartesian-axis-tick-value",

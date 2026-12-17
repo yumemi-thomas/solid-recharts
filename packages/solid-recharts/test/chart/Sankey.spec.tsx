@@ -1,16 +1,18 @@
-// Subset port of recharts 3.8.1 test/chart/Sankey.spec.tsx (commit 7a23854): the
+// Ported from recharts 3.11.3 test/chart/Sankey.spec.tsx: the
 // Sankey lays out nodes (Rectangles) + value-weighted link ribbons (paths) — one
 // per data node / link. `flush()` because the chart size is reported via an effect
 // before the layout computes.
-import { describe, expect, it, vi } from "vitest";
-import { createEffect, createSignal, flush } from "solid-js";
+import { describe, expect, it, type Mock, vi } from "vitest";
+import { createEffect, createSignal, deep, flush } from "solid-js";
 import { render, fireEvent } from "@solidjs/testing-library";
-import { Sankey, Tooltip, XAxis, YAxis } from "../../src";
+import { LabelList, Sankey, Tooltip, XAxis, YAxis } from "../../src";
 import { computeData, sankeyPayloadSearcher } from "../../src/chart/Sankey";
 import type { SankeyLinkProps, SankeyNodeProps } from "../../src";
 import { exampleSankeyData } from "../_data";
 import { useChartHeight, useChartWidth, useViewBox } from "../../src/context/chartLayoutContext";
 import { useClipPathId } from "../../src/container/ClipPathProvider";
+import { useAppSelector } from "../../src/state/hooks";
+import type { TooltipInteractionState } from "../../src/state/tooltipSlice";
 import { assertNotNull } from "../helper/assertNotNull";
 import {
   sankeyLinkMouseHoverTooltipSelector,
@@ -29,6 +31,12 @@ const data = {
     { source: 2, target: 3, value: 3 },
   ],
 };
+
+function at(elements: ArrayLike<Element>, index: number): Element {
+  const element = elements[index];
+  assertNotNull(element);
+  return element;
+}
 
 const readSvgNumber = (element: Element, attribute: string): number =>
   Number(element.getAttribute(attribute));
@@ -124,7 +132,7 @@ describe("<Sankey />", () => {
     const link = container.querySelector(".recharts-sankey-link");
     expect(link).not.toBeNull();
     // The ribbon is a cubic curve (M…C…).
-    expect(link!.getAttribute("d")).toMatch(/^M[\d.,-]+C/);
+    expect(link!.getAttribute("d")).toMatch(/^\s*M[\d.,-]+\s*C/);
     expect(Number(link!.getAttribute("stroke-width"))).toBeGreaterThan(0);
   });
 
@@ -534,6 +542,8 @@ describe("<Sankey />", () => {
       const expectedNodeProps: SankeyNodeProps = {
         height: 13.172337974085991,
         index: 0,
+        // valid SVG props from the node data entry are spread on the node
+        name: "Agricultural waste",
         payload: {
           depth: 0,
           dx: 10,
@@ -679,6 +689,8 @@ describe("<Sankey />", () => {
       const expectedNodeProps: SankeyNodeProps = {
         height: 13.172337974085991,
         index: 0,
+        // valid SVG props from the node data entry are spread on the node
+        name: "Agricultural waste",
         payload: {
           name: "Agricultural waste",
           sourceNodes: [],
@@ -878,6 +890,252 @@ describe("<Sankey />", () => {
     }
   });
 
+  describe("tooltip state", () => {
+    it("should start with tooltip inactive, and activate it on hover and click on a link", () => {
+      const tooltipStateSpy: Mock<
+        (
+          state: { click: TooltipInteractionState; hover: TooltipInteractionState } | undefined,
+        ) => void
+      > = vi.fn();
+      const Comp = (): null => {
+        const itemInteraction = useAppSelector((state) => state.tooltip.itemInteraction);
+        createEffect(
+          () => deep(itemInteraction()),
+          (state) => tooltipStateSpy(state),
+        );
+        return null;
+      };
+      const { container } = render(() => (
+        <Sankey width={1000} height={500} data={exampleSankeyData}>
+          <XAxis dataKey="number" type="number" />
+          <YAxis type="category" dataKey="name" />
+          <Comp />
+        </Sankey>
+      ));
+      flush();
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: false,
+          index: null,
+          dataKey: undefined,
+          coordinate: undefined,
+          graphicalItemId: undefined,
+        },
+        hover: {
+          active: false,
+          index: null,
+          dataKey: undefined,
+          coordinate: undefined,
+          graphicalItemId: undefined,
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(1);
+
+      const tooltipTriggerElement = container.querySelector(sankeyLinkMouseHoverTooltipSelector);
+      assertNotNull(tooltipTriggerElement);
+
+      fireEvent.mouseEnter(tooltipTriggerElement, { clientX: 200, clientY: 200 });
+      flush();
+
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: false,
+          index: null,
+          dataKey: undefined,
+          coordinate: undefined,
+          graphicalItemId: undefined,
+        },
+        hover: {
+          active: true,
+          index: "link-0",
+          dataKey: "value",
+          coordinate: {
+            x: 80,
+            y: 142.14339872499383,
+          },
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(tooltipTriggerElement);
+      flush();
+
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: true,
+          coordinate: {
+            x: 80,
+            y: 142.14339872499383,
+          },
+          dataKey: "value",
+          index: "link-0",
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+        hover: {
+          active: true,
+          index: "link-0",
+          dataKey: "value",
+          coordinate: {
+            x: 80,
+            y: 142.14339872499383,
+          },
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(3);
+
+      fireEvent.mouseLeave(tooltipTriggerElement);
+      flush();
+
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: true,
+          coordinate: {
+            x: 80,
+            y: 142.14339872499383,
+          },
+          dataKey: "value",
+          index: "link-0",
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+        hover: {
+          active: false,
+          index: "link-0",
+          dataKey: "value",
+          coordinate: {
+            x: 80,
+            y: 142.14339872499383,
+          },
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it("should start with tooltip inactive, and activate it on hover and click on a node", () => {
+      const tooltipStateSpy: Mock<
+        (
+          state: { click: TooltipInteractionState; hover: TooltipInteractionState } | undefined,
+        ) => void
+      > = vi.fn();
+      const Comp = (): null => {
+        const itemInteraction = useAppSelector((state) => state.tooltip.itemInteraction);
+        createEffect(
+          () => deep(itemInteraction()),
+          (state) => tooltipStateSpy(state),
+        );
+        return null;
+      };
+      const { container } = render(() => (
+        <Sankey width={1000} height={500} data={exampleSankeyData}>
+          <XAxis dataKey="number" type="number" />
+          <YAxis type="category" dataKey="name" />
+          <Comp />
+        </Sankey>
+      ));
+      flush();
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: false,
+          index: null,
+          dataKey: undefined,
+          coordinate: undefined,
+          graphicalItemId: undefined,
+        },
+        hover: {
+          active: false,
+          index: null,
+          dataKey: undefined,
+          coordinate: undefined,
+          graphicalItemId: undefined,
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(1);
+
+      const tooltipTriggerElement = container.querySelector(sankeyNodeMouseHoverTooltipSelector);
+      assertNotNull(tooltipTriggerElement);
+
+      fireEvent.mouseEnter(tooltipTriggerElement, { clientX: 200, clientY: 200 });
+      flush();
+
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: false,
+          index: null,
+          dataKey: undefined,
+          coordinate: undefined,
+          graphicalItemId: undefined,
+        },
+        hover: {
+          active: true,
+          index: "node-0",
+          dataKey: "value",
+          coordinate: {
+            x: 10,
+            y: 139.51593144373072,
+          },
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(tooltipTriggerElement);
+      flush();
+
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: true,
+          coordinate: {
+            x: 10,
+            y: 139.51593144373072,
+          },
+          dataKey: "value",
+          index: "node-0",
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+        hover: {
+          active: true,
+          coordinate: {
+            x: 10,
+            y: 139.51593144373072,
+          },
+          dataKey: "value",
+          index: "node-0",
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(3);
+
+      fireEvent.mouseLeave(tooltipTriggerElement);
+      flush();
+
+      expectLastCalledWith(tooltipStateSpy, {
+        click: {
+          active: true,
+          coordinate: {
+            x: 10,
+            y: 139.51593144373072,
+          },
+          dataKey: "value",
+          index: "node-0",
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+        hover: {
+          active: false,
+          index: "node-0",
+          dataKey: "value",
+          coordinate: {
+            x: 10,
+            y: 139.51593144373072,
+          },
+          graphicalItemId: expect.stringMatching(/^recharts-sankey-.+/),
+        },
+      });
+      expect(tooltipStateSpy).toHaveBeenCalledTimes(4);
+    });
+  });
+
   describe("layout of large, heavily branching graphs", () => {
     const computeOptions = {
       width: 1000,
@@ -964,6 +1222,433 @@ describe("<Sankey />", () => {
 
       expect(container.querySelectorAll(".recharts-sankey-node")).toHaveLength(nodes.length);
       expect(container.querySelectorAll(".recharts-sankey-link")).toHaveLength(links.length);
+    });
+  });
+
+  describe("layout of graphs with links to missing nodes", () => {
+    const computeOptions = {
+      width: 1000,
+      height: 500,
+      iterations: 0,
+      nodeWidth: 10,
+      nodePadding: 10,
+      sort: true,
+      verticalAlign: "justify",
+      align: "justify",
+    } as const;
+
+    /**
+     * Node `a` is the only real root. If the link from the missing node 99 were kept on `a`'s side,
+     * `a` would have a source, no node would be a root and every node would stay at depth 0.
+     */
+    it("ignores a link whose source is not a node", () => {
+      const data = {
+        nodes: [{ name: "a" }, { name: "b" }],
+        links: [
+          { source: 99, target: 0, value: 5 },
+          { source: 0, target: 1, value: 10 },
+        ],
+      };
+
+      const { nodes } = computeData({ data, ...computeOptions });
+
+      expect(nodes.map((node) => node.depth)).toEqual([0, 1]);
+      expect(nodes.map((node) => node.sourceLinks)).toEqual([[], [1]]);
+      expect(nodes.map((node) => node.targetLinks)).toEqual([[1], []]);
+      expect(nodes[0]?.x).toBeLessThan(nodes[1]?.x ?? 0);
+    });
+
+    it("ignores a link whose target is not a node", () => {
+      const data = {
+        nodes: [{ name: "a" }, { name: "b" }],
+        links: [
+          { source: 0, target: 1, value: 10 },
+          { source: 1, target: -1, value: 5 },
+        ],
+      };
+
+      const { nodes } = computeData({ data, ...computeOptions });
+
+      expect(nodes.map((node) => node.depth)).toEqual([0, 1]);
+      expect(nodes.map((node) => node.sourceNodes)).toEqual([[], [0]]);
+      expect(nodes.map((node) => node.targetNodes)).toEqual([[1], []]);
+    });
+  });
+
+  describe("layout of graphs that contain a cycle", () => {
+    const computeOptions = {
+      width: 1000,
+      height: 500,
+      iterations: 32,
+      nodeWidth: 10,
+      nodePadding: 10,
+      sort: true,
+      verticalAlign: "justify",
+      align: "justify",
+    } as const;
+
+    const nodes = [{ name: "a" }, { name: "b" }, { name: "c" }];
+
+    /**
+     * A link that points back to a node already on the path is ordinary flow data: a category that
+     * returns to an earlier stage, or to itself. Depth is the longest path to a node, so it grows on
+     * every trip around a cycle and the recursion has no fixed point.
+     */
+    it("computes the layout for a back edge instead of exhausting the call stack", () => {
+      const data = {
+        nodes,
+        links: [
+          { source: 0, target: 1, value: 10 },
+          { source: 1, target: 2, value: 10 },
+          { source: 2, target: 1, value: 5 },
+        ],
+      };
+
+      expect(() => computeData({ data, ...computeOptions })).not.toThrow();
+      expect(computeData({ data, ...computeOptions }).nodes).toHaveLength(nodes.length);
+    });
+
+    it("computes the layout for a self referencing node", () => {
+      const data = {
+        nodes,
+        links: [
+          { source: 0, target: 1, value: 10 },
+          { source: 1, target: 1, value: 5 },
+        ],
+      };
+
+      expect(() => computeData({ data, ...computeOptions })).not.toThrow();
+      expect(computeData({ data, ...computeOptions }).nodes).toHaveLength(nodes.length);
+    });
+
+    it("renders a graph with a back edge", () => {
+      const links = [
+        { source: 0, target: 1, value: 10 },
+        { source: 1, target: 2, value: 10 },
+        { source: 2, target: 1, value: 5 },
+      ];
+
+      const { container } = render(() => (
+        <Sankey width={1000} height={500} data={{ nodes, links }} />
+      ));
+      flush();
+
+      expect(container.querySelectorAll(".recharts-sankey-node")).toHaveLength(nodes.length);
+      expect(container.querySelectorAll(".recharts-sankey-link")).toHaveLength(links.length);
+    });
+
+    /**
+     * `onPath` is cleared as the recursion unwinds, so a node that is no longer an ancestor can be
+     * entered again by a longer route. Node `d` is reached first at depth 2 through `b`, then at
+     * depth 3 through `c` and `e`, and depth is the longest path, so 3 wins. A guard that tracked
+     * every node already seen instead of the current path would keep the first answer.
+     */
+    it("uses the longer acyclic path when a target is revisited", () => {
+      const data = {
+        nodes: [{ name: "a" }, { name: "b" }, { name: "c" }, { name: "d" }, { name: "e" }],
+        links: [
+          { source: 0, target: 1, value: 10 },
+          { source: 1, target: 3, value: 10 },
+          { source: 0, target: 2, value: 10 },
+          { source: 2, target: 4, value: 10 },
+          { source: 4, target: 3, value: 10 },
+        ],
+      };
+
+      expect(computeData({ data, ...computeOptions }).nodes.map((node) => node.depth)).toEqual([
+        0, 1, 1, 3, 2,
+      ]);
+    });
+
+    it("gives an acyclic graph the same depths as before", () => {
+      const data = {
+        nodes,
+        links: [
+          { source: 0, target: 1, value: 10 },
+          { source: 1, target: 2, value: 10 },
+        ],
+      };
+
+      expect(computeData({ data, ...computeOptions }).nodes.map((node) => node.depth)).toEqual([
+        0, 1, 2,
+      ]);
+    });
+  });
+
+  describe("node labels", () => {
+    const labelData = {
+      nodes: [{ name: "a" }, { name: "b" }, { name: "c" }],
+      links: [
+        { source: 0, target: 1, value: 10 },
+        { source: 1, target: 2, value: 10 },
+      ],
+    };
+
+    it("renders no labels by default", () => {
+      const { container } = render(() => <Sankey width={500} height={300} data={labelData} />);
+      flush();
+
+      expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+    });
+
+    it("renders one label per node with label=true, showing the node name", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData} label />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(3);
+      expect(Array.from(labels).map((label) => label.textContent)).toEqual(["a", "b", "c"]);
+    });
+
+    it("renders no labels with label=false", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData} label={false} />
+      ));
+      flush();
+
+      expect(container.querySelectorAll(".recharts-label")).toHaveLength(0);
+    });
+
+    it("passes the label object as props of the implicit LabelList", () => {
+      const { container } = render(() => (
+        <Sankey
+          width={500}
+          height={300}
+          data={labelData}
+          label={{ position: "right", fill: "red" }}
+        />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(3);
+      for (const label of labels) {
+        expect(label).toHaveAttribute("fill", "red");
+      }
+    });
+
+    it("uses a label function as the content of the implicit LabelList", () => {
+      const { container } = render(() => (
+        <Sankey
+          width={500}
+          height={300}
+          data={labelData}
+          label={(props) => <text class="custom-sankey-label">{String(props.value)}</text>}
+        />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".custom-sankey-label");
+      expect(labels).toHaveLength(3);
+      expect(Array.from(labels).map((label) => label.textContent)).toEqual(["a", "b", "c"]);
+    });
+
+    it("renders LabelList as a child of Sankey", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData}>
+          <LabelList class="sankey-node-label" />
+        </Sankey>
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".sankey-node-label");
+      expect(labels).toHaveLength(3);
+      expect(Array.from(labels).map((label) => label.textContent)).toEqual(["a", "b", "c"]);
+    });
+
+    it("reads the label value with nameKey, the same accessor as the tooltip", () => {
+      const data = {
+        nodes: [
+          { name: "a", id: "first" },
+          { name: "b", id: "second" },
+          { name: "c", id: "third" },
+        ],
+        links: [
+          { source: 0, target: 1, value: 10 },
+          { source: 1, target: 2, value: 10 },
+        ],
+      };
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={data} nameKey="id" label={{ position: "inside" }} />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(3);
+      expect(Array.from(labels).map((label) => label.textContent)).toEqual([
+        "first",
+        "second",
+        "third",
+      ]);
+    });
+
+    it("positions each label at its node rectangle", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData} label />
+      ));
+      flush();
+
+      const nodes = container.querySelectorAll(".recharts-sankey-node");
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(nodes).toHaveLength(3);
+      expect(labels).toHaveLength(3);
+      /*
+       * The default label position is the center of the view box, so each label
+       * sits at the center of its own node rectangle.
+       */
+      for (let i = 0; i < 3; i++) {
+        const expectedCenterX: number =
+          readSvgNumber(at(nodes, i), "x") + readSvgNumber(at(nodes, i), "width") / 2;
+        const expectedCenterY: number =
+          readSvgNumber(at(nodes, i), "y") + readSvgNumber(at(nodes, i), "height") / 2;
+        /*
+         * The default position is the center of the view box, and the label renders
+         * that resolved point directly onto its text element.
+         */
+        expect(readSvgNumber(at(labels, i), "x")).toBeCloseTo(expectedCenterX);
+        expect(readSvgNumber(at(labels, i), "y")).toBeCloseTo(expectedCenterY);
+      }
+    });
+
+    it("inherits the node fill in the label when the label sets no fill", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData} node={{ fill: "blue" }} label />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(3);
+      for (const label of labels) {
+        expect(label).toHaveAttribute("fill", "blue");
+      }
+    });
+
+    it("prefers the explicit label fill over the node fill", () => {
+      const { container } = render(() => (
+        <Sankey
+          width={500}
+          height={300}
+          data={labelData}
+          node={{ fill: "blue" }}
+          label={{ fill: "green" }}
+        />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(3);
+      for (const label of labels) {
+        expect(label).toHaveAttribute("fill", "green");
+      }
+    });
+
+    it("inherits the fill the node is drawn with, when the node sets no fill of its own", () => {
+      /*
+       * A node without a fill of its own is drawn with the default fill, and the label has to be drawn
+       * with the same color, otherwise it does not read on the node.
+       */
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData} label />
+      ));
+      flush();
+
+      const nodes = container.querySelectorAll(".recharts-sankey-node");
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(nodes).toHaveLength(3);
+      expect(labels).toHaveLength(3);
+      for (let i = 0; i < 3; i++) {
+        const nodeFill = at(nodes, i).getAttribute("fill");
+        expect(nodeFill).not.toBeNull();
+        expect(labels[i]).toHaveAttribute("fill", nodeFill);
+      }
+    });
+
+    it("inherits the fill from the style of the node, because the style wins over the fill attribute", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData} node={{ style: { fill: "red" } }} label />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(3);
+      for (const label of labels) {
+        expect(label).toHaveAttribute("fill", "red");
+      }
+    });
+
+    it("does not let the labels intercept the pointer events of the node underneath", () => {
+      /*
+       * A node label sits on the node rectangle, and the labels are drawn in a layer on top of the
+       * nodes. Without this the label would swallow the hover and the click of the node it belongs to.
+       */
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData} label />
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".recharts-label");
+      expect(labels).toHaveLength(3);
+      for (const label of labels) {
+        expect(label).toHaveAttribute("pointer-events", "none");
+      }
+    });
+
+    it("does not let the labels of a LabelList child intercept the pointer events of the node underneath", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData}>
+          <LabelList class="sankey-node-label" />
+        </Sankey>
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".sankey-node-label");
+      expect(labels).toHaveLength(3);
+      for (const label of labels) {
+        expect(label).toHaveAttribute("pointer-events", "none");
+      }
+    });
+
+    it("keeps an explicit pointer events of a LabelList child", () => {
+      const { container } = render(() => (
+        <Sankey width={500} height={300} data={labelData}>
+          <LabelList class="sankey-node-label" pointerEvents="auto" />
+        </Sankey>
+      ));
+      flush();
+
+      const labels = container.querySelectorAll(".sankey-node-label");
+      expect(labels).toHaveLength(3);
+      for (const label of labels) {
+        expect(label).toHaveAttribute("pointer-events", "auto");
+      }
+    });
+
+    it("passes the pointer events of the label to a custom label content", () => {
+      /*
+       * A custom content decides for itself what it renders, so it has to be told that the label must
+       * not intercept the pointer events of the node underneath.
+       */
+      const contents: Array<{ pointerEvents?: string | number }> = [];
+      render(() => (
+        <Sankey
+          width={500}
+          height={300}
+          data={labelData}
+          label={(props) => {
+            contents.push(props);
+            return <text class="custom-sankey-label">{String(props.value)}</text>;
+          }}
+        />
+      ));
+
+      flush();
+
+      expect(contents).toHaveLength(3);
+      for (const content of contents) {
+        expect(content.pointerEvents).toBe("none");
+      }
     });
   });
 });

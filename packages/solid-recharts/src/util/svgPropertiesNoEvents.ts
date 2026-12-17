@@ -497,6 +497,18 @@ export function svgPropertiesNoEventsKeepCase(
   return result;
 }
 
+/**
+ * Picks the SVG properties off component props, with camelCase keys.
+ * Reads only those: copying the props first would read `children`, and create them again.
+ */
+export function pickSvgPropertiesKeepCase(props: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.keys(props)
+      .filter((key) => isSvgElementPropKey(key) || isDataAttribute(key))
+      .map((key): [string, unknown] => [key, Reflect.get(props, key)]),
+  );
+}
+
 /** Keep-case twin of {@link svgPropertiesNoEventsFromUnknown}. */
 export function svgPropertiesNoEventsFromUnknownKeepCase(
   input: unknown,

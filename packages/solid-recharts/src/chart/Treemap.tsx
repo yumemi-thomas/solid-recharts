@@ -1,31 +1,28 @@
-// Ported from recharts 3.8.1 src/chart/Treemap.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/chart/Treemap.tsx.
 //
-// A hierarchical chart: the squarified-treemap layout (computeNode rolls values up
-// the tree, squarify packs each node's children into aspect-ratio-optimal rows of
-// rectangles) rendered as nested <Rectangle>s. Self-contained — owns its store.
+// A hierarchical chart: the squarified-treemap layout (computeNode rolls values up the tree, squarify packs
+// each node's children into aspect-ratio-optimal rows) rendered as nested tiles.
 //
-// Solid deviations: `resolveDefaultProps`→`merge`; `useAppDispatch`→`useAppStore`;
-// `RegisterGraphicalItemId`→`useUniqueId`; the recharts `AreaArray = Array & {area}`
-// static-property hack → a plain `{ items, area }` row object; recursive
-// `renderNode` → a recursive <TreemapNodeView> component (props-only reads, so no
-// STRICT_READ); `es-toolkit get` → a tooltip-index path getter.
-// Custom `content` (FUNCTION form: `(node) => JSX`) IS wired — replaces the default
-// rect+label per node. type="nest" drill-down IS wired (currentRoot/nestIndex modelled
-// as a signal-backed drill stack; breadcrumb strip + drill arrow). Node enter animation
-// IS wired: each node slides in from the left via CSSTransitionAnimate (transform), with
-// the animated style on the recreated depth layer and a stable pre-created `body` so the
-// rect's handlers/refs survive the per-frame re-renders. ResponsiveContainer sizing
-// works via the wrapper context (the reference itself hardcodes responsive={false}
-// on its wrapper). DEFERRED: the element form of `content` & `nestIndexContent`,
-// per-node name-fit text sizing nuances.
-import { createMemo, createSignal, For, merge, Show } from "solid-js";
+// Solid deviations: `RegisterGraphicalItemId` -> `useUniqueId`; the `Array & { area }` row -> `{ items, area }`;
+// the drill-down state is derived from the data, so it resets when the data or the layout props change;
+// the element forms of `content`, `label` and `nestIndexContent` are not supported (no cloneElement);
+// in the nest mode, recharts calls `onClick` twice for one click (its handleClick and its tile both do), here it is called once.
+import { type Accessor, createMemo, createSignal, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Surface } from "../container/Surface";
 import { Layer } from "../container/Layer";
-import { Rectangle } from "../shape/Rectangle";
+import { Rectangle, type RectangleProps } from "../shape/Rectangle";
 import { Polygon } from "../shape/Polygon";
-import { CSSTransitionAnimate } from "../animation/CSSTransitionAnimate";
+import { CSSTransitionAnimate, extractCssEasing } from "../animation/CSSTransitionAnimate";
 import type { EasingInput } from "../animation/easing";
+import {
+  type CartesianLabelListEntry,
+  CartesianLabelListContextProvider,
+  type ImplicitLabelListType,
+  LabelList,
+  LabelListFromLabelProp,
+} from "../component/LabelList";
+import { AllZIndexPortals } from "../zIndex/ZIndexPortal";
 import { RechartsWrapper } from "./RechartsWrapper";
 import { RechartsStoreProvider } from "../state/RechartsStoreProvider";
 import { ReportChartMargin, useChartHeight, useChartWidth } from "../context/chartLayoutContext";
@@ -34,7 +31,14 @@ import { SetTooltipEntrySettings } from "../state/SetTooltipEntrySettings";
 import { useAppStore } from "../state/hooks";
 import { useUniqueId } from "../util/useUniqueId";
 import { getValueByDataKey } from "../util/ChartUtils";
-import { isNan } from "../util/DataUtils";
+import { getStringSize } from "../util/DOMUtils";
+import { isNan, noop } from "../util/DataUtils";
+import { isPositiveNumber } from "../util/isWellBehavedNumber";
+import { type RequiresDefaultProps, resolveDefaultProps } from "../util/resolveDefaultProps";
+import {
+  pickSvgPropertiesKeepCase,
+  svgPropertiesNoEventsKeepCase,
+} from "../util/svgPropertiesNoEvents";
 import { COLOR_PANEL, DATA_ITEM_INDEX_ATTRIBUTE_NAME } from "../util/Constants";
 import type { ChartOptions } from "../state/optionsSlice";
 import type {
@@ -51,6 +55,18 @@ import type {
   MousePointer,
   Percent,
 } from "../util/types";
+import type { GraphicalItemStyle, TextStyles } from "../theme/RechartsTheme";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
+import { hasOwnColors } from "../theme/dataEntryStyles";
+import { getEffectivePageBackground } from "../theme/pageBackground";
+import {
+  type DataLabelColors,
+  DataLabelColorsContextProvider,
+  type DataLabelThemeResolver,
+  DataLabelThemeContextProvider,
+} from "../theme/labelTheme";
+import type { RechartsFill } from "../fill/RechartsFill";
+import { readEntryFill, splitFill } from "../fill/fillDefinitions";
 
 const NODE_VALUE_KEY = "value";
 const NEST_INDEX_HEIGHT = 30;
@@ -76,6 +92,8 @@ export interface TreemapNode {
   height: number;
   name: string;
   tooltipIndex: TooltipIndex;
+  /** The parent of the node. Event handlers, `content` and the breadcrumb receive it. */
+  root?: TreemapNode;
   [k: string]: unknown;
 }
 
@@ -88,6 +106,7 @@ interface RectanglePosition {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v != null;
 const isArr = (v: unknown): v is ReadonlyArray<unknown> => Array.isArray(v);
+
 const toNum = (v: unknown): number => (typeof v === "number" ? v : 0);
 
 const isTreemapNode = (value: unknown): value is TreemapNode =>
@@ -399,49 +418,159 @@ const squarify = (
 };
 
 /**
- * recharts parity name for the Treemap `content` prop. The port supports the
- * function form only (the upstream element form is a React cloneElement pattern).
+ * Draws one tile. The port supports the function form only.
+ * @public
  */
 export type TreemapContentType = (node: TreemapNode) => JSX.Element;
 
 export interface TreemapProps extends EventThrottlingProps {
-  class?: string;
-  /** Top-level nodes; wrapped as the children of an implicit root that fills the chart. */
-  data?: ReadonlyArray<TreemapDataType>;
-  width?: number | Percent;
-  height?: number | Percent;
-  responsive?: boolean;
-  dataKey?: DataKey<unknown>;
-  nameKey?: DataKey<unknown>;
-  aspectRatio?: number;
-  nodeInset?: number;
-  nodeGap?: number;
-  isAnimationActive?: boolean | "auto";
-  isUpdateAnimationActive?: boolean | "auto";
-  animationBegin?: number;
-  animationDuration?: number;
-  animationEasing?: EasingInput;
-  fill?: string;
-  stroke?: string;
-  colorPanel?: ReadonlyArray<string>;
   /**
-   * 'flat' (default) renders the whole tree. 'nest' renders an interactive nested
-   * treemap: clicking a parent drills in, and a breadcrumb strip navigates back up.
+   * The width of chart container.
+   * Can be a number or a percent string like "100%".
+   */
+  width?: number | Percent;
+  /**
+   * The height of chart container.
+   * Can be a number or a percent string like "100%".
+   */
+  height?: number | Percent;
+  /** Whether the chart measures its container. */
+  responsive?: boolean;
+  /**
+   * The source data. Each element should be an object.
+   * The properties of each object represent the values of different data dimensions.
+   *
+   * Use the `dataKey` prop to specify which properties to use.
+   *
+   * If the `children` property is present on an element, it will be treated as a nested treemap.
+   */
+  data?: ReadonlyArray<TreemapDataType>;
+  /**
+   * @deprecated unused prop, doesn't do anything
+   */
+  animationId?: number;
+  style?: JSX.CSSProperties;
+  /**
+   * The treemap will try to keep every single rectangle's aspect ratio near the aspectRatio given.
+   * @default 1.618033988749895
+   */
+  aspectRatio?: number;
+  /**
+   * The inset between a parent node and its child nodes.
+   *
+   * Insets a parent node's available area before laying out its children.
+   * This creates space between a parent boundary and its child nodes.
+   * @default 0
+   * @since 3.9
+   */
+  nodeInset?: number;
+  /**
+   * The gap between the nodes.
+   *
+   * Adds spacing between sibling nodes at the same depth level.
+   * This does not inset children from their parent boundary.
+   * @default 0
+   * @since 3.9
+   */
+  nodeGap?: number;
+  /**
+   * If set to a function, the function will be called to render the content of every tile.
+   * Return an SVG element, such as `<text>` or `<g>`.
+   */
+  content?: TreemapContentType;
+  /**
+   * Renders one label for each tile, through the shared LabelList.
+   * Options:
+   * - `true` or undefined: renders the node names on the tiles where they fit;
+   * - `false`: no labels are rendered;
+   * - object: the props of LabelList component;
+   * - function: a render function of custom label.
+   *
+   * `<LabelList>` children render in addition to these labels. Set `label={false}` to show only the children.
+   * The node names are not drawn when `content` renders the tiles.
+   */
+  label?: ImplicitLabelListType;
+  /**
+   * The fill of the tiles: a color, or a {@link RechartsFill} object with an SVG definition,
+   * such as a pattern or a gradient. A node in the data can set its own `fill` the same way.
+   * If the fill object has no `color`, the definition gets the color the tile would have without it.
+   *
+   * @example <Treemap fill={{ definition: pattern(patterns.diagonal) }} />
+   */
+  fill?: string | RechartsFill;
+  stroke?: string;
+  class?: string;
+  /**
+   * Name represents each sector in the tooltip.
+   * This allows you to extract the name from the data:
+   *
+   * - `string`: the name of the field in the data object;
+   * - `number`: the index of the field in the data;
+   * - `function`: a function that receives the data object and returns the name.
+   *
+   * @defaultValue 'name'
+   */
+  nameKey?: DataKey<unknown>;
+  /**
+   * Decides how to extract the value of this Treemap from the data:
+   * - `string`: the name of the field in the data object;
+   * - `number`: the index of the field in the data;
+   * - `function`: a function that receives the data object and returns the value of this Treemap.
+   *
+   * @defaultValue 'value'
+   */
+  dataKey?: DataKey<unknown>;
+  children?: JSX.Element;
+  /**
+   * The type of treemap to render.
+   *
+   * - 'flat': Renders the entire treemap at once, with all leaf nodes visible.
+   * - 'nest': Renders an interactive, nested treemap. Clicking on a parent node will "zoom in" to show its children,
+   *   and a breadcrumb navigation will be displayed to allow navigating back up the hierarchy.
+   *
+   * @default 'flat'
    */
   type?: "flat" | "nest";
-  /** Custom breadcrumb-cell renderer for nest mode (function form). */
+  colorPanel?: ReadonlyArray<string>;
+  /** Custom breadcrumb content for the nest mode (function form). */
   nestIndexContent?: (item: TreemapNode, i: number) => JSX.Element;
-  /** Custom node renderer (function form). When set, replaces the default rect+label. */
-  content?: TreemapContentType;
+  /**
+   * The customized event handler of animation start
+   */
+  onAnimationStart?: () => void;
+  /**
+   * The customized event handler of animation end
+   */
+  onAnimationEnd?: () => void;
   onMouseEnter?: (node: TreemapNode, e: MousePointer) => void;
   onMouseLeave?: (node: TreemapNode, e: MousePointer) => void;
   onClick?: (node: TreemapNode) => void;
-  children?: JSX.Element;
+  /**
+   * If set false, animation of treemap will be disabled.
+   * If set "auto", the animation will be disabled in SSR and will respect the user's prefers-reduced-motion system preference for accessibility.
+   * @default 'auto'
+   */
+  isAnimationActive?: boolean | "auto";
+  isUpdateAnimationActive?: boolean | "auto";
+  /**
+   * Specifies when the animation should begin, the unit of this option is ms.
+   * @default 0
+   */
+  animationBegin?: number;
+  /**
+   * Specifies the duration of animation, the unit of this option is ms.
+   * @default 1500
+   */
+  animationDuration?: number;
+  /**
+   * The type of easing function.
+   * @default 'linear'
+   */
+  animationEasing?: EasingInput;
   id?: string;
 }
 
 export const treemapDefaultProps = {
-  data: [],
   dataKey: "value",
   nameKey: "name",
   aspectRatio: 0.5 * (1 + Math.sqrt(5)),
@@ -456,6 +585,8 @@ export const treemapDefaultProps = {
   animationEasing: "linear",
 } as const satisfies Partial<TreemapProps>;
 
+type ResolvedTreemapProps = RequiresDefaultProps<TreemapProps, typeof treemapDefaultProps>;
+
 const treemapOptions: ChartOptions = {
   chartName: "Treemap",
   defaultTooltipEventType: "item",
@@ -466,211 +597,727 @@ const treemapOptions: ChartOptions = {
 
 const zeroMargin: Margin = { top: 0, right: 0, bottom: 0, left: 0 };
 
-// Depth-first flatten so all nodes render in a single <For> (whose callback reads
-// the For-item, not a reactive prop — avoids the STRICT_READ a recursive component
-// hits). Children come after their parent → they paint on top, as recharts intends.
-const flattenNodes = (node: TreemapNode | null): TreemapNode[] => {
-  if (node == null) {
-    return [];
-  }
-  const out: TreemapNode[] = [node];
-  if (node.children) {
-    for (const child of node.children) {
-      out.push(...flattenNodes(child));
-    }
-  }
-  return out;
+type GraphicalItems = ReadonlyArray<GraphicalItemStyle> | undefined;
+
+type TileStyles = {
+  fill: string | undefined;
+  stroke: string | undefined;
 };
 
-const TreemapImpl = (props: TreemapProps & { id: string }): JSX.Element => {
+/**
+ * Nested tiles are painted clear so the colored depth-1 branch shows through.
+ * Tooltip text cannot use this value: it would be invisible.
+ */
+const TRANSPARENT_NESTED_TILE_FILL = "rgba(255,255,255,0)";
+
+/**
+ * Resolves the default styles of a single tile.
+ * Explicit props and styles defined in data are applied later, on top of these.
+ */
+function getTileStyles({
+  depth,
+  index,
+  nodeHasOwnColors,
+  branchIndex,
+  colorPanel,
+  graphicalItems,
+  pageBackground,
+}: {
+  depth: number;
+  index: number;
+  /** True if the data node or the Treemap props define their own colors. Such nodes ignore the theme colors. */
+  nodeHasOwnColors: boolean;
+  /** Index of the top-level tile that this node belongs to. Undefined for the root node. */
+  branchIndex: number | undefined;
+  colorPanel: ReadonlyArray<string> | undefined;
+  /** Undefined when there is no theme at all, which is when the legacy styles apply. */
+  graphicalItems: GraphicalItems;
+  /** The color behind the chart, used for the tile outlines. */
+  pageBackground: string | undefined;
+}): TileStyles {
+  const colors = colorPanel || COLOR_PANEL;
+  const legacyFill = depth < 2 ? colors[index % colors.length] : TRANSPARENT_NESTED_TILE_FILL;
+  if (graphicalItems == null) {
+    return { fill: legacyFill, stroke: "#fff" };
+  }
+  const fillFromColorPanel = colorPanel == null ? undefined : legacyFill;
+  if (nodeHasOwnColors) {
+    /*
+     * A node that brings its own colors in data, or in the Treemap props, ignores the theme colors,
+     * so that its colors are not mixed with the theme colors. The theme only gives tiles their colors.
+     */
+    return { fill: fillFromColorPanel, stroke: undefined };
+  }
+  if (branchIndex == null) {
+    /*
+     * The root node spans the whole chart, below all the other tiles.
+     * Leaving it unpainted lets nodeGap and nodeInset show the chart background.
+     */
+    return { fill: fillFromColorPanel ?? "none", stroke: "none" };
+  }
+  /*
+   * Top-level siblings get different colors, and nested tiles inherit the color of their branch.
+   * Tiles of the same color are then told apart by their outline.
+   * The outline has the color of the background, so that the tiles appear separated by gaps,
+   * and every tile edge has the same contrast as the tile fill against the background.
+   */
+  const branchStyle = graphicalItems[branchIndex % graphicalItems.length];
+  return {
+    fill: fillFromColorPanel ?? splitFill(branchStyle?.fill).color,
+    stroke: pageBackground ?? branchStyle?.stroke,
+  };
+}
+
+/**
+ * One label-list entry per tile: the tile rectangle is the viewBox and the node name is the value.
+ */
+interface TreemapLabelListEntry extends CartesianLabelListEntry {
+  payload: TreemapNode;
+  /**
+   * Index of the top-level tile that this node belongs to. The theme label style is picked by this index,
+   * the same way as the tile color.
+   */
+  branchIndex: number;
+  /**
+   * True if the node or the Treemap props define their own colors, which turns off the theme.
+   */
+  ignoresTheme: boolean;
+  tileStroke: string | undefined;
+  /**
+   * Ties the label to its tile in the DOM, the same way as the tile rectangle.
+   */
+  "data-recharts-item-index": TooltipIndex;
+}
+
+/**
+ * Provides the label entries and the label theme of the tiles, the same way as Pie, Funnel and Sankey do.
+ */
+function TreemapLabelListProvider(props: {
+  entries: ReadonlyArray<TreemapLabelListEntry>;
+  graphicalItems: GraphicalItems;
+  children: JSX.Element;
+}): JSX.Element {
+  const resolveLabelTheme: DataLabelThemeResolver = (index) => {
+    const entry = props.entries[index];
+    const { graphicalItems } = props;
+    if (
+      entry == null ||
+      entry.ignoresTheme ||
+      graphicalItems == null ||
+      graphicalItems.length === 0
+    ) {
+      return undefined;
+    }
+    return graphicalItems[entry.branchIndex % graphicalItems.length]?.label;
+  };
+  const colors: DataLabelColors = {
+    hasFilledShapes: true,
+    getShapeColors: (index) => ({
+      fill: props.entries[index]?.fill,
+      stroke: props.entries[index]?.tileStroke,
+    }),
+  };
+  const entries = (): ReadonlyArray<TreemapLabelListEntry> => props.entries;
+
+  return (
+    <DataLabelThemeContextProvider value={resolveLabelTheme}>
+      <DataLabelColorsContextProvider value={colors}>
+        <CartesianLabelListContextProvider value={entries}>
+          {props.children}
+        </CartesianLabelListContextProvider>
+      </DataLabelColorsContextProvider>
+    </DataLabelThemeContextProvider>
+  );
+}
+
+/**
+ * The node name fits in the tile, with the same rule the previous built-in label used.
+ */
+function isDefaultLabelVisible(entry: TreemapLabelListEntry): boolean {
+  const { width, height, name } = entry.payload;
+  if (width <= 20 || height <= 20) {
+    return false;
+  }
+  const size = getStringSize(name);
+  return size.width < width && size.height < height;
+}
+
+/**
+ * The default node name of one tile.
+ * It renders inline (zIndex 0) in the layer of its tile, so it keeps the paint order, the animation and the events of the tile.
+ * It does not take pointer events, so hover, click and touch reach the tile underneath.
+ */
+function TreemapDefaultLabel(props: {
+  entry: TreemapLabelListEntry;
+  graphicalItems: GraphicalItems;
+  typography: TextStyles | undefined;
+}): JSX.Element {
+  const entries = createMemo(() => [props.entry]);
+  const fill = (): string | undefined => {
+    if (props.graphicalItems != null && props.graphicalItems.length > 0) {
+      return undefined;
+    }
+    const color = props.typography?.fill ?? props.typography?.color ?? "#000";
+    return typeof color === "string" ? color : undefined;
+  };
+  return (
+    <TreemapLabelListProvider entries={entries()} graphicalItems={props.graphicalItems}>
+      <LabelList
+        zIndex={0}
+        position="insideLeft"
+        offset={8}
+        fontSize={props.typography?.["font-size"] ?? 14}
+        fill={fill()}
+        pointerEvents="none"
+      />
+    </TreemapLabelListProvider>
+  );
+}
+
+type TreemapTooltipNode = {
+  depth: number;
+  index: number;
+  tooltipIndex: TooltipIndex;
+  [key: string]: unknown;
+};
+
+type TreemapTooltipColorSource = {
+  /**
+   * Explicit `<Treemap fill>`. This is not the theme fallback: a theme color is chosen per node.
+   */
+  fill: string | undefined;
+  stroke: string | undefined;
+  colorPanel: ReadonlyArray<string> | undefined;
+  graphicalItems: GraphicalItems;
+};
+
+function isTreemapTooltipNode(value: unknown): value is TreemapTooltipNode {
+  return (
+    isObj(value) &&
+    typeof value.depth === "number" &&
+    typeof value.index === "number" &&
+    (typeof value.tooltipIndex === "string" || value.tooltipIndex === null)
+  );
+}
+
+/**
+ * Top-level tile index this node belongs to. Nested nodes inherit that branch, the same way the tiles do.
+ */
+function getBranchIndex(
+  tooltipIndex: TooltipIndex,
+  depth: number,
+  index: number,
+): number | undefined {
+  if (depth < 1) {
+    return undefined;
+  }
+  if (tooltipIndex == null || tooltipIndex === "") {
+    return depth === 1 ? index : undefined;
+  }
+  const rawIndex = /^children\[(\d+)\]/.exec(tooltipIndex)?.[1];
+  return rawIndex == null ? undefined : Number(rawIndex);
+}
+
+/**
+ * Fill of the painted depth-1 tile this node belongs to.
+ * A nested tile is drawn transparent over that ancestor, so this is the color the user sees.
+ * An explicit color panel wins. With no color panel, the theme's branch fill does,
+ * and the built-in panel covers a chart that has neither.
+ */
+function getVisibleBranchFill(
+  branchIndex: number,
+  source: TreemapTooltipColorSource,
+): string | undefined {
+  const { graphicalItems } = source;
+  if (source.colorPanel == null && graphicalItems != null && graphicalItems.length > 0) {
+    const themeFill = splitFill(graphicalItems[branchIndex % graphicalItems.length]?.fill).color;
+    if (themeFill != null) {
+      return themeFill;
+    }
+  }
+  const colors = source.colorPanel || COLOR_PANEL;
+  return colors.length === 0 ? undefined : colors[branchIndex % colors.length];
+}
+
+/**
+ * The fill the default rectangle is painted with.
+ * A data `fill` wins, then the Treemap `fill`, then the color panel or the theme.
+ * A nested tile's own fill is transparent, so the tooltip uses the visible ancestor color instead.
+ */
+function getRenderedTreemapFill(
+  node: TreemapTooltipNode,
+  source: TreemapTooltipColorSource,
+): string | undefined {
+  const explicitFill = readEntryFill(node).color ?? source.fill;
+  if (explicitFill != null) {
+    return explicitFill;
+  }
+  const branchIndex = getBranchIndex(node.tooltipIndex, node.depth, node.index);
+  const renderedFill = getTileStyles({
+    depth: node.depth,
+    index: node.index,
+    nodeHasOwnColors: hasOwnColors(node) || hasOwnColors(source),
+    branchIndex,
+    colorPanel: source.colorPanel,
+    graphicalItems: source.graphicalItems,
+    pageBackground: undefined,
+  }).fill;
+  if (renderedFill === TRANSPARENT_NESTED_TILE_FILL && branchIndex != null) {
+    const visibleFill = getVisibleBranchFill(branchIndex, source);
+    return visibleFill === TRANSPARENT_NESTED_TILE_FILL ? undefined : visibleFill;
+  }
+  return renderedFill;
+}
+
+/**
+ * Tooltip swatch for the active node.
+ * When no fill was resolved (a stroke-only node under a theme, which renders with the SVG default),
+ * it falls back to the datum `color` / `fill` / `stroke`.
+ */
+function getTreemapTooltipColor(
+  entry: unknown,
+  source: TreemapTooltipColorSource,
+): string | undefined {
+  if (!isTreemapTooltipNode(entry)) {
+    return undefined;
+  }
+  return (
+    getRenderedTreemapFill(entry, source) ??
+    [entry.color, entry.fill, entry.stroke].find((color) => typeof color === "string")
+  );
+}
+
+/**
+ * Everything the tiles share. Every function tracks what it reads.
+ */
+type TreemapContext = {
+  getId: () => string;
+  getProps: () => ResolvedTreemapProps;
+  /** SVG props of the chart that every tile inherits. */
+  chartAttributes: Accessor<Record<string, unknown>>;
+  hasOwnColors: Accessor<boolean>;
+  graphicalItems: Accessor<GraphicalItems>;
+  pageBackground: Accessor<string | undefined>;
+  typography: Accessor<TextStyles | undefined>;
+  defaultLabels: Accessor<ReadonlyMap<TooltipIndex, TreemapLabelListEntry>>;
+  onNestClick: (node: TreemapNode) => void;
+};
+
+type TileEvents = {
+  onMouseEnter: () => void;
+  onClick: () => void;
+};
+
+function TreemapTile(props: {
+  context: TreemapContext;
+  nodeProps: TreemapNode;
+  nodeHasOwnColors: boolean;
+  branchIndex: number | undefined;
+  events: TileEvents;
+}): JSX.Element {
+  const rectangleProps = createMemo<RectangleProps>(() => {
+    const { context, nodeProps, nodeHasOwnColors, branchIndex } = props;
+    const graphicalItems = context.graphicalItems();
+    const { fill, stroke } = getTileStyles({
+      depth: nodeProps.depth,
+      index: nodeProps.index,
+      nodeHasOwnColors,
+      branchIndex,
+      colorPanel: context.getProps().colorPanel,
+      graphicalItems,
+      pageBackground: context.pageBackground(),
+    });
+    /*
+     * A fill object from the node, from the Treemap, or from the theme branch paints through its definition,
+     * in the color the tile has without it.
+     */
+    const nodeFill = readEntryFill(nodeProps);
+    const branchDefinition =
+      !nodeHasOwnColors &&
+      branchIndex != null &&
+      graphicalItems != null &&
+      graphicalItems.length > 0
+        ? splitFill(graphicalItems[branchIndex % graphicalItems.length]?.fill).fillObject
+            ?.definition
+        : undefined;
+    const definition = nodeFill.fillObject?.definition ?? branchDefinition;
+    const className = nodeProps.class;
+    return {
+      fill,
+      stroke,
+      ...svgPropertiesNoEventsKeepCase(omit(nodeProps, "children", "id", "class")),
+      ...(typeof className === "string" ? { class: className } : undefined),
+      ...(definition == null ? undefined : { fill: { color: nodeFill.color ?? fill, definition } }),
+      [DATA_ITEM_INDEX_ATTRIBUTE_NAME]: nodeProps.tooltipIndex,
+    };
+  });
+  const hasArrow = (): boolean =>
+    props.nodeProps.width > 10 &&
+    props.nodeProps.height > 10 &&
+    props.nodeProps.children != null &&
+    props.context.getProps().type === "nest" &&
+    props.nodeProps.depth > 0;
+
+  return (
+    <g>
+      <Rectangle {...rectangleProps()} {...props.events} />
+      <Show when={hasArrow()}>
+        <TreemapNestArrow
+          x={props.nodeProps.x}
+          y={props.nodeProps.y}
+          height={props.nodeProps.height}
+        />
+      </Show>
+    </g>
+  );
+}
+
+/**
+ * The small arrow at the left edge of a parent tile in nest mode.
+ */
+function TreemapNestArrow(props: { x: number; y: number; height: number }): JSX.Element {
+  const points = createMemo<ReadonlyArray<Coordinate>>(() => [
+    { x: props.x + 2, y: props.y + props.height / 2 },
+    { x: props.x + 6, y: props.y + props.height / 2 + 3 },
+    { x: props.x + 2, y: props.y + props.height / 2 + 6 },
+  ]);
+  return <Polygon points={points()} />;
+}
+
+/**
+ * A node, and below it in the same layer, its children. The nest mode draws one level only.
+ */
+function TreemapNodeView(props: {
+  context: TreemapContext;
+  node: TreemapNode;
+  root: TreemapNode;
+  branchIndex: number | undefined;
+}): JSX.Element {
   const store = useAppStore();
-  const merged = merge(treemapDefaultProps, props);
+  const chartProps = (): ResolvedTreemapProps => props.context.getProps();
+  const nodeProps = createMemo<TreemapNode>(() => ({
+    ...props.context.chartAttributes(),
+    ...props.node,
+    root: props.root,
+  }));
+  const contentProps = createMemo<TreemapNode>(() => ({
+    ...nodeProps(),
+    isAnimationActive: chartProps().isAnimationActive,
+    isUpdateAnimationActive: !chartProps().isUpdateAnimationActive,
+  }));
+  const nodeHasOwnColors = (): boolean => hasOwnColors(props.node) || props.context.hasOwnColors();
+  const visibleChildren = createMemo(() =>
+    chartProps().type === "nest" && props.node.depth > 0 ? [] : (props.node.children ?? []),
+  );
+  const firesUserEvents = (): boolean =>
+    chartProps().type === "nest" || !props.node.children || props.node.children.length === 0;
+
+  const getActivePayload = () => ({
+    activeIndex: props.node.tooltipIndex,
+    activeDataKey: chartProps().dataKey,
+    activeCoordinate: getNodeCenter(props.node),
+    activeGraphicalItemId: props.context.getId(),
+  });
+  // Nothing on mouse leave: the tooltip hides when the pointer leaves the whole chart.
+  const tileEvents: TileEvents = {
+    onMouseEnter: () => {
+      store?.actions.tooltip.setActiveMouseOverItemIndex(getActivePayload());
+    },
+    onClick: () => {
+      store?.actions.tooltip.setActiveClickItemIndex(getActivePayload());
+    },
+  };
+  const onMouseEnter = (e: MousePointer): void => {
+    if (firesUserEvents()) {
+      chartProps().onMouseEnter?.(nodeProps(), e);
+    }
+  };
+  const onMouseLeave = (e: MousePointer): void => {
+    if (firesUserEvents()) {
+      chartProps().onMouseLeave?.(nodeProps(), e);
+    }
+  };
+  const onClick = (): void => {
+    const node = nodeProps();
+    const shouldFire = firesUserEvents();
+    if (chartProps().type === "nest" && node.depth > 0) {
+      props.context.onNestClick(node);
+    }
+    if (shouldFire) {
+      chartProps().onClick?.(node);
+    }
+  };
+
+  return (
+    <Layer class={`recharts-treemap-depth-${props.node.depth}`}>
+      <CSSTransitionAnimate
+        animationId={`treemap-${props.node.tooltipIndex}`}
+        from={`translate(${-props.node.x - props.node.width}px, 0px)`}
+        to="translate(0, 0)"
+        attributeName="transform"
+        begin={chartProps().animationBegin}
+        easing={extractCssEasing(chartProps().animationEasing)}
+        isActive={chartProps().isAnimationActive}
+        duration={chartProps().animationDuration}
+        onAnimationStart={chartProps().onAnimationStart}
+        onAnimationEnd={chartProps().onAnimationEnd}
+        renderStable={(style) => (
+          <Layer
+            onMouseEnter={onMouseEnter}
+            onMouseLeave={onMouseLeave}
+            onClick={onClick}
+            style={{ ...style(), "transform-origin": `${props.node.x}px ${props.node.y}px` }}
+          >
+            <Show
+              when={chartProps().content}
+              fallback={
+                <TreemapTile
+                  context={props.context}
+                  nodeProps={contentProps()}
+                  nodeHasOwnColors={nodeHasOwnColors()}
+                  branchIndex={props.branchIndex}
+                  events={tileEvents}
+                />
+              }
+            >
+              {(content) => (
+                // The content does not have the handlers, and `mouseenter` does not bubble, but `mousemove` does.
+                <Layer {...tileEvents} onMouseMove={tileEvents.onMouseEnter}>
+                  {content()(contentProps())}
+                </Layer>
+              )}
+            </Show>
+            <Show when={props.context.defaultLabels().get(props.node.tooltipIndex)}>
+              {(entry) => (
+                <TreemapDefaultLabel
+                  entry={entry()}
+                  graphicalItems={props.context.graphicalItems()}
+                  typography={props.context.typography()}
+                />
+              )}
+            </Show>
+          </Layer>
+        )}
+      />
+      <For each={visibleChildren()} keyed={getNodeKey}>
+        {(child) => (
+          <TreemapNodeView
+            context={props.context}
+            node={child()}
+            root={props.node}
+            branchIndex={props.branchIndex ?? child().index}
+          />
+        )}
+      </For>
+    </Layer>
+  );
+}
+
+const getNodeKey = (node: TreemapNode): string => `${node.x}-${node.y}-${node.name}`;
+
+const getNodeCenter = (node: TreemapNode): Coordinate => ({
+  x: node.x + node.width / 2,
+  y: node.y + node.height / 2,
+});
+
+/**
+ * One entry per rendered tile, without the root.
+ * In the nest mode, only the children of the current root are rendered, so only they get labels.
+ */
+function getLabelListEntries(
+  formatRoot: TreemapNode | undefined,
+  context: Omit<TreemapContext, "defaultLabels" | "onNestClick">,
+): ReadonlyArray<TreemapLabelListEntry> {
+  const entries: TreemapLabelListEntry[] = [];
+  const { colorPanel, type } = context.getProps();
+  const chartAttributes = context.chartAttributes();
+  const graphicalItems = context.graphicalItems();
+  const pageBackground = context.pageBackground();
+  const chartHasOwnColors = context.hasOwnColors();
+
+  const visitNode = (node: TreemapNode, branchIndex: number): void => {
+    const nodeProps: Record<string, unknown> = { ...chartAttributes, ...node };
+    const nodeHasOwnColors = chartHasOwnColors || hasOwnColors(node);
+    const tileStyles = getTileStyles({
+      depth: node.depth,
+      index: node.index,
+      nodeHasOwnColors,
+      branchIndex,
+      colorPanel,
+      graphicalItems,
+      pageBackground,
+    });
+    // the label is drawn on top of the color the tile is drawn with
+    const style = isObj(nodeProps.style) ? nodeProps.style : undefined;
+    const fill = style?.fill ?? readEntryFill(nodeProps).color ?? tileStyles.fill;
+    const stroke = style?.stroke ?? ("stroke" in nodeProps ? nodeProps.stroke : tileStyles.stroke);
+    const viewBox = { ...filterRect(node), upperWidth: node.width, lowerWidth: node.width };
+
+    entries.push({
+      ...viewBox,
+      viewBox,
+      value: node.name,
+      payload: node,
+      fill: typeof fill === "string" ? fill : undefined,
+      tileStroke: typeof stroke === "string" ? stroke : undefined,
+      branchIndex,
+      ignoresTheme: nodeHasOwnColors,
+      "data-recharts-item-index": node.tooltipIndex,
+    });
+
+    if (type !== "nest") {
+      node.children?.forEach((child) => visitNode(child, branchIndex));
+    }
+  };
+
+  formatRoot?.children?.forEach((node) => visitNode(node, node.index));
+  return entries;
+}
+
+const TreemapImpl = (props: { chartProps: ResolvedTreemapProps; id: string }): JSX.Element => {
+  const store = useAppStore();
   const width = useChartWidth();
   const height = useChartHeight();
+  const theme = useRechartsTheme();
 
-  const dims = (): { width: number; height: number } | undefined => {
+  const size = createMemo<{ width: number; height: number } | undefined>(() => {
     const w = width();
     const h = height();
-    return w != null && h != null ? { width: w, height: h } : undefined;
-  };
+    return isPositiveNumber(w) && isPositiveNumber(h)
+      ? { width: w, height: getTreemapRenderHeight(h, props.chartProps.type) }
+      : undefined;
+  });
 
-  // Layout a (raw) node as a depth-0 root filling the drawing surface.
-  const layoutFrom = (
+  // `computeNode` gives the root the size of the chart, also after drilling down to one of its nodes.
+  const computeRoot = (
     node: TreemapDataType | TreemapNode,
-    d: { width: number; height: number },
-    nestedActiveTooltipIndex: TooltipIndex | undefined,
-  ): TreemapNode => {
-    // A computed TreemapNode is also valid input to computeNode (it reads name /
-    // value / children) — recharts drills in by recomputing from the clicked node.
-    const root = computeNode({
+    chartSize: { width: number; height: number },
+  ): TreemapNode =>
+    computeNode({
       depth: 0,
-      node: {
-        ...node,
-        x: 0,
-        y: 0,
-        width: d.width,
-        height: getTreemapRenderHeight(d.height, merged.type),
-      },
+      node: { ...node, x: 0, y: 0, ...chartSize },
       index: 0,
-      dataKey: merged.dataKey,
-      nameKey: merged.nameKey,
-      nestedActiveTooltipIndex,
+      dataKey: props.chartProps.dataKey,
+      nameKey: props.chartProps.nameKey,
+      nestedActiveTooltipIndex: undefined,
     });
-    return squarify(root, merged.aspectRatio, merged.nodeInset, merged.nodeGap);
-  };
 
-  // nest-mode drill stack: each entry is the raw node we computed a root from, plus
-  // the nestedActiveTooltipIndex it carried. nestStack[0] is the implicit top root.
-  type NestEntry = {
-    node: TreemapDataType | TreemapNode;
-    nestedActiveTooltipIndex: TooltipIndex | undefined;
-  };
-  const topEntry = (): NestEntry => ({
-    node: { children: merged.data },
-    nestedActiveTooltipIndex: undefined,
+  const layoutInput = createMemo(() => {
+    const chartSize = size();
+    return chartSize == null
+      ? undefined
+      : {
+          root: computeRoot({ children: props.chartProps.data }, chartSize),
+          size: chartSize,
+          aspectRatio: props.chartProps.aspectRatio,
+          nodeInset: props.chartProps.nodeInset,
+          nodeGap: props.chartProps.nodeGap,
+        };
   });
-  const [nestStack, setNestStack] = createSignal<NestEntry[]>([topEntry()]);
-  const currentEntry = (): NestEntry => {
-    const stack = nestStack();
-    return stack[stack.length - 1] ?? topEntry();
-  };
 
-  // The fully-laid-out tree for the *current* drill root, recomputed on
-  // size / data / layout-param / drill change.
-  const formatRoot = createMemo<TreemapNode | null>(() => {
-    const d = dims();
-    if (d == null) {
-      return null;
+  // The nodes the user drilled down through, the top one first. A new layout starts over from the top.
+  const [nestIndex, setNestIndex] = createSignal<ReadonlyArray<TreemapNode>>(() => {
+    const input = layoutInput();
+    return input == null ? [] : [input.root];
+  });
+
+  const formatRoot = createMemo<TreemapNode | undefined>(() => {
+    const input = layoutInput();
+    const currentRoot = nestIndex().at(-1);
+    if (input == null || currentRoot == null) {
+      return undefined;
     }
-    const entry = currentEntry();
-    return layoutFrom(entry.node, d, entry.nestedActiveTooltipIndex);
+    const root = currentRoot === input.root ? currentRoot : computeRoot(currentRoot, input.size);
+    return squarify(root, input.aspectRatio, input.nodeInset, input.nodeGap);
   });
 
-  // Breadcrumb entries (computed roots), one per drill level.
-  const nestIndex = createMemo<TreemapNode[]>(() => {
-    const d = dims();
-    if (d == null || merged.type !== "nest") {
-      return [];
-    }
-    return nestStack().map((entry) => layoutFrom(entry.node, d, entry.nestedActiveTooltipIndex));
-  });
-
-  // Flat render descriptors with fill/stroke BAKED IN, so the <For> callback reads
-  // only the For-item (no accessor/prop reads → no STRICT_READ). In nest mode only
-  // the current root + its direct children render (recharts' isCurrentRootChild gate).
-  const renderNodes = createMemo<
-    Array<{ node: TreemapNode; fill: string; stroke: string; isLeaf: boolean; arrow: boolean }>
-  >(() => {
-    const panel = merged.colorPanel ?? COLOR_PANEL;
-    const stroke = merged.stroke ?? "#fff";
-    const root = formatRoot();
-    const nest = merged.type === "nest";
-    const nodes = nest
-      ? root == null
-        ? []
-        : [root, ...(root.children ?? [])]
-      : flattenNodes(root);
-    return nodes.map((node) => ({
-      node,
-      fill: node.depth < 2 ? (panel[node.index % panel.length] ?? "#000") : "rgba(255,255,255,0)",
-      stroke,
-      isLeaf: !node.children || node.children.length === 0,
-      // drill-down arrow on nest children that have their own children.
-      arrow:
-        nest &&
-        node.depth > 0 &&
-        node.width > 10 &&
-        node.height > 10 &&
-        node.children != null &&
-        node.children.length > 0,
-    }));
-  });
-
-  // Augment a node with `id` + `root` (the current computed root) for user handlers,
-  // matching recharts' renderNode `{ ...node, root }` plus the registered item id.
-  const withRoot = (node: TreemapNode): TreemapNode => ({
-    ...node,
+  const graphicalItems = createMemo(() => theme()?.graphicalItems);
+  const pageBackground = createMemo(() => getEffectivePageBackground(theme()));
+  const chartAttributes = createMemo<Record<string, unknown>>(() => ({
+    // `fill={undefined}` is the same as no `fill`: it must not hide the default styles of the tiles.
+    ...Object.fromEntries(
+      Object.entries(
+        pickSvgPropertiesKeepCase(omit(props.chartProps, "children", "class", "id")),
+      ).filter(([, value]) => value !== undefined),
+    ),
+    ...(props.chartProps.class == null ? undefined : { class: props.chartProps.class }),
     id: props.id,
-    root: formatRoot() ?? undefined,
-  });
-
-  const activeCoordinate = (node: TreemapNode): Coordinate => ({
-    x: node.x + node.width / 2,
-    y: node.y + node.height / 2,
-  });
-  const onUserMouseEnter = (node: TreemapNode, isLeaf: boolean, e: MousePointer): void => {
-    if (isLeaf || merged.type === "nest") {
-      merged.onMouseEnter?.(withRoot(node), e);
-    }
-  };
-  const onUserMouseLeave = (node: TreemapNode, isLeaf: boolean, e: MousePointer): void => {
-    if (isLeaf || merged.type === "nest") {
-      merged.onMouseLeave?.(withRoot(node), e);
-    }
-  };
-  // nest drill-in: clicking a non-root node with children recomputes the root from
-  // it. depth === 0 is the current root cell, which must not drill again.
-  const onNestClick = (node: TreemapNode): void => {
-    if (merged.type === "nest" && node.depth > 0 && node.children && node.children.length > 0) {
-      setNestStack((stack) => [...stack, { node, nestedActiveTooltipIndex: node.tooltipIndex }]);
-    }
-  };
-  const onUserClick = (node: TreemapNode, isLeaf: boolean): void => {
-    onNestClick(node);
-    if (isLeaf || merged.type === "nest") {
-      merged.onClick?.(withRoot(node));
-    }
-  };
-  // Breadcrumb click: slice the stack back to that level.
-  const onNestIndexClick = (i: number): void => {
-    setNestStack((stack) => stack.slice(0, i + 1));
-  };
-  const onItemMouseEnter = (node: TreemapNode): void => {
-    store?.actions.tooltip.setActiveMouseOverItemIndex({
-      activeIndex: node.tooltipIndex,
-      activeDataKey: merged.dataKey,
-      activeCoordinate: activeCoordinate(node),
-      activeGraphicalItemId: props.id,
-    });
-  };
-  const onItemClick = (node: TreemapNode): void => {
-    store?.actions.tooltip.setActiveClickItemIndex({
-      activeIndex: node.tooltipIndex,
-      activeDataKey: merged.dataKey,
-      activeCoordinate: activeCoordinate(node),
-      activeGraphicalItemId: props.id,
-    });
-  };
-
-  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => ({
-    dataDefinedOnItem: formatRoot() ?? undefined,
-    getPosition: (index) => {
-      const node = treemapPayloadSearcher(formatRoot(), normalizeTreemapTooltipIndex(index));
-      if (!isObj(node)) {
-        return undefined;
-      }
-      return {
-        x: toNum(node.x) + toNum(node.width) / 2,
-        y: toNum(node.y) + toNum(node.height) / 2,
-      };
-    },
-    settings: {
-      stroke: merged.stroke,
-      strokeWidth: undefined,
-      fill: merged.fill,
-      nameKey: merged.nameKey,
-      dataKey: merged.dataKey,
-      name: undefined,
-      hide: false,
-      type: undefined,
-      color: merged.fill,
-      unit: "",
-      graphicalItemId: props.id,
-    },
   }));
+  const chartHasOwnColors = createMemo(() => hasOwnColors(props.chartProps));
+  const typography = createMemo(() => theme()?.typography);
+  const sharedContext = {
+    getId: () => props.id,
+    getProps: () => props.chartProps,
+    chartAttributes,
+    hasOwnColors: chartHasOwnColors,
+    graphicalItems,
+    pageBackground,
+    typography,
+  };
 
-  const layerClass = (): string =>
-    ["recharts-treemap", merged.class].filter((c): c is string => Boolean(c)).join(" ");
+  const labelEntries = createMemo(() => getLabelListEntries(formatRoot(), sharedContext));
+  const defaultLabels = createMemo<ReadonlyMap<TooltipIndex, TreemapLabelListEntry>>(() => {
+    const { label, content } = props.chartProps;
+    const showDefaultLabels = (label == null || label === true) && content == null;
+    return new Map(
+      showDefaultLabels
+        ? labelEntries()
+            .filter(isDefaultLabelVisible)
+            .map((entry) => [entry.payload.tooltipIndex, entry])
+        : [],
+    );
+  });
+
+  const context: TreemapContext = {
+    ...sharedContext,
+    defaultLabels,
+    onNestClick: (node) => {
+      if (node.children) {
+        setNestIndex((previous) => [...previous, node]);
+      }
+    },
+  };
+
+  const tooltipConfig = createMemo<TooltipPayloadConfiguration>(() => {
+    const { stroke, colorPanel, dataKey, nameKey } = props.chartProps;
+    const fill = splitFill(props.chartProps.fill).color;
+    const themeItems = graphicalItems();
+    /*
+     * `fill` and `stroke` are the explicit Treemap props. The first theme color stays the series
+     * fallback for a node that resolved no fill of its own; per-node colors come from `getEntryColor`.
+     */
+    const seriesFill = fill ?? splitFill(themeItems?.[0]?.fill).color;
+    const colorSource: TreemapTooltipColorSource = {
+      fill,
+      stroke,
+      colorPanel,
+      graphicalItems: themeItems,
+    };
+    return {
+      dataDefinedOnItem: formatRoot(),
+      getPosition: noop,
+      /*
+       * Without a theme, keep the legacy tooltip color: the datum colors, then the Treemap `fill`.
+       * Legacy nested tiles are transparent, so their rendered fill would make the tooltip text invisible.
+       */
+      ...(themeItems == null
+        ? {}
+        : { getEntryColor: (entry: unknown) => getTreemapTooltipColor(entry, colorSource) }),
+      settings: {
+        stroke: stroke ?? themeItems?.[0]?.stroke,
+        strokeWidth: undefined,
+        fill: seriesFill,
+        dataKey,
+        nameKey,
+        name: undefined, // Each TreemapNode has its own name
+        hide: false,
+        type: undefined,
+        color: seriesFill,
+        unit: "",
+        graphicalItemId: props.id,
+      },
+    };
+  });
 
   const handleTouchMove = (event: TouchEvent): void => {
     const touch = event.touches[0];
@@ -682,140 +1329,67 @@ const TreemapImpl = (props: TreemapProps & { id: string }): JSX.Element => {
       return;
     }
     const itemIndex = target.getAttribute(DATA_ITEM_INDEX_ATTRIBUTE_NAME);
-    const root = formatRoot();
-    if (itemIndex == null || root == null) {
-      return;
-    }
-    const activeNode = treemapPayloadSearcher(root, itemIndex);
+    const activeNode = treemapPayloadSearcher(formatRoot(), itemIndex);
     if (!isTreemapNode(activeNode)) {
       return;
     }
     store?.actions.tooltip.setActiveMouseOverItemIndex({
       activeIndex: itemIndex,
-      activeDataKey: merged.dataKey,
-      activeCoordinate: {
-        x: activeNode.x + activeNode.width / 2,
-        y: activeNode.y + activeNode.height / 2,
-      },
+      activeDataKey: props.chartProps.dataKey,
+      activeCoordinate: getNodeCenter(activeNode),
       activeGraphicalItemId: props.id,
     });
   };
 
+  // The surface keeps the plain color, which elements without a fill of their own inherit.
+  const surfaceProps = createMemo(() => {
+    const attributes = omit(chartAttributes(), "class", "style", "type");
+    return { ...attributes, fill: splitFill(props.chartProps.fill).color };
+  });
+
+  const labelFromProp = (): ImplicitLabelListType | undefined =>
+    props.chartProps.label === true ? undefined : props.chartProps.label;
+
+  const getBreadcrumb = (item: TreemapNode): string => {
+    const { nameKey } = props.chartProps;
+    const name = typeof nameKey === "function" ? undefined : item[nameKey];
+    return typeof name === "string" ? name : "root";
+  };
+
   return (
-    <Show when={dims()}>
-      {(d) => (
+    <Show when={size()}>
+      {(s) => (
         <>
+          <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
           <Surface
-            width={d().width}
-            height={getTreemapRenderHeight(d().height, merged.type)}
+            {...surfaceProps()}
+            width={s().width}
+            height={s().height}
             onTouchMove={handleTouchMove}
           >
-            <Layer class={layerClass()}>
-              <For each={renderNodes()}>
-                {(item) => {
-                  // The interactive node body (handler layer + rect/label, or custom
-                  // content) is created ONCE. recharts slides each node in from the
-                  // left (transform translate(-x-width,0)→translate(0,0)); the animated
-                  // style lives on the recreated depth layer while `body` keeps a stable
-                  // DOM identity (Solid moves it, doesn't recreate) — so the rect's
-                  // handlers/refs survive the per-frame re-renders. isActive=false renders
-                  // the settled transform statically.
-                  const body = (
-                    // The inner layer (plain recharts-layer g) carries the handlers —
-                    // recharts' TreemapItem structure, `.recharts-treemap-depth-N g`.
-                    <Layer
-                      onMouseEnter={(e) => {
-                        onUserMouseEnter(item.node, item.isLeaf, e);
-                        // jsdom does not bubble mouseenter from the rect; layer enter drives tooltips.
-                        onItemMouseEnter(item.node);
-                      }}
-                      // mouseenter does not bubble, so function-form custom content (whose
-                      // user element carries no handler) wouldn't activate the tooltip.
-                      // mousemove DOES bubble up from the child to this layer → drive the
-                      // item tooltip here too (idempotent with the default rect's handler).
-                      onMouseMove={() => onItemMouseEnter(item.node)}
-                      onMouseLeave={(e) => onUserMouseLeave(item.node, item.isLeaf, e)}
-                      onClick={() => onUserClick(item.node, item.isLeaf)}
-                    >
-                      {merged.content ? (
-                        merged.content(item.node)
-                      ) : (
-                        <>
-                          <Rectangle
-                            fill={item.fill}
-                            stroke={item.stroke}
-                            x={item.node.x}
-                            y={item.node.y}
-                            width={item.node.width}
-                            height={item.node.height}
-                            data-recharts-item-index={item.node.tooltipIndex}
-                            data-recharts-item-id={props.id}
-                            onMouseEnter={() => onItemMouseEnter(item.node)}
-                            onClick={() => onItemClick(item.node)}
-                          />
-                          {item.arrow ? (
-                            <Polygon
-                              points={[
-                                { x: item.node.x + 2, y: item.node.y + item.node.height / 2 },
-                                { x: item.node.x + 6, y: item.node.y + item.node.height / 2 + 3 },
-                                { x: item.node.x + 2, y: item.node.y + item.node.height / 2 + 6 },
-                              ]}
-                            />
-                          ) : null}
-                          {item.node.width > 20 && item.node.height > 20 ? (
-                            <text
-                              x={item.node.x + 8}
-                              y={item.node.y + item.node.height / 2 + 7}
-                              font-size="14"
-                            >
-                              {item.node.name}
-                            </text>
-                          ) : null}
-                        </>
-                      )}
-                    </Layer>
-                  );
-                  return (
-                    <CSSTransitionAnimate
-                      animationId={`treemap-${props.id}-${item.node.tooltipIndex}`}
-                      from={`translate(${-item.node.x - item.node.width}px, 0px)`}
-                      to="translate(0px, 0px)"
-                      attributeName="transform"
-                      begin={merged.animationBegin}
-                      easing={
-                        typeof merged.animationEasing === "string"
-                          ? merged.animationEasing
-                          : undefined
-                      }
-                      isActive={merged.isAnimationActive}
-                      duration={merged.animationDuration}
-                    >
-                      {(style) => (
-                        <Layer
-                          class={`recharts-treemap-depth-${item.node.depth}`}
-                          style={{
-                            transform: style.transform,
-                            transition: style.transition,
-                            "transform-origin": `${item.node.x}px ${item.node.y}px`,
-                          }}
-                        >
-                          {body}
-                        </Layer>
-                      )}
-                    </CSSTransitionAnimate>
-                  );
-                }}
-              </For>
-            </Layer>
-            <SetTooltipEntrySettings tooltipEntrySettings={tooltipConfig()} />
-            {merged.children}
+            <AllZIndexPortals isPanorama={false}>
+              <Show when={formatRoot()}>
+                {(root) => (
+                  <TreemapNodeView
+                    context={context}
+                    node={root()}
+                    root={root()}
+                    branchIndex={undefined}
+                  />
+                )}
+              </Show>
+              <TreemapLabelListProvider entries={labelEntries()} graphicalItems={graphicalItems()}>
+                <LabelListFromLabelProp label={labelFromProp()} pointerEvents="none" />
+                {props.chartProps.children}
+              </TreemapLabelListProvider>
+            </AllZIndexPortals>
           </Surface>
-          {merged.type === "nest" ? (
+          <Show when={props.chartProps.type === "nest"}>
             <div
               class="recharts-treemap-nest-index-wrapper"
               style={{ "margin-top": "8px", "text-align": "center" }}
             >
-              <For each={nestIndex()}>
+              <For each={nestIndex()} keyed={false}>
                 {(item, i) => (
                   <div
                     class="recharts-treemap-nest-index-box"
@@ -823,20 +1397,20 @@ const TreemapImpl = (props: TreemapProps & { id: string }): JSX.Element => {
                       cursor: "pointer",
                       display: "inline-block",
                       padding: "0 7px",
-                      background: "#000",
-                      color: "#fff",
+                      ...(graphicalItems() == null ? { background: "#000", color: "#fff" } : {}),
                       "margin-right": "3px",
+                      ...context.typography(),
                     }}
-                    onClick={() => onNestIndexClick(i())}
+                    onClick={() => setNestIndex((previous) => previous.slice(0, i + 1))}
                   >
-                    {merged.nestIndexContent
-                      ? merged.nestIndexContent(item, i())
-                      : item.name || "root"}
+                    {props.chartProps.nestIndexContent
+                      ? props.chartProps.nestIndexContent(item(), i)
+                      : getBreadcrumb(item())}
                   </div>
                 )}
               </For>
             </div>
-          ) : null}
+          </Show>
         </>
       )}
     </Show>
@@ -844,10 +1418,15 @@ const TreemapImpl = (props: TreemapProps & { id: string }): JSX.Element => {
 };
 
 /**
- * A hierarchical chart that packs the tree into nested, area-proportional
- * rectangles (a squarified treemap).
+ * The Treemap chart is used to visualize hierarchical data using nested rectangles.
+ *
+ * @consumes ResponsiveContainerContext
+ * @consumes RechartsThemeContext
+ * @provides TooltipEntrySettings
+ * @public
  */
-export const Treemap = (props: TreemapProps): JSX.Element => {
+export const Treemap = (outsideProps: TreemapProps): JSX.Element => {
+  const props = resolveDefaultProps(outsideProps, treemapDefaultProps);
   const id = useUniqueId("recharts-treemap", () => props.id);
   return (
     <RechartsStoreProvider
@@ -860,12 +1439,16 @@ export const Treemap = (props: TreemapProps): JSX.Element => {
       />
       <RechartsWrapper
         class={props.class}
+        style={props.style}
         width={props.width}
         height={props.height}
-        responsive={props.responsive ?? false}
+        responsive={props.responsive}
+        dispatchTouchEvents={false}
       >
-        <TreemapImpl {...props} id={id} />
+        <TreemapImpl chartProps={props} id={id} />
       </RechartsWrapper>
     </RechartsStoreProvider>
   );
 };
+
+Treemap.displayName = "Treemap";

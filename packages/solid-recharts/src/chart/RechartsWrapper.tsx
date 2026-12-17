@@ -1,36 +1,33 @@
-// Ported from recharts 3.8.1 src/chart/RechartsWrapper.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/chart/RechartsWrapper.tsx.
 //
 // FULLY WIRED (the original render-only scaffold has since grown the real
 // behavior): mouse/keyboard/touch event dispatch, cross-chart synchronisation,
 // ResponsiveContainer-context sizing, and the tooltip/legend portal contexts.
 // Renders the `recharts-wrapper` div + `ReportChartSize` (which drives the
 // Surface dimensions) + children.
-import { createMemo, createSignal, flush, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, flush, onCleanup, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ReportChartSize } from "../context/chartLayoutContext";
 import { TooltipPortalContext } from "../context/tooltipPortalContext";
 import { LegendPortalContext } from "../context/legendPortalContext";
 import { useResponsiveContainerContext } from "../component/ResponsiveContainer";
 import { useAppStore } from "../state/hooks";
-import { getRelativeCoordinate } from "../util/getRelativeCoordinate";
-import {
-  selectActivePropsFromChartPointer,
-  selectAllGraphicalItemsSettings,
-} from "../state/selectors/tooltipSelectors";
-import { selectTooltipCoordinate } from "../state/selectors/touchSelectors";
-import {
-  DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME,
-  DATA_ITEM_INDEX_ATTRIBUTE_NAME,
-} from "../util/Constants";
-import { selectTooltipEventType } from "../state/selectors/selectTooltipEventType";
 import {
   dispatchKeyDown,
   handleBlurEvent,
   handleFocusEvent,
 } from "../state/keyboardEventsMiddleware";
 import { dispatchExternalEvent } from "../state/externalEventsMiddleware";
-import { dispatchMouseClick, dispatchMouseMove } from "../state/mouseEventsMiddleware";
+import {
+  dispatchMouseClick,
+  dispatchMouseLeaveChart,
+  dispatchMouseMove,
+} from "../state/mouseEventsMiddleware";
+import { dispatchTouchMove } from "../state/touchEventsMiddleware";
+import { selectTooltipEventType } from "../state/selectors/selectTooltipEventType";
+import { useRechartsTheme } from "../theme/RechartsThemeContext";
 import { isWellBehavedNumber } from "../util/isWellBehavedNumber";
+import { useElementSize } from "../util/useElementSize";
 import type { ExternalMouseEvents } from "./types";
 import type { Percent } from "../util/types";
 import type { ExternalEventActionPayload } from "../state/externalEventsMiddleware";
@@ -61,9 +58,34 @@ function cssLength(value: number | Percent | undefined): string | undefined {
   return typeof value === "number" ? `${value}px` : value;
 }
 
-/** A `style` width/height that is not a number of px needs the DOM to be measured. */
-function styleDimension(value: JSX.CSSProperties["width"]): string | undefined {
-  return typeof value === "string" ? value : undefined;
+/**
+ * A chart dimension from a style. Solid's `style` spells recharts' number of px as "400px",
+ * so that is a number here; other lengths need the DOM to be measured.
+ */
+function styleDimension(value: JSX.CSSProperties["width"]): number | string | undefined {
+  if (typeof value !== "string") {
+    return value ?? undefined;
+  }
+  const pixels = /^\s*(\d*\.?\d+)(px)?\s*$/.exec(value);
+  return pixels == null ? value : Number(pixels[1]);
+}
+
+function getNumberOrZero(value: number | string | undefined): number {
+  return typeof value === "number" ? value : 0;
+}
+
+/**
+ * Is the given event target the chart's own surface?
+ *
+ * The main chart surface is the element that the keyboard accessibility layer makes focusable, and
+ * Sankey renders its own surface the same way. The default legend also renders a surface of its
+ * own, but that one is not focusable and never receives a key event.
+ *
+ * @param target the `target` of a keyboard event
+ * @returns true when the event was aimed at the chart surface
+ */
+function isChartSurface(target: EventTarget | null): boolean {
+  return target instanceof Element && target.matches("svg.recharts-surface");
 }
 
 export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
@@ -71,16 +93,8 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
   // the same node is passed to setTooltipPortal). The ref sets a signal that the
   // TooltipPortalContext exposes reactively, then forwards to the caller's ref.
   const [tooltipPortal, setTooltipPortal] = createSignal<HTMLElement | null>(null);
-  const [measuredWidth, setMeasuredWidth] = createSignal<number | undefined>(undefined, {
-    ownedWrite: true,
-  });
-  const [measuredHeight, setMeasuredHeight] = createSignal<number | undefined>(undefined, {
-    ownedWrite: true,
-  });
-  let wrapperEl: HTMLDivElement | null = null;
-  let resizeObserver: ResizeObserver | null = null;
-
   const store = useAppStore();
+  const theme = useRechartsTheme();
   const responsiveContainerCalculations = useResponsiveContainerContext();
 
   // Subscribe this chart to cross-chart synchronisation (tooltip + brush). No-op
@@ -98,103 +112,77 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
       ? responsiveContainerCalculations.height
       : props.height;
 
-  // `style` is spread last, as in recharts (src/chart/RechartsWrapper.tsx:399-405): a
-  // `style.width` / `style.height` overrides the `width` / `height` props in the CSS, while the
+  // The theme overrides the defaults above it, but not an explicit size or style.
+  // A `style.width` / `style.height` overrides the `width` / `height` props in the CSS, while the
   // chart is still laid out from the props first (`divWidth` / `divHeight` below).
   const wrapperStyle = (): JSX.CSSProperties => ({
     position: "relative",
     cursor: "default",
-    width: cssLength(width()),
-    height: cssLength(height()),
+    ...theme()?.chart,
+    ...(width() == null ? {} : { width: cssLength(width()) }),
+    ...(height() == null ? {} : { height: cssLength(height()) }),
     ...props.style,
   });
 
-  const divWidth = (): number | string | undefined => width() ?? styleDimension(props.style?.width);
+  const divWidth = (): number | string | undefined =>
+    width() ?? styleDimension(props.style?.width) ?? styleDimension(theme()?.chart?.width);
   const divHeight = (): number | string | undefined =>
-    height() ?? styleDimension(props.style?.height);
+    height() ?? styleDimension(props.style?.height) ?? styleDimension(theme()?.chart?.height);
 
-  const setContainerSize = (newWidth: number, newHeight: number): void => {
-    const roundedWidth = Math.round(newWidth);
-    const roundedHeight = Math.round(newHeight);
-    if (untrack(measuredWidth) === roundedWidth && untrack(measuredHeight) === roundedHeight) {
-      return;
+  // Percentages and other CSS lengths are read from the DOM, once, unless the chart is responsive.
+  // Without any size the chart renders no SVG (intentional for backwards compatibility).
+  const isMeasured = (): boolean =>
+    props.responsive || typeof divWidth() === "string" || typeof divHeight() === "string";
+
+  const [measuredSize, setMeasuredElement] = useElementSize({
+    box: "content-box",
+    get initialSize() {
+      const style = wrapperStyle();
+      return props.responsive
+        ? {
+            width: getNumberOrZero(styleDimension(style.width)),
+            height: getNumberOrZero(styleDimension(style.height)),
+          }
+        : { width: getNumberOrZero(divWidth()), height: getNumberOrZero(divHeight()) };
+    },
+    get observe() {
+      return props.responsive;
+    },
+    // Without ResizeObserver (for example in jsdom) keep the size from props instead of measuring zero
+    measureWithoutResizeObserver: false,
+  });
+  createEffect(() => (isMeasured() ? tooltipPortal() : null), setMeasuredElement);
+
+  const reportedWidth = (): number | undefined => {
+    const declared = divWidth();
+    if (isMeasured()) {
+      return measuredSize().width;
     }
-    setMeasuredWidth(roundedWidth);
-    setMeasuredHeight(roundedHeight);
+    return typeof declared === "number" ? declared : undefined;
   };
-
-  const measureOnce = (el: HTMLDivElement): void => {
-    const { width: containerWidth, height: containerHeight } = el.getBoundingClientRect();
-    setContainerSize(containerWidth, containerHeight);
-  };
-
-  const beginResponsiveMeasurement = (el: HTMLDivElement): void => {
-    measureOnce(el);
-    if (typeof ResizeObserver === "undefined") {
-      return;
+  const reportedHeight = (): number | undefined => {
+    const declared = divHeight();
+    if (isMeasured()) {
+      return measuredSize().height;
     }
-    resizeObserver?.disconnect();
-    resizeObserver = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry == null) {
-        return;
-      }
-      const { width: nextWidth, height: nextHeight } = entry.contentRect;
-      setContainerSize(nextWidth, nextHeight);
-      flush();
-    });
-    resizeObserver.observe(el);
+    return typeof declared === "number" ? declared : undefined;
   };
 
-  const setWrapperRef = (el: HTMLDivElement) => {
-    wrapperEl = el;
-    setTooltipPortal(el);
-    const scale = el.offsetWidth === 0 ? 1 : el.getBoundingClientRect().width / el.offsetWidth;
+  // Not in the ref: that runs before the element is in the document, where it has no layout.
+  createEffect(tooltipPortal, (el) => {
+    const scale = el == null ? NaN : el.getBoundingClientRect().width / el.offsetWidth;
     if (isWellBehavedNumber(scale)) {
       store?.actions.layout.setScale(scale);
     }
+  });
+
+  const setWrapperRef = (el: HTMLDivElement) => {
+    setTooltipPortal(el);
     const forwarded = props.ref;
     if (typeof forwarded === "function") {
       forwarded(el);
     }
-    if (props.responsive) {
-      beginResponsiveMeasurement(el);
-      return;
-    }
-    if (typeof divWidth() === "string" || typeof divHeight() === "string") {
-      measureOnce(el);
-    }
   };
-
-  const reportedWidth = createMemo((): number | Percent | undefined => {
-    if (props.responsive) {
-      return measuredWidth();
-    }
-    const currentWidth = divWidth();
-    const currentHeight = divHeight();
-    if (typeof currentWidth === "string" || typeof currentHeight === "string") {
-      return measuredWidth();
-    }
-    if (typeof currentWidth === "number" && typeof currentHeight === "number") {
-      return currentWidth;
-    }
-    return undefined;
-  });
-
-  const reportedHeight = createMemo((): number | Percent | undefined => {
-    if (props.responsive) {
-      return measuredHeight();
-    }
-    const currentWidth = divWidth();
-    const currentHeight = divHeight();
-    if (typeof currentWidth === "string" || typeof currentHeight === "string") {
-      return measuredHeight();
-    }
-    if (typeof currentWidth === "number" && typeof currentHeight === "number") {
-      return currentHeight;
-    }
-    return undefined;
-  });
 
   const dispatchExternalMouseHandler = (
     handler: ExternalMouseEvents[keyof Pick<
@@ -253,53 +241,69 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
     dispatchExternalMouseHandler(props.onMouseEnter, event);
   };
 
+  const hideTooltip = (): void => {
+    if (store != null) {
+      dispatchMouseLeaveChart(store);
+      flush();
+    }
+  };
+
+  // Set from a touch tap until the next pointer interaction outside of the chart.
+  let touchTap: AbortController | null = null;
+  const abortTouchTap = (): void => {
+    touchTap?.abort();
+    touchTap = null;
+  };
+  onCleanup(abortTouchTap);
+
+  /**
+   * A tap can generate a mouseleave as the browser restores the mouse cursor's hover target.
+   * Keep the tapped value until a pointer interaction outside the chart.
+   */
+  const keepTooltipAfterTap = (chart: HTMLDivElement): void => {
+    abortTouchTap();
+    const controller = new AbortController();
+    touchTap = controller;
+    const releaseTap = (event: PointerEvent): void => {
+      if (event.composedPath().includes(chart)) {
+        return;
+      }
+      abortTouchTap();
+      hideTooltip();
+    };
+    const options = { capture: true, signal: controller.signal };
+    chart.ownerDocument.addEventListener("pointerdown", releaseTap, options);
+    chart.ownerDocument.addEventListener("pointermove", releaseTap, options);
+  };
+
+  const usesAxisHover = (): boolean =>
+    untrack(() => {
+      const settings = store?.state.tooltip.settings;
+      return (
+        store != null &&
+        settings?.trigger === "hover" &&
+        selectTooltipEventType(store.state, settings.shared) === "axis"
+      );
+    });
+
   const handleMouseLeave = (event: MouseEvent & { currentTarget: HTMLDivElement }): void => {
-    store?.actions.tooltip.mouseLeaveChart();
-    flush();
+    if (touchTap == null) {
+      hideTooltip();
+    }
     if (store != null) {
       dispatchExternalMouseHandler(props.onMouseLeave, event);
     }
   };
 
-  // mouseout bubbles from chart children; jsdom visibility specs dismiss via
-  // fireEvent.mouseOut on the trigger element (recharts reference: Tooltip.visibility).
+  // React derives `onMouseLeave` from `mouseout`, so the ported specs dismiss with
+  // `fireEvent.mouseOut`. A browser sends both; `onMouseLeave` alone calls the user's handler.
   const handleMouseOut = (event: MouseEvent & { currentTarget: HTMLDivElement }): void => {
     const related = event.relatedTarget;
-    if (related == null || !(related instanceof Node) || !event.currentTarget.contains(related)) {
-      handleMouseLeave(event);
+    const isInside = related instanceof Node && event.currentTarget.contains(related);
+    if (!isInside && touchTap == null) {
+      hideTooltip();
     }
   };
-
-  const handleNativeMouseOut = (event: MouseEvent): void => {
-    const el = wrapperEl;
-    if (el == null) {
-      return;
-    }
-    const related = event.relatedTarget;
-    if (related == null || !(related instanceof Node) || !el.contains(related)) {
-      store?.actions.tooltip.mouseLeaveChart();
-      flush();
-    }
-  };
-
-  const handleNativeMouseLeave = (): void => {
-    store?.actions.tooltip.mouseLeaveChart();
-    flush();
-  };
-
-  const attachWrapperListeners = (el: HTMLDivElement): void => {
-    el.addEventListener("mouseout", handleNativeMouseOut);
-    el.addEventListener("mouseleave", handleNativeMouseLeave);
-  };
-
-  onCleanup(() => {
-    resizeObserver?.disconnect();
-    const el = wrapperEl;
-    if (el != null) {
-      el.removeEventListener("mouseout", handleNativeMouseOut);
-      el.removeEventListener("mouseleave", handleNativeMouseLeave);
-    }
-  });
 
   const dispatchExternalMouseEvent = (
     handler: RechartsWrapperProps["onClick"],
@@ -311,6 +315,9 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
   const handleClick = (event: MouseEvent & { currentTarget: HTMLDivElement }): void => {
     if (store == null) {
       return;
+    }
+    if ("pointerType" in event && event.pointerType === "touch" && usesAxisHover()) {
+      keepTooltipAfterTap(event.currentTarget);
     }
     dispatchMouseClick(store, {
       clientX: event.clientX,
@@ -340,60 +347,14 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
     dispatchExternalMouseEvent(props.onMouseUp, event);
   };
 
-  // Touch — Solid replacement for touchEventsMiddleware (axis + item paths).
   const handleTouchMove = (event: TouchEvent & { currentTarget: HTMLDivElement }): void => {
-    if (store == null || event.touches.length === 0) {
+    if (store == null) {
       return;
     }
-    const eventType = selectTooltipEventType(store.state, store.state.tooltip.settings.shared);
-    const touch = event.touches[0];
-    if (touch == null) {
-      return;
-    }
-    if (eventType === "axis") {
-      const pointer = getRelativeCoordinate({
-        clientX: touch.clientX,
-        clientY: touch.clientY,
-        currentTarget: event.currentTarget,
-      });
-      const activeProps = selectActivePropsFromChartPointer(store.state, pointer);
-      if (activeProps?.activeIndex != null) {
-        store.actions.tooltip.setMouseOverAxisIndex({
-          activeIndex: activeProps.activeIndex,
-          activeDataKey: undefined,
-          activeCoordinate: activeProps.activeCoordinate,
-        });
-      }
-      return;
-    }
-    if (eventType === "item") {
-      if (props.dispatchTouchEvents === false) {
-        dispatchExternalTouchHandler(props.onTouchMove, event);
-        return;
-      }
-      if (document.elementFromPoint == null) {
-        return;
-      }
-      const target = document.elementFromPoint(touch.clientX, touch.clientY);
-      if (target == null || !("getAttribute" in target)) {
-        return;
-      }
-      const itemIndex = target.getAttribute(DATA_ITEM_INDEX_ATTRIBUTE_NAME);
-      const graphicalItemId =
-        target.getAttribute(DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME) ?? undefined;
-      const settings = selectAllGraphicalItemsSettings(store.state).find(
-        (item) => item.id === graphicalItemId,
-      );
-      if (itemIndex == null || settings == null || graphicalItemId == null) {
-        return;
-      }
-      const coordinate = selectTooltipCoordinate(store.state, itemIndex, graphicalItemId);
-      store.actions.tooltip.setActiveMouseOverItemIndex({
-        activeDataKey: settings.dataKey,
-        activeIndex: itemIndex,
-        activeCoordinate: coordinate,
-        activeGraphicalItemId: graphicalItemId,
-      });
+    if (props.dispatchTouchEvents !== false) {
+      dispatchTouchMove(store, event);
+      // The external handler reads the store synchronously, see handleClick.
+      flush();
     }
     dispatchExternalTouchHandler(props.onTouchMove, event);
   };
@@ -413,9 +374,23 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
   // Keyboard tooltip navigation (the Solid replacement for keyboardEventsMiddleware):
   // arrow keys move the active index, Enter toggles, focus/blur seed/clear it.
   const handleKeyDown = (event: KeyboardEvent): void => {
-    if (store != null) {
-      dispatchKeyDown(store, event.key);
+    // With Alt, Ctrl or Meta held the key is a browser or OS shortcut (Alt+ArrowLeft goes back,
+    // Cmd+ArrowLeft too on macOS), so leave it alone entirely: no preventDefault and no tooltip move.
+    if (store == null || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
     }
+    // The keyboard accessibility layer moves the tooltip on these keys, so consume their browser
+    // default (page scroll on Safari) instead of letting both happen. Only when the key was aimed at
+    // the chart's own surface: the wrapper also hosts custom children (a custom legend, a custom
+    // tooltip) whose buttons, links and inputs must keep working.
+    if (
+      store.state.rootProps.accessibilityLayer !== false &&
+      isChartSurface(event.target) &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Enter")
+    ) {
+      event.preventDefault();
+    }
+    dispatchKeyDown(store, event.key);
   };
   const onFocus = (): void => {
     if (store != null) {
@@ -435,10 +410,7 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
         <div
           class={["recharts-wrapper", props.class]}
           style={wrapperStyle()}
-          ref={(el) => {
-            setWrapperRef(el);
-            attachWrapperListeners(el);
-          }}
+          ref={setWrapperRef}
           onClick={handleClick}
           onContextMenu={handleContextMenu}
           onDblClick={handleDoubleClick}
@@ -452,9 +424,9 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onKeyDown={handleKeyDown}
-          onFocus={onFocus}
-          onBlur={onBlur}
-          tabindex={0}
+          // The surface inside takes the focus, and `focus` and `blur` do not bubble.
+          onFocusIn={onFocus}
+          onFocusOut={onBlur}
         >
           {props.children}
         </div>

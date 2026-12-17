@@ -1,12 +1,18 @@
-// Ported from recharts 3.8.1 src/util/ReduceCSSCalc.ts (commit 7a23854).
+// Ported from recharts 3.11.3 src/util/ReduceCSSCalc.ts.
 // Pure CSS-calc parser — no framework surface — so behavior is byte-identical to recharts.
 
 import { isNan } from "./DataUtils";
 
-const MULTIPLY_OR_DIVIDE_REGEX = /(-?\d+(?:\.\d+)?[a-zA-Z%]*)([*/])(-?\d+(?:\.\d+)?[a-zA-Z%]*)/;
-const ADD_OR_SUBTRACT_REGEX = /(-?\d+(?:\.\d+)?[a-zA-Z%]*)([+-])(-?\d+(?:\.\d+)?[a-zA-Z%]*)/;
+/*
+ * The number part of each regex accepts `5`, `0.5` and `.5`. CSS allows a number without the integer part,
+ * see https://www.w3.org/TR/css-syntax-3/#number-token-diagram
+ */
+const MULTIPLY_OR_DIVIDE_REGEX =
+  /(-?(?:\d+(?:\.\d+)?|\.\d+)[a-zA-Z%]*)([*/])(-?(?:\d+(?:\.\d+)?|\.\d+)[a-zA-Z%]*)/;
+const ADD_OR_SUBTRACT_REGEX =
+  /(-?(?:\d+(?:\.\d+)?|\.\d+)[a-zA-Z%]*)([+-])(-?(?:\d+(?:\.\d+)?|\.\d+)[a-zA-Z%]*)/;
 const CSS_LENGTH_UNIT_REGEX = /^(px|cm|vh|vw|em|rem|%|mm|in|pt|pc|ex|ch|vmin|vmax|Q)$/;
-const NUM_SPLIT_REGEX = /(-?\d+(?:\.\d+)?)([a-zA-Z%]+)?/;
+const NUM_SPLIT_REGEX = /(-?(?:\d+(?:\.\d+)?|\.\d+))([a-zA-Z%]+)?/;
 
 type SupportedUnits = "cm" | "mm" | "pt" | "pc" | "in" | "Q" | "px";
 
@@ -131,7 +137,7 @@ function calculateArithmetic(expr: string | undefined): string {
     newExpr = newExpr.replace(MULTIPLY_OR_DIVIDE_REGEX, result.toString());
   }
 
-  while (newExpr.includes("+") || /.-\d+(?:\.\d+)?/.test(newExpr)) {
+  while (newExpr.includes("+") || /.-\.?\d/.test(newExpr)) {
     const [, leftOperand, operator, rightOperand] = ADD_OR_SUBTRACT_REGEX.exec(newExpr) ?? [];
     const lTs = DecimalCSS.parse(leftOperand ?? "");
     const rTs = DecimalCSS.parse(rightOperand ?? "");
@@ -152,14 +158,34 @@ function calculateParentheses(expr: string): string {
   let match = PARENTHESES_REGEX.exec(newExpr);
   while (match != null) {
     const [, parentheticalExpression] = match;
-    newExpr = newExpr.replace(PARENTHESES_REGEX, calculateArithmetic(parentheticalExpression));
+    /*
+     * Use a replacer function, not a replacement string. In a replacement string
+     * `$&`, `` $` ``, `$'`, `$1` and `$$` are substitution patterns.
+     * calculateArithmetic returns its input unchanged when the input has no
+     * arithmetic operator, so `($&)` expanded to `($&)` and the loop never advanced.
+     */
+    const replacement = calculateArithmetic(parentheticalExpression);
+    newExpr = newExpr.replace(PARENTHESES_REGEX, () => replacement);
     match = PARENTHESES_REGEX.exec(newExpr);
   }
 
   return newExpr;
 }
 
+/*
+ * Guard against pathological input. A long run of digits followed by an
+ * arithmetic operator with no valid right-hand operand makes the operand
+ * regexes above backtrack quadratically (a ReDoS), which can freeze the
+ * rendering thread. Legitimate CSS length expressions used for text layout
+ * are only a few dozen characters, so anything longer is treated as invalid.
+ */
+const MAX_EXPRESSION_LENGTH = 1000;
+
 function evaluateExpression(expression: string): string {
+  if (expression.length > MAX_EXPRESSION_LENGTH) {
+    return STR_NAN;
+  }
+
   let newExpr = expression.replace(/\s+/g, "");
   newExpr = calculateParentheses(newExpr);
   newExpr = calculateArithmetic(newExpr);

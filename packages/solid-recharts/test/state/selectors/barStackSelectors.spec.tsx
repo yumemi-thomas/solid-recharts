@@ -1,12 +1,17 @@
 import { describe, expect, test } from "vitest";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
 import { Bar, BarChart, BarStack, BarRectangleItem } from "../../../src";
+import type { RectanglePosition } from "../../../src/util/types";
 import { PageData } from "../../_data";
 import {
+  combineMaxStrokeWidthOfStack,
   expandRectangle,
+  inflateRectangle,
   selectAllBarsInStack,
+  selectMaxStrokeWidthOfStack,
   selectStackRects,
 } from "../../../src/state/selectors/barStackSelectors";
+import { assertNotNull } from "../../helper/assertNotNull";
 import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
 import { defaultAxisId } from "../../../src/state/cartesianAxisSlice";
 import { selectBarRectangles } from "../../../src/state/selectors/barSelectors";
@@ -629,6 +634,173 @@ describe("BarStack Selectors", () => {
     });
   });
 
+  describe("in chart with negative values where one index has a single bar", () => {
+    const data = [
+      { name: "a", out: -60, outSimulated: 0 },
+      { name: "b", out: -40, outSimulated: -10 },
+    ];
+    const renderTestCase = createSelectorTestCase((props) => (
+      <BarChart width={300} height={300} data={data} stackOffset="sign">
+        <BarStack stackId="out">
+          <Bar dataKey="out" id="first" />
+          <Bar dataKey="outSimulated" id="second" />
+          {props.children}
+        </BarStack>
+      </BarChart>
+    ));
+
+    test("selectStackRects should return rectangles with a positive height for every index", () => {
+      const { spy } = renderTestCase((state) => selectStackRects(state, "out", false));
+      const stackRects = spy.mock.lastCall?.[0];
+      assertNotNull(stackRects);
+      expect(stackRects).toHaveLength(2);
+      stackRects.forEach((rect: RectanglePosition | undefined) => {
+        assertNotNull(rect);
+        expect(rect.height).toBeGreaterThan(0);
+      });
+    });
+
+    test("the single bar rectangle should end where the bar ends, not at the zero line", () => {
+      const { spy } = renderTestCase((state) => selectStackRects(state, "out", false));
+      const { spy: barSpy } = renderTestCase((state) =>
+        selectBarRectangles(state, "first", false, undefined),
+      );
+      const stackRects = spy.mock.lastCall?.[0];
+      const bars = barSpy.mock.lastCall?.[0];
+      assertNotNull(stackRects);
+      assertNotNull(bars);
+      const [stackRect] = stackRects;
+      const [bar] = bars;
+      assertNotNull(stackRect);
+      assertNotNull(bar);
+      // the bar hangs below the zero line, so the stack rectangle starts at the zero line and ends at the bar end
+      expect(stackRect.y).toBeCloseTo(Math.min(bar.y, bar.y + bar.height));
+      expect(stackRect.y + stackRect.height).toBeCloseTo(Math.max(bar.y, bar.y + bar.height));
+    });
+  });
+
+  describe("in chart with stroked bars", () => {
+    const renderTestCase = createSelectorTestCase((props) => (
+      <BarChart width={200} height={200} data={PageData}>
+        <BarStack stackId="strokedstack">
+          <Bar dataKey="uv" id="red" strokeWidth={6} />
+          <Bar dataKey="pv" id="green" strokeWidth="4" />
+          {props.children}
+        </BarStack>
+        <Bar dataKey="amt" id="blue" strokeWidth={20} />
+      </BarChart>
+    ));
+
+    test("selectMaxStrokeWidthOfStack should return the largest strokeWidth of bars in the stack", () => {
+      const { spy } = renderTestCase((state) =>
+        selectMaxStrokeWidthOfStack(state, "strokedstack", false),
+      );
+      /*
+       * The bar with strokeWidth=20 is not a part of the stack so it does not count.
+       * The string strokeWidth="4" parses to 4, and the largest in the stack is 6.
+       */
+      expectLastCalledWith(spy, 6);
+    });
+  });
+
+  describe("in chart with bars without strokes", () => {
+    const renderTestCase = createSelectorTestCase((props) => (
+      <BarChart width={200} height={200} data={PageData}>
+        <BarStack stackId="mystackid">
+          <Bar dataKey="uv" id="red" />
+          <Bar dataKey="pv" id="green" />
+          {props.children}
+        </BarStack>
+      </BarChart>
+    ));
+
+    test("selectMaxStrokeWidthOfStack should return zero", () => {
+      const { spy } = renderTestCase((state) =>
+        selectMaxStrokeWidthOfStack(state, "mystackid", false),
+      );
+      expectLastCalledWith(spy, 0);
+    });
+  });
+
+  describe("combineMaxStrokeWidthOfStack", () => {
+    const barSettings = (
+      strokeWidth: number | string | undefined,
+    ): { strokeWidth: number | string | undefined } => ({
+      strokeWidth,
+    });
+
+    it("should return 0 for an empty array", () => {
+      expect(combineMaxStrokeWidthOfStack([])).toBe(0);
+    });
+
+    it("should return the largest of numeric stroke widths", () => {
+      expect(combineMaxStrokeWidthOfStack([barSettings(2), barSettings(6), barSettings(4)])).toBe(
+        6,
+      );
+    });
+
+    it("should parse pixel strings", () => {
+      expect(combineMaxStrokeWidthOfStack([barSettings("3px")])).toBe(3);
+      expect(combineMaxStrokeWidthOfStack([barSettings("5")])).toBe(5);
+      expect(combineMaxStrokeWidthOfStack([barSettings(" 4.5 ")])).toBe(4.5);
+      expect(combineMaxStrokeWidthOfStack([barSettings("+5")])).toBe(5);
+      expect(combineMaxStrokeWidthOfStack([barSettings("5.")])).toBe(5);
+      expect(combineMaxStrokeWidthOfStack([barSettings(".5")])).toBe(0.5);
+      expect(combineMaxStrokeWidthOfStack([barSettings("2e1")])).toBe(20);
+      expect(combineMaxStrokeWidthOfStack([barSettings("3PX")])).toBe(3);
+    });
+
+    it("should ignore undefined, negative, NaN, and non-numeric strokeWidths", () => {
+      expect(
+        combineMaxStrokeWidthOfStack([
+          barSettings(undefined),
+          barSettings(-5),
+          barSettings(NaN),
+          barSettings("bogus"),
+          barSettings(Infinity),
+        ]),
+      ).toBe(0);
+    });
+
+    it("should reject partially numeric strings and non-px units", () => {
+      expect(
+        combineMaxStrokeWidthOfStack([
+          barSettings("6bogus"),
+          barSettings("50%"),
+          barSettings("2em"),
+          barSettings("-3px"),
+          barSettings("1e400"),
+        ]),
+      ).toBe(0);
+    });
+  });
+
+  describe("inflateRectangle", () => {
+    it("should return the same rectangle when inflation is 0", () => {
+      const rect = { x: 10, y: 20, width: 30, height: 40 };
+      expect(inflateRectangle(rect, 0)).toBe(rect);
+    });
+
+    it("should grow the rectangle in every direction", () => {
+      const rect = { x: 10, y: 20, width: 30, height: 40 };
+      expect(inflateRectangle(rect, 3)).toEqual({ x: 7, y: 17, width: 36, height: 46 });
+    });
+
+    it("should normalize rectangles with negative height", () => {
+      /*
+       * With stackOffset=sign, height can be negative, meaning that
+       * y is the bottom edge and the bar goes up from there.
+       */
+      const rect = { x: 10, y: 100, width: 30, height: -25 };
+      expect(inflateRectangle(rect, 3)).toEqual({ x: 7, y: 72, width: 36, height: 31 });
+    });
+
+    it("should normalize rectangles with negative width", () => {
+      const rect = { x: 100, y: 25, width: -50, height: 50 };
+      expect(inflateRectangle(rect, 3)).toEqual({ x: 47, y: 22, width: 56, height: 56 });
+    });
+  });
+
   describe("expandRectangle", () => {
     it("should return undefined if both rectangles are undefined", () => {
       const result = expandRectangle(undefined, undefined);
@@ -643,6 +815,18 @@ describe("BarStack Selectors", () => {
       const rect2 = { x: 5, y: 5, width: 15, height: 15 };
       const result2 = expandRectangle(undefined, rect2);
       expect(result2).toEqual(rect2);
+    });
+
+    it("should normalize a single rectangle with a negative height", () => {
+      const rect = { x: 10, y: 50, width: 20, height: -30 };
+      expect(expandRectangle(rect, undefined)).toEqual({ x: 10, y: 20, width: 20, height: 30 });
+      expect(expandRectangle(undefined, rect)).toEqual({ x: 10, y: 20, width: 20, height: 30 });
+    });
+
+    it("should normalize a single rectangle with a negative width", () => {
+      const rect = { x: 50, y: 10, width: -30, height: 20 };
+      expect(expandRectangle(rect, undefined)).toEqual({ x: 20, y: 10, width: 30, height: 20 });
+      expect(expandRectangle(undefined, rect)).toEqual({ x: 20, y: 10, width: 30, height: 20 });
     });
 
     it("should expand two rectangles that are touching each other", () => {

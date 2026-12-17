@@ -107,7 +107,7 @@ export default function ShadcnLineLabelCustom() {
               <LabelList
                 position="top"
                 offset={12}
-                class="fill-foreground"
+                class="fill-foreground!"
                 fontSize={12}
                 dataKey="browser"
                 formatter={(value) => {

@@ -83,7 +83,7 @@ export default function ShadcnRadialLabel() {
               <LabelList
                 position="insideStart"
                 dataKey="browser"
-                class="fill-white capitalize mix-blend-luminosity"
+                class="fill-white! capitalize mix-blend-luminosity"
                 fontSize={11}
               />
             </RadialBar>

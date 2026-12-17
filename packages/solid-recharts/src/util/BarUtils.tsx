@@ -1,10 +1,10 @@
-// Partial port of recharts 3.8.1 src/util/BarUtils.tsx (commit 7a23854).
+// Ported from recharts 3.11.3 src/util/BarUtils.tsx.
 //
 // Exports `BarRectangle`/`defaultBarShape` for background bars and custom shapes;
 // `MinPointSize` + `minPointSizeCallback` for computeBarRectangles.
 import { createMemo, omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Rectangle, type RectangleProps } from "../shape/Rectangle";
+import { Rectangle } from "../shape/Rectangle";
 import type { BarShapeProps } from "../cartesian/Bar";
 import { Shape } from "./ActiveShapeUtils";
 import { ActiveShape, DataKey } from "./types";
@@ -12,16 +12,11 @@ import { isNullish, isNumber } from "./DataUtils";
 
 export const defaultBarShape = Rectangle;
 
-/** Background shape props omit `value`/`tooltipPosition` (recharts BarBackground L499). */
-export type BarRectangleProps = Omit<BarShapeProps, "value" | "tooltipPosition" | "background"> & {
+/** `value` and `tooltipPosition` are optional: backgrounds render without them. */
+export type BarRectangleProps = BarShapeProps & {
   option: ActiveShape<BarShapeProps, SVGPathElement> | undefined;
-  onMouseEnter?: (e: MouseEvent) => void;
-  onMouseLeave?: (e: MouseEvent) => void;
-  onClick?: (e: MouseEvent) => void;
-  onTransitionEnd?: (e: TransitionEvent) => void;
   dataKey: DataKey<unknown> | undefined;
-  class?: string;
-} & Omit<RectangleProps, "onAnimationStart" | "onAnimationEnd">;
+};
 
 type BarRectangleShapeProps = Omit<BarRectangleProps, "option">;
 

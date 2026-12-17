@@ -13,7 +13,7 @@ const data = [
 
 function yTickValues(container: Element): number[] {
   return Array.from(
-    container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value"),
+    container.querySelectorAll(".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value"),
   )
     .map((t) => Number(t.textContent))
     .filter((n) => !Number.isNaN(n));

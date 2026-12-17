@@ -525,7 +525,7 @@ describe("categorical domain", () => {
             <ExpectAxisDomain assert={reduxDomainSpyB} axisType="xAxis" axisId="xb" />
           </LineChart>
         ));
-        const allXAxes = container.querySelectorAll(".recharts-xAxis");
+        const allXAxes = container.querySelectorAll(".recharts-xAxis-tick-labels");
         expect(allXAxes).toHaveLength(2);
         expectXAxisTicks(allXAxes[0]!, [
           {

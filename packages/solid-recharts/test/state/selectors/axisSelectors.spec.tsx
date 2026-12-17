@@ -38,6 +38,7 @@ import type { RechartsRootState, RechartsStore } from "../../../src/state/store"
 import type { AxisDomain } from "../../../src/util/types";
 import { PageData, misbehavedData } from "../../_data";
 import { createSelectorTestCase } from "../../helper/createSelectorTestCase";
+import { expectLastCalledWith } from "../../helper/expectLastCalledWith";
 import { expectXAxisTicks } from "../../helper/expectAxisTicks";
 import { expectLastCalledWithScale } from "../../helper/expectScale";
 import { render } from "@solidjs/testing-library";
@@ -64,6 +65,34 @@ const data1 = [
 
 describe("axisSelectors", () => {
   describe("selectAxisDomain", () => {
+    it("includes error bars from frozen series data alongside chart-level data", () => {
+      const chartData = Object.freeze([{ value: -10 }, { value: 20 }]);
+      const seriesData = Object.freeze([
+        Object.freeze({ value: -5, error: 2 }),
+        Object.freeze({ value: 30, error: 5 }),
+      ]);
+      const renderTestCase = createSelectorTestCase((props) => (
+        <ComposedChart width={400} height={300} data={chartData}>
+          <YAxis type="number" domain={["dataMin", "dataMax"]} />
+          <Bar dataKey="value" isAnimationActive={false} />
+          <Scatter dataKey="value" data={seriesData} isAnimationActive={false}>
+            <ErrorBar dataKey="error" direction="y" />
+          </Scatter>
+          {props.children}
+        </ComposedChart>
+      ));
+
+      const { spy } = renderTestCase((state) =>
+        selectAxisDomain(state, "yAxis", defaultAxisId, false),
+      );
+
+      expectLastCalledWith(spy, [-10, 35]);
+      expect(seriesData).toEqual([
+        { value: -5, error: 2 },
+        { value: 30, error: 5 },
+      ]);
+    });
+
     it("should return undefined if there is no data in the chart", () => {
       const renderTestCase = createSelectorTestCase((props) => (
         <BarChart data={[]} width={100} height={100}>

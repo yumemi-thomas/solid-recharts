@@ -13,7 +13,8 @@ import {
 } from "./axisSelectors";
 import { combineStackedData } from "./combiners/combineStackedData";
 import type { StackSeries } from "../../util/stacks/stackTypes";
-import { isNullish } from "../../util/DataUtils";
+import { isNullish, mathSign } from "../../util/DataUtils";
+import { minPointSizeCallback } from "../../util/BarUtils";
 import { BarPositionPosition, getBandSizeOfAxis, StackId } from "../../util/ChartUtils";
 import { DataKey, LayoutType, TickItem } from "../../util/types";
 import { BarRectangleItem, computeBarRectangles } from "../../cartesian/Bar";
@@ -217,6 +218,78 @@ export const selectStackedDataOfItem = (
     selectSynchronisedBarSettings(state, id),
   );
 
+/**
+ * When a stacked segment is shorter than its `minPointSize`, it gets inflated to that minimum size.
+ * That inflation always keeps the segment's base-ward edge (the edge touching the previous segment in
+ * the stack) fixed and only extends the far edge - so a segment stacked on top of an inflated one would
+ * otherwise start from the segment's *natural* (un-inflated) position and overlap it.
+ *
+ * This selector computes, per data index, how far the segments *before* this one in the stack were
+ * pushed out by their own `minPointSize` inflation, so that this segment's whole rectangle can be
+ * translated by the same amount and stay attached without overlapping.
+ *
+ * Sign follows the same convention as the per-segment inflation delta: positive means "further away
+ * from the stack's zero baseline", matching whichever direction that already means in
+ * `computeBarRectangles` for the given layout.
+ */
+export const selectStackedMinPointSizeShift = (
+  state: RechartsRootState,
+  id: GraphicalItemId,
+  isPanorama: boolean,
+): ReadonlyArray<number> | undefined => {
+  const barSettings = selectSynchronisedBarSettings(state, id);
+  if (barSettings?.stackId == null) {
+    return undefined;
+  }
+  const stackGroup = selectBarStackGroups(state, id, isPanorama)?.[barSettings.stackId];
+  if (stackGroup == null) {
+    return undefined;
+  }
+  const layout = selectChartLayout(state);
+  const numericAxis = selectAxisWithScaleForGraphicalItem(
+    state,
+    layout === "horizontal" ? "yAxis" : "xAxis",
+    id,
+    isPanorama,
+  );
+  if (numericAxis?.scale == null) {
+    return undefined;
+  }
+  const { scale } = numericAxis;
+  const { stackedData, graphicalItems } = stackGroup;
+  const myIndex = graphicalItems.findIndex((item) => item.id === barSettings.id);
+  if (myIndex <= 0) {
+    return undefined;
+  }
+  const shifts: Array<number> = [];
+  for (let seriesIndex = 0; seriesIndex < myIndex; seriesIndex++) {
+    const series = stackedData[seriesIndex];
+    const item = graphicalItems[seriesIndex];
+    if (series == null || item == null || item.type !== "bar") {
+      continue;
+    }
+    const getMinPointSize = minPointSizeCallback(item.minPointSize, 0);
+    series.forEach((point, dataIndex) => {
+      if (point == null) {
+        return;
+      }
+      const start = scale.map(point[0]);
+      const end = scale.map(point[1]);
+      if (start == null || end == null) {
+        return;
+      }
+      const naturalSize = layout === "horizontal" ? start - end : end - start;
+      const minPointSize = getMinPointSize(point[1], dataIndex);
+      if (Math.abs(minPointSize) > 0 && Math.abs(naturalSize) < Math.abs(minPointSize)) {
+        const delta =
+          mathSign(naturalSize || minPointSize) * (Math.abs(minPointSize) - Math.abs(naturalSize));
+        shifts[dataIndex] = (shifts[dataIndex] ?? 0) + delta;
+      }
+    });
+  }
+  return shifts;
+};
+
 export const selectBarRectangles = (
   state: RechartsRootState,
   id: GraphicalItemId,
@@ -236,6 +309,7 @@ export const selectBarRectangles = (
   const bandSize = selectAxisBandSize(state, id, isPanorama);
   const barSettings = selectSynchronisedBarSettings(state, id);
   const stackedData = selectStackedDataOfItem(state, id, isPanorama);
+  const stackedMinPointSizeShift = selectStackedMinPointSizeShift(state, id, isPanorama);
 
   if (
     barSettings == null ||
@@ -284,6 +358,7 @@ export const selectBarRectangles = (
     yAxisTicks,
     displayedData,
     stackedData,
+    stackedMinPointSizeShift,
     stackedDomain,
     cells,
     dataStartIndex,

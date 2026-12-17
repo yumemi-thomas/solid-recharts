@@ -274,7 +274,7 @@ export const selectRadialBarSectors = (
   const stackedDomain: ReadonlyArray<unknown> | null =
     stackedData != null ? numericAxis.scale.domain() : null;
 
-  const { dataKey, minPointSize } = settings;
+  const { dataKey, minAngle, minPointSize } = settings;
   const { cx, cy, startAngle, endAngle } = polarViewBox;
   const displayedData: ChartData = chartData.slice(dataStartIndex, dataEndIndex + 1);
   return computeRadialBarDataItems({
@@ -289,6 +289,7 @@ export const selectRadialBarSectors = (
     displayedData,
     endAngle,
     layout,
+    minAngle,
     minPointSize,
     pos,
     radiusAxis,
@@ -301,8 +302,7 @@ export const selectRadialBarSectors = (
 };
 
 // One legend entry per displayed data row (recharts' selectRadialBarLegendPayload).
-// Faithful to reference: reads `name`/`fill` straight off each row — RadialBar's
-// legend does NOT merge <Cell> props (unlike the sectors / Pie legend).
+// The component adds the color: it depends on the Cells, the theme and the RadialBar props.
 export const selectRadialBarLegendPayload = (
   state: RechartsRootState,
   legendType: LegendType | undefined,
@@ -317,11 +317,9 @@ export const selectRadialBarLegendPayload = (
   }
   return displayedData.map((entry): LegendPayload => {
     const nameRaw: unknown = getValueByDataKey(entry, "name");
-    const fillRaw: unknown = getValueByDataKey(entry, "fill");
     return {
       type: legendType,
       value: isNumOrStr(nameRaw) ? String(nameRaw) : undefined,
-      color: typeof fillRaw === "string" ? fillRaw : undefined,
       payload: typeof entry === "object" && entry != null ? entry : undefined,
     };
   });

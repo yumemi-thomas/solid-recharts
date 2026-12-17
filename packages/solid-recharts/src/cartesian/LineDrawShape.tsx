@@ -1,4 +1,4 @@
-// Ported from recharts 3.9.0 src/cartesian/LineDrawShape.tsx.
+// Ported from recharts 3.11.3 src/cartesian/LineDrawShape.tsx.
 //
 // The default shape for <Line>. During the entrance animation the line is
 // progressively revealed via the `strokeDasharray` SVG attribute: the visible
