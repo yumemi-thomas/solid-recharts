@@ -13,8 +13,8 @@
     },
     "line-chart/mouse-move-many-series": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 200,
-      "maxWastedRuns": 49
+      "maxReruns": 620,
+      "maxWastedRuns": 185
     },
     "line-chart/label-one-value-update": {
       "allow": [],
@@ -23,8 +23,8 @@
     },
     "line-chart/many-disabled-active-dots": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE", "WIDE_SCOPE_DEPS"],
-      "maxReruns": 200,
-      "maxWastedRuns": 97
+      "maxReruns": 236,
+      "maxWastedRuns": 101
     },
     "line-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],

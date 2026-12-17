@@ -573,6 +573,7 @@ it("line-chart/many-disabled-active-dots skips inactive series subscriptions", a
   hover(wrapper, FIRST_POINT_X);
   const { artifact } = await captureArtifact(() => hover(wrapper, SECOND_POINT_X), {
     scenario: "line-chart/many-disabled-active-dots",
+    attribution: { historyLimit: 2000 },
   });
   expect(container.querySelectorAll(".recharts-active-dot")).toHaveLength(0);
   expect(container.querySelectorAll(".recharts-tooltip-item")).toHaveLength(keys.length);
@@ -601,6 +602,7 @@ it("line-chart/mouse-move-many-series builds the tooltip payload once per move",
   hover(wrapper, FIRST_POINT_X);
   const { artifact } = await captureArtifact(() => hover(wrapper, SECOND_POINT_X), {
     scenario: "line-chart/mouse-move-many-series",
+    attribution: { historyLimit: 2000 },
   });
   expect(container.querySelectorAll(".recharts-tooltip-item")).toHaveLength(keys.length);
   assertBudgetFile(artifact, budgets);
