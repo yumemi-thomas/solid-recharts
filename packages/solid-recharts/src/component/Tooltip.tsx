@@ -18,9 +18,16 @@ import {
   ValueType,
 } from "./DefaultTooltipContent";
 import { TooltipBoundingBox } from "./TooltipBoundingBox";
-import { TooltipCursor, CursorDefinition } from "./Cursor";
+import { TooltipCursor, CursorDefinition, isCursorDrawn } from "./Cursor";
+import { selectChartName } from "../state/selectors/rootPropsSelectors";
 import { getUniqPayload, UniqueOption } from "../util/payload/getUniqPayload";
-import { AllowInDimension, AnimationDuration, Coordinate, EasingInput } from "../util/types";
+import {
+  AllowInDimension,
+  AnimationDuration,
+  Coordinate,
+  EasingInput,
+  type TooltipEventType,
+} from "../util/types";
 import { useViewBox } from "../context/chartLayoutContext";
 import { useAccessibilityLayer } from "../context/accessibilityContext";
 import { resolveDefaultProps } from "../util/resolveDefaultProps";
@@ -235,11 +242,28 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
 
   const portal = (): HTMLElement | null => props.portal ?? tooltipPortalFromContext();
 
+  // recharts mounts the Cursor while the tooltip is active (Tooltip.tsx:441-449), and it draws nothing for the
+  // items of most charts: it is mounted here only when it draws.
+  const chartName = useAppSelector(selectChartName);
+  const cursorEventType = (): TooltipEventType | undefined => {
+    const eventType = tooltipEventType();
+    return finalIsActive() &&
+      eventType != null &&
+      isCursorDrawn({
+        cursor: merged.cursor,
+        coordinate: coordinate(),
+        tooltipEventType: eventType,
+        chartName: chartName(),
+      })
+      ? eventType
+      : undefined;
+  };
+
   return (
     <>
       {/* The cursor is an SVG highlight (renders inline, NOT in the HTML portal),
           shown alongside the box while the tooltip is active. */}
-      <Show when={finalIsActive() ? tooltipEventType() : undefined}>
+      <Show when={cursorEventType()}>
         {(eventType) => (
           <TooltipCursor
             cursor={merged.cursor}

@@ -140,16 +140,28 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
   return renderCursor(props, allShapes);
 }
 
+/**
+ * False when the cursor draws nothing: no `cursor`, no coordinate, or a tooltip of the items outside of a
+ * ScatterChart (recharts' `CursorInternal` returns null then, src/component/Cursor.tsx:111-113).
+ */
+export function isCursorDrawn(
+  cursor: Pick<CursorConnectedProps, "cursor" | "coordinate" | "tooltipEventType"> & {
+    chartName: string | undefined;
+  },
+): boolean {
+  return (
+    Boolean(cursor.cursor) &&
+    cursor.coordinate != null &&
+    (cursor.chartName === "ScatterChart" || cursor.tooltipEventType === "axis")
+  );
+}
+
 function renderCursor(props: CursorConnectedProps, shapes: CursorShapes): JSX.Element {
   // All reactive reads happen in this memo (a tracking scope); it returns plain
   // shape DATA so the <Show> children below only read plain object properties.
   const cursorShape = createMemo<CursorShape>(() => {
     const coordinate = props.coordinate;
-    if (
-      !props.cursor ||
-      coordinate == null ||
-      (props.chartName !== "ScatterChart" && props.tooltipEventType !== "axis")
-    ) {
+    if (coordinate == null || !isCursorDrawn(props)) {
       return null;
     }
     if (props.chartName === "ScatterChart") {
