@@ -56,6 +56,31 @@ function crossesBoundary(event: MouseEvent): boolean {
 }
 
 /**
+ * The event a handler gets for an enter or leave derived from a `mouseover` / `mouseout`: the native
+ * event, reporting the `type` of React's synthetic event (`mouseenter` / `mouseleave`). recharts keys the
+ * throttling of the chart's external events by that type (`throttledEvents={['mouseenter']}`,
+ * externalEventsMiddleware.ts), and a handler reading `event.type` sees what it sees in recharts.
+ */
+function isCallable(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === "function";
+}
+
+function withEventType<E extends MouseEvent>(event: E, type: "mouseenter" | "mouseleave"): E {
+  if (event.type === type) {
+    return event;
+  }
+  return new Proxy(event, {
+    get(target, prop) {
+      if (prop === "type") {
+        return type;
+      }
+      const value: unknown = Reflect.get(target, prop);
+      return isCallable(value) ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
  * The elements of one graphical item. The pointer is over one of them at a time, so an element that is
  * entered again before the pointer left it (it was re-created under the pointer, or moved to the active
  * layer) reports no second enter, while entering another element of the item always reports one, as in
@@ -84,13 +109,13 @@ export function createMouseBoundary<E extends MouseEvent>(
     }
     group.entered = self;
     leftOnMouseOut = false;
-    onEnter(event);
+    onEnter(withEventType(event, "mouseenter"));
   };
   const leave = (event: E): void => {
     if (group.entered === self) {
       group.entered = undefined;
     }
-    onLeave(event);
+    onLeave(withEventType(event, "mouseleave"));
   };
   return {
     onMouseOver: (event) => {

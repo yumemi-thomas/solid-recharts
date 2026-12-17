@@ -95,6 +95,11 @@ function isChartSurface(target: EventTarget | null): boolean {
   return target instanceof Element && target.matches("svg.recharts-surface");
 }
 
+const isWrapperMouseEvent = (
+  event: Event,
+): event is MouseEvent & { currentTarget: HTMLDivElement } =>
+  event instanceof MouseEvent && event.currentTarget instanceof HTMLDivElement;
+
 export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
   // The wrapper div doubles as the Tooltip's portal target (as in recharts, where
   // the same node is passed to setTooltipPortal). The ref sets a signal that the
@@ -189,6 +194,10 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
 
   const setWrapperRef = (el: HTMLDivElement) => {
     setTooltipPortal(el);
+    el.addEventListener("mouseover", handleMouseOverCapture, {
+      capture: true,
+      signal: wrapperListeners.signal,
+    });
     const forwarded = props.ref;
     if (typeof forwarded === "function") {
       forwarded(el);
@@ -313,6 +322,19 @@ export const RechartsWrapper = (props: RechartsWrapperProps): JSX.Element => {
     handleMouseEnter,
     handleMouseLeave,
   );
+
+  // React dispatches the enter events it derives from one `mouseover` from the outermost element inward,
+  // so recharts runs the chart's onMouseEnter before an item's (RechartsWrapper.tsx:290-296, 441;
+  // Pie.tsx:1044). An item's boundary is a delegated handler too, and Solid runs those from the target
+  // outward, so the chart's boundary also listens in the capture phase. The delegated `onMouseOver`
+  // stays for a target portaled out of the wrapper's DOM; the boundary ignores a second enter.
+  const handleMouseOverCapture = (event: Event): void => {
+    if (isWrapperMouseEvent(event)) {
+      boundary.onMouseOver(event);
+    }
+  };
+  const wrapperListeners = new AbortController();
+  onCleanup(() => wrapperListeners.abort());
 
   const dispatchExternalMouseEvent = (
     handler: RechartsWrapperProps["onClick"],

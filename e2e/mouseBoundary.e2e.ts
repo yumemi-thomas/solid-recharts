@@ -6,7 +6,10 @@ import type { Locator, Page } from "@playwright/test";
 // onMouseEnter / onMouseLeave from React, which derives them from mouseover / mouseout
 // (RechartsWrapper.tsx:298-306, 442; Pie.tsx:1044-1045; Bar.tsx). Chromium sends no native mouseleave to
 // the ancestors of an element inserted under the pointer (an active bar moved to its zIndex layer, the
-// active dot), so leaving the chart in one move from there must still report the leave.
+// active dot), so leaving the chart in one move from there must still report the leave. React dispatches
+// the enters it derives from one `mouseover` from the outermost element inward, so the chart's
+// onMouseEnter comes before the item's (RechartsWrapper.tsx:290-296, 441; captured from recharts 3.11.3:
+// ["pie1:chart.enter","pie1:item.enter.A"]).
 
 async function readEvents(page: Page): Promise<ReadonlyArray<string>> {
   return page.evaluate(() => {
@@ -55,7 +58,7 @@ test("a hovered Pie sector keeps its element, and leaving the chart in one move 
   await page.mouse.move(1270, 790);
   await expect
     .poll(() => readEvents(page))
-    .toEqual(["pie:item.enter", "pie:item.leave", "pie:chart.leave"]);
+    .toEqual(["pie:chart.enter", "pie:item.enter", "pie:item.leave", "pie:chart.leave"]);
 });
 
 test("an active Bar moved to its zIndex layer reports one enter and one leave", async ({
@@ -70,7 +73,7 @@ test("an active Bar moved to its zIndex layer reports one enter and one leave", 
   await page.mouse.move(1270, 790);
   await expect
     .poll(() => readEvents(page))
-    .toEqual(["bar:item.enter", "bar:item.leave", "bar:chart.leave"]);
+    .toEqual(["bar:chart.enter", "bar:item.enter", "bar:item.leave", "bar:chart.leave"]);
 });
 
 test("leaving a LineChart in one move from its active dot reports the chart leave", async ({

@@ -105,6 +105,7 @@ const events = () => (
       <PieChart
         width={400}
         height={300}
+        onMouseEnter={logEvent("pie:chart.enter")}
         onMouseLeave={logEvent("pie:chart.leave")}
         onTouchEnd={logEvent("pie:chart.touchend")}
       >
@@ -123,7 +124,13 @@ const events = () => (
       </PieChart>
     </div>
     <div data-testid="events-bar">
-      <BarChart width={400} height={300} data={data} onMouseLeave={logEvent("bar:chart.leave")}>
+      <BarChart
+        width={400}
+        height={300}
+        data={data}
+        onMouseEnter={logEvent("bar:chart.enter")}
+        onMouseLeave={logEvent("bar:chart.leave")}
+      >
         <XAxis dataKey="name" />
         <YAxis />
         <Tooltip />

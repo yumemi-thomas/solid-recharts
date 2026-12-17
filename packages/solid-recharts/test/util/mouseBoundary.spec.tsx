@@ -269,3 +269,81 @@ describe("enter and leave derived from mouseover and mouseout", () => {
     expect(onTouchEnd).toHaveBeenCalledTimes(1);
   });
 });
+
+// React dispatches the onMouseEnter events it derives from one `mouseover` from the outermost element to
+// the innermost (EnterLeaveEventPlugin), so recharts calls the chart's onMouseEnter
+// (vendor/recharts-reference/src/chart/RechartsWrapper.tsx:290-296, 441) before the item's (Pie.tsx:1044,
+// and the Bar item handlers). Order captured from recharts 3.11.3 in Chromium:
+// ["pie1:chart.enter","pie1:item.enter.A"], ["bar1:chart.enter","bar1:item.enter.b"].
+describe("enter order", () => {
+  it("Pie: chart onMouseEnter runs before the item onMouseEnter on one mouseover from outside", () => {
+    const order: string[] = [];
+    const { container } = render(() => (
+      <PieChart width={400} height={400} onMouseEnter={() => order.push("chart")}>
+        <Pie
+          data={data}
+          dataKey="uv"
+          isAnimationActive={false}
+          onMouseEnter={() => order.push("item")}
+        />
+      </PieChart>
+    ));
+    const path = nthElement(container, ".recharts-pie-sector path", 1);
+    fireEvent.mouseOver(path, { relatedTarget: document.body });
+    flush();
+    expect(order).toEqual(["chart", "item"]);
+  });
+
+  it("Bar: chart onMouseEnter runs before the item onMouseEnter on one mouseover from outside", () => {
+    const order: string[] = [];
+    const { container } = render(() => (
+      <BarChart width={400} height={400} data={data} onMouseEnter={() => order.push("chart")}>
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Bar dataKey="uv" isAnimationActive={false} onMouseEnter={() => order.push("item")} />
+      </BarChart>
+    ));
+    const rect = nthElement(container, ".recharts-bar-rectangle path", 1);
+    fireEvent.mouseOver(rect, { relatedTarget: document.body });
+    flush();
+    expect(order).toEqual(["chart", "item"]);
+  });
+});
+
+// recharts gets these handlers from React, whose synthetic onMouseEnter / onMouseLeave events have the type
+// "mouseenter" / "mouseleave"; the chart's external events are throttled by that type
+// (vendor/recharts-reference/src/state/externalEventsMiddleware.ts, `reactEvent.type`).
+describe("derived enter and leave events report React's event type", () => {
+  it("Pie item and chart handlers see mouseenter / mouseleave", () => {
+    const types: string[] = [];
+    const { container } = render(() => (
+      <PieChart
+        width={400}
+        height={400}
+        onMouseEnter={(_state, event) => types.push(`chart:${event.type}`)}
+        onMouseLeave={(_state, event) => types.push(`chart:${event.type}`)}
+      >
+        <Pie
+          data={data}
+          dataKey="uv"
+          isAnimationActive={false}
+          onMouseEnter={(_entry, _index, event) => types.push(`item:${event.type}`)}
+          onMouseLeave={(_entry, _index, event) => types.push(`item:${event.type}`)}
+        />
+      </PieChart>
+    ));
+    const path = nthElement(container, ".recharts-pie-sector path", 1);
+    fireEvent.mouseOver(path, { relatedTarget: document.body });
+    flush();
+    fireEvent.mouseOut(nthElement(container, ".recharts-pie-sector path", 1), {
+      relatedTarget: document.body,
+    });
+    flush();
+    expect(types).toEqual([
+      "chart:mouseenter",
+      "item:mouseenter",
+      "item:mouseleave",
+      "chart:mouseleave",
+    ]);
+  });
+});
