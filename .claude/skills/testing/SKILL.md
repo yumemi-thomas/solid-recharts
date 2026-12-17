@@ -78,8 +78,8 @@ There is **no accepted code**, global or per spec: `GLOBALLY_ACCEPTED_DIAGNOSTIC
 that way. The one exception is a budget scenario: `test/performance/budgets.json` lists the codes each
 scenario may emit (`allow`), the budget spec asserts the capture against that entry and then calls
 `acceptInRunningTest(allow)`, so the guard accepts exactly those codes for that one test. Today only
-`EFFECT_RELAY_TEAR` is allowed, in `sankey/mount` and `bar-chart/mouse-move-large-active-bar`
-(ADR-0002, "Diagnostics"). **Adding a code requires a justification in the commit/PR** that references
+`EFFECT_RELAY_TEAR` is allowed: in `sankey/mount` and `bar-chart/mouse-move-large-active-bar`, and in
+the `gate/…` steps of the diagnostics gate where it fires (ADR-0002, "Diagnostics"). **Adding a code requires a justification in the commit/PR** that references
 the diagnostics catalog or the recharts behavior being matched. Prefer fixing the code under test.
 
 ### Testing that a misuse produces a diagnostic
@@ -120,6 +120,18 @@ caps to those numbers.
 
 Name memos/effects (`{ name: "…" }`) you want to budget: attribution is only as readable as the
 names in it.
+
+### The diagnostics gate (`test/performance/chartDiagnosticsGate.spec.tsx`)
+
+The global guard runs with attribution off, so it never sees the engine findings (`WIDE_SCOPE_DEPS`,
+`HUGE_FAN_IN`, `HUGE_FAN_OUT`, `UNSTABLE_MEMO_OUTPUT`, `EFFECT_RELAY_TEAR`, …). The gate drives every
+chart type (Line, Area, Bar, Composed, Scatter, Pie, Radar, RadialBar, Funnel, Treemap, Sankey,
+Sunburst, and a synced pair) through mount, hover, item hover/click, keyboard, Legend hover and toggle,
+Brush drag, data update / append / replace, resize and unmount, at 10 points and at 1,000 to 20,000,
+plus 100 resizes in a row, and captures each step with attribution on. A step fails on any diagnostic
+unless budgets.json has a `gate/<case>@<size>/<step>` entry whose `allow` lists it; a step without an
+entry allows nothing. To list what a new step emits, run it once without asserting and read
+`artifact.diagnostics`.
 
 ### Real browser (Playwright)
 

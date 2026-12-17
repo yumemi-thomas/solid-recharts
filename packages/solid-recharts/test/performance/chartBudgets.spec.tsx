@@ -16,7 +16,8 @@
 // `coordinate` replaced the current ones every time.)
 //
 // Diagnostics: no scenario reports any, except one `EFFECT_RELAY_TEAR` in two (the
-// only code budgets.json still allows, and only there): a Sankey mount, whose computed
+// only code budgets.json allows; its other entries are the `gate/…` steps of
+// chartDiagnosticsGate.spec.tsx): a Sankey mount, whose computed
 // data is derived from its props and reaches the store from an effect one flush later,
 // and a move between the items of a 1000-point Bar with an active shape (ADR-0002,
 // "Diagnostics"). The scenario asserts its capture, then the global guard accepts what

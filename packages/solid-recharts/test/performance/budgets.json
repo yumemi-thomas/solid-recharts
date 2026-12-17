@@ -238,6 +238,150 @@
       "allow": [],
       "maxReruns": 54,
       "maxWastedRuns": 10
+    },
+    "gate/area/full@10/data-update-one": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/area/full@10/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/area/full@10/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/full@10/data-append": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/full@10/data-replace": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/full@10/data-update-one": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/full@10/hover-move": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/full@10/keyboard": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/full@10/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/full@10/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/bar/plain@5000/hover-move": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@10/data-append": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@10/data-replace": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@10/data-update-one": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@10/hover-move": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@10/keyboard": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@10/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@10/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@1000/data-append": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@1000/data-replace": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@1000/data-update-one": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@1000/hover-move": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@1000/keyboard": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@1000/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/composed/full@1000/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/funnel@10/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/funnel@1000/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/line/full@10/data-update-one": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/line/full@10/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/line/full@10/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/pie@10/data-append": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/pie@10/data-replace": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/pie@10/data-update-one": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/pie@10/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/pie@1000/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/radar@10/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/radar@1000/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/radialbar@10/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/radialbar@1000/legend-toggle": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/sankey@1000/mount": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/sankey@1000/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/sankey@12/mount": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/sankey@12/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/scatter@10/data-append": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/scatter@10/data-replace": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/sync@10/data-update-one": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/treemap@10/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
+    },
+    "gate/treemap@1000/resize": {
+      "allow": ["EFFECT_RELAY_TEAR"]
     }
   }
 }
