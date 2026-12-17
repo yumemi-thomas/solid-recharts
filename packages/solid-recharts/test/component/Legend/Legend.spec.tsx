@@ -99,7 +99,10 @@ const expectedLegendTypeSymbolsWithoutColor: LegendTypeTestCases = [
     selector: "path.recharts-legend-icon",
     expectedAttributes: {
       // d attribute path is sensitive to whitespace!
-      d: `M0,16h10.666666666666666A5.333333333333333,5.333333333333333,0,1,1,21.333333333333332,16H32M21.333333333333332,16A5.333333333333333,5.333333333333333,0,1,1,10.666666666666666,16`,
+      d: `M0,16h10.666666666666666
+            A5.333333333333333,5.333333333333333,0,1,1,21.333333333333332,16
+            H32M21.333333333333332,16
+            A5.333333333333333,5.333333333333333,0,1,1,10.666666666666666,16`,
       fill: "none",
       "stroke-width": "4",
       class: "recharts-legend-icon",
@@ -215,7 +218,10 @@ const expectedLegendTypeSymbolsWithColor = (color: string): LegendTypeTestCases 
     selector: "path.recharts-legend-icon",
     expectedAttributes: {
       // d attribute path is sensitive to whitespace!
-      d: `M0,16h10.666666666666666A5.333333333333333,5.333333333333333,0,1,1,21.333333333333332,16H32M21.333333333333332,16A5.333333333333333,5.333333333333333,0,1,1,10.666666666666666,16`,
+      d: `M0,16h10.666666666666666
+            A5.333333333333333,5.333333333333333,0,1,1,21.333333333333332,16
+            H32M21.333333333333332,16
+            A5.333333333333333,5.333333333333333,0,1,1,10.666666666666666,16`,
       fill: "none",
       "stroke-width": "4",
       class: "recharts-legend-icon",

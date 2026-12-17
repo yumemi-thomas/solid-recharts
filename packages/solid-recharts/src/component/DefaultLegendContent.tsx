@@ -311,7 +311,11 @@ const LegendIcon = (props: {
             stroke-width={4}
             fill="none"
             stroke={color()}
-            d={`M0,${halfSize}h${thirdSize}A${sixthSize},${sixthSize},0,1,1,${2 * thirdSize},${halfSize}H${SIZE}M${2 * thirdSize},${halfSize}A${sixthSize},${sixthSize},0,1,1,${thirdSize},${halfSize}`}
+            // recharts' template literal, whitespace included (DefaultLegendContent.tsx:391-394).
+            d={`M0,${halfSize}h${thirdSize}
+            A${sixthSize},${sixthSize},0,1,1,${2 * thirdSize},${halfSize}
+            H${SIZE}M${2 * thirdSize},${halfSize}
+            A${sixthSize},${sixthSize},0,1,1,${thirdSize},${halfSize}`}
             class="recharts-legend-icon"
           />
         </Match>
