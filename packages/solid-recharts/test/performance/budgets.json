@@ -3,12 +3,12 @@
   "scenarios": {
     "line-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 98,
-      "maxWastedRuns": 11
+      "maxReruns": 84,
+      "maxWastedRuns": 9
     },
     "line-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 28,
+      "maxReruns": 26,
       "maxWastedRuns": 1,
       "scopes": {
         "activePoint": 1,
@@ -22,8 +22,8 @@
     },
     "line-chart/mouse-move-between-points": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 33,
-      "maxWastedRuns": 10,
+      "maxReruns": 27,
+      "maxWastedRuns": 6,
       "scopes": {
         "activePoint": 1,
         "finalPayload": 1
@@ -40,23 +40,23 @@
     },
     "line-chart/data-update": {
       "allow": [],
-      "maxReruns": 34,
-      "maxWastedRuns": 8,
+      "maxReruns": 21,
+      "maxWastedRuns": 4,
       "scopes": {
         "axisRender": 2,
         "finalTicks": 0,
         "positionedTicks": 0,
-        "finalPayload": 1
+        "finalPayload": 0
       }
     },
     "bar-chart/mount": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 101,
-      "maxWastedRuns": 12
+      "maxReruns": 86,
+      "maxWastedRuns": 10
     },
     "bar-chart/mouse-enter": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 20,
+      "maxReruns": 19,
       "maxWastedRuns": 1,
       "scopes": {
         "finalPayload": 1
@@ -69,8 +69,8 @@
     },
     "bar-chart/mouse-move-between-points": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 28,
-      "maxWastedRuns": 9,
+      "maxReruns": 22,
+      "maxWastedRuns": 5,
       "scopes": {
         "finalPayload": 1
       }
@@ -85,59 +85,79 @@
     },
     "bar-chart/data-update": {
       "allow": ["WIDE_SCOPE_DEPS"],
-      "maxReruns": 34,
-      "maxWastedRuns": 8,
+      "maxReruns": 21,
+      "maxWastedRuns": 4,
       "scopes": {
         "axisRender": 2,
         "finalTicks": 0,
         "positionedTicks": 0,
-        "finalPayload": 1
+        "finalPayload": 0
       }
     },
     "scatter-chart/mount": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 99,
-      "maxWastedRuns": 12
+      "maxReruns": 84,
+      "maxWastedRuns": 10
     },
     "pie-chart/mount": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 48,
-      "maxWastedRuns": 4
+      "maxReruns": 41,
+      "maxWastedRuns": 2
     },
     "sankey/mount": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 30,
-      "maxWastedRuns": 3
+      "maxReruns": 26,
+      "maxWastedRuns": 1
     },
     "line-chart/mount-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 96,
-      "maxWastedRuns": 11
+      "maxReruns": 83,
+      "maxWastedRuns": 9
     },
     "area-chart/mount-large": {
       "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 86,
-      "maxWastedRuns": 9
+      "maxReruns": 75,
+      "maxWastedRuns": 7
     },
     "bar-chart/mount-large": {
       "allow": ["HUGE_FAN_IN", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 101,
-      "maxWastedRuns": 12
+      "maxReruns": 86,
+      "maxWastedRuns": 10
     },
     "scatter-chart/mount-large": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 99,
-      "maxWastedRuns": 12
+      "maxReruns": 84,
+      "maxWastedRuns": 10
     },
     "pie-chart/mount-large": {
       "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
-      "maxReruns": 48,
-      "maxWastedRuns": 4
+      "maxReruns": 41,
+      "maxWastedRuns": 2
     },
     "line-chart/data-update-dense-axis": {
       "allow": [],
-      "maxReruns": 24,
-      "maxWastedRuns": 5
+      "maxReruns": 21,
+      "maxWastedRuns": 4
+    },
+    "pie-chart/mouse-move-large": {
+      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 26,
+      "maxWastedRuns": 7
+    },
+    "scatter-chart/mouse-move-large": {
+      "allow": ["IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 28,
+      "maxWastedRuns": 4
+    },
+    "bar-chart/mouse-move-large-active-bar": {
+      "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 49,
+      "maxWastedRuns": 10
+    },
+    "line-chart/one-label-update-dense-axis": {
+      "allow": [],
+      "maxReruns": 56,
+      "maxWastedRuns": 16
     }
   }
 }

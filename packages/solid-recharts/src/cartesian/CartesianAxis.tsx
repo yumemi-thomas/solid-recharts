@@ -10,7 +10,7 @@
 //  - Element-form `tick` and `label` are not supported: Solid can't clone an element with new props.
 //    Use the function form.
 import { type CamelSvgProps } from "../util/svgPropertiesNoEvents";
-import { shallowEqualItems } from "../util/ShallowEqual";
+import { shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
 import { createEffect, createMemo, createSignal, For, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { getTicks } from "./getTicks";
@@ -306,15 +306,20 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
   );
 
   const ownSvgProps = omit(props, "children", "label", "ticks");
-  const lineProps = createMemo((): Record<string, unknown> => ({
-    ...svgPropertiesNoEvents({ ...ownSvgProps }),
-    stroke: axisTheme().stroke,
-    "stroke-width": axisTheme().strokeWidth,
-    "stroke-opacity": axisTheme().strokeOpacity,
-    "stroke-dasharray": axisTheme().strokeDasharray,
-    fill: "none",
-  }));
-  const tickTextSvgProps = createMemo(() => svgPropertiesNoEventsKeepCase({ ...ownSvgProps }));
+  const lineProps = createMemo(
+    (): Record<string, unknown> => ({
+      ...svgPropertiesNoEvents({ ...ownSvgProps }),
+      stroke: axisTheme().stroke,
+      "stroke-width": axisTheme().strokeWidth,
+      "stroke-opacity": axisTheme().strokeOpacity,
+      "stroke-dasharray": axisTheme().strokeDasharray,
+      fill: "none",
+    }),
+    { equals: shallowEqual },
+  );
+  const tickTextSvgProps = createMemo(() => svgPropertiesNoEventsKeepCase({ ...ownSvgProps }), {
+    equals: shallowEqual,
+  });
   const labelsStyle = createMemo((): JSX.CSSProperties => ({ ...typography(), ...props.style }));
 
   const [labelsGroup, setLabelsGroup] = createSignal<SVGGElement | undefined>(undefined, {
@@ -368,21 +373,34 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
     { equals: shallowEqualItems },
   );
 
-  const positionedTicks = createMemo<ReadonlyArray<PositionedTick>>(() =>
-    finalTicks().map((entry) => ({
-      entry,
-      ...getTickLineCoord(
+  const tickWidth = createMemo(() => props.width);
+  const tickHeight = createMemo(() => props.height);
+  const visibleCount = createMemo(() => finalTicks().length);
+  // A tick that did not move keeps its object, so that only the ticks that changed render again.
+  const positionedTicks = createMemo<ReadonlyArray<PositionedTick>>((previous) =>
+    finalTicks().map((entry, i) => {
+      const current = {
         entry,
-        props.x,
-        props.y,
-        props.width,
-        props.height,
-        props.orientation,
-        props.tickSize,
-        props.mirror,
-        props.tickMargin,
-      ),
-    })),
+        ...getTickLineCoord(
+          entry,
+          props.x,
+          props.y,
+          props.width,
+          props.height,
+          props.orientation,
+          props.tickSize,
+          props.mirror,
+          props.tickMargin,
+        ),
+      };
+      const prev = previous?.[i];
+      return prev != null &&
+        shallowEqual(entry, prev.entry) &&
+        shallowEqual(current.tick, prev.tick) &&
+        shallowEqual(current.line, prev.line)
+        ? prev
+        : current;
+    }),
   );
 
   const textAnchor = (): TextAnchor =>
@@ -417,14 +435,14 @@ export const CartesianAxis = (outsideProps: CartesianAxisProps): JSX.Element => 
       fill: axisTheme().stroke,
       x: item.tick.x,
       y: item.tick.y,
-      width: props.width,
-      height: props.height,
+      width: tickWidth(),
+      height: tickHeight(),
       name: props.name,
       orientation: props.orientation,
       index,
       // The tick as getTicks returns it, as recharts passes it (CartesianAxis.tsx:496).
       payload: entry,
-      visibleTicksCount: finalTicks().length,
+      visibleTicksCount: visibleCount(),
       tickFormatter: props.tickFormatter,
       padding: props.padding ?? defaultPadding(),
       ...tickTextProps,

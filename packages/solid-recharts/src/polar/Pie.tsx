@@ -8,7 +8,17 @@
 //  - The animation starts from the sectors of the selector, not from the themed ones, so a theme change
 //    repaints the sectors in place.
 //  - Without data, the <Cell> rows become the data. Solid finds them only by creating the children.
-import { type Accessor, createMemo, createSignal, For, merge, omit, Show, untrack } from "solid-js";
+import {
+  type Accessor,
+  createMemo,
+  createProjection,
+  createSignal,
+  For,
+  merge,
+  omit,
+  Show,
+  untrack,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useUniqueId } from "../util/useUniqueId";
@@ -1058,6 +1068,10 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
 
   // Active-sector tracking (hover/touch/keyboard) drives activeShape/inactiveShape.
   const activeIndex = useAppSelector(selectActiveTooltipIndex);
+  const selected = createProjection<Record<string, boolean>>(() => {
+    const index = activeIndex();
+    return index == null ? {} : { [index]: true };
+  }, {});
   const activeDataKey = useAppSelector(selectActiveTooltipDataKey);
   const activeGraphicalItemId = useAppSelector(selectActiveTooltipGraphicalItemId);
 
@@ -1119,10 +1133,11 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     { lazy: true },
   );
 
+  const hasSelection = createMemo(() => Boolean(activeIndex()), { lazy: true });
   const isSectorActive = (index: number): boolean => {
-    const ai = activeIndex();
+    const ai = selected[index];
     return (
-      String(index) === ai &&
+      ai === true &&
       (activeDataKey() == null || merged.dataKey === activeDataKey()) &&
       (activeGraphicalItemId() == null || activeGraphicalItemId() === id)
     );
@@ -1160,7 +1175,9 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
       return activeShape === true ? (merged.shape ?? true) : activeShape;
     };
     const inactiveOption = (): PieShape | undefined =>
-      activeOption() == null && activeIndex() ? merged.inactiveShape : undefined;
+      merged.inactiveShape != null && activeOption() == null && hasSelection()
+        ? merged.inactiveShape
+        : undefined;
     const option = (): PieShape | undefined => activeOption() ?? inactiveOption() ?? merged.shape;
 
     const shapeProps = createMemo<PieSectorShapeProps>(() => {

@@ -2,7 +2,7 @@
 //
 // Solid deviations: a custom `shape`, `activeShape` or `line` is a render function, not an element;
 // children (<ErrorBar>, <LabelList>) mount once outside of the points, see the end of the file.
-import { createMemo, For, merge, omit, Show } from "solid-js";
+import { createMemo, createProjection, For, merge, omit, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useAppSelector, useAppStore } from "../state/hooks";
 import { useIsPanorama } from "../context/PanoramaContext";
@@ -826,6 +826,10 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
   }));
 
   const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
+  const selected = createProjection<Record<string, boolean>>(() => {
+    const index = merged.activeShape ? activeTooltipIndex() : null;
+    return index == null ? {} : { [index]: true };
+  }, {});
 
   const Point = (point: {
     entry: ScatterPointItem;
@@ -835,9 +839,7 @@ export const Scatter: ScatterComponent = (props: ScatterProps<unknown>): JSX.Ele
     const activeOption = (): ScatterCustomizedShape | undefined =>
       merged.activeShape === false ? undefined : merged.activeShape;
     // Only compare the index if there is an active shape, so that a hover does not update every point.
-    const isActive = createMemo(
-      () => activeOption() != null && activeTooltipIndex() === String(point.index),
-    );
+    const isActive = createMemo(() => activeOption() != null && selected[point.index] === true);
     // a data entry with its own fill object paints with its own definition
     const paintFill = (): string | undefined =>
       readEntryFill(point.entry.payload).fillObject == null

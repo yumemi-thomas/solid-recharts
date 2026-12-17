@@ -124,9 +124,6 @@ export { selectAllUnfilteredGraphicalItems, selectTooltipAxis };
 export const selectTooltipAxisDataKey = (state: RechartsRootState): DataKey<unknown> | undefined =>
   selectTooltipAxis(state)?.dataKey;
 
-export const selectTooltipDisplayedData = (state: RechartsRootState): ChartData =>
-  combineDisplayedData(selectTooltipGraphicalItemsData(state), selectChartDataWithIndexes(state));
-
 const selectTooltipReferenceDotsDomain = (state: RechartsRootState): NumberDomain | undefined =>
   combineDotsDomain(
     filterReferenceElements(
@@ -175,21 +172,6 @@ const selectTooltipReferenceElementsDomain = (
   ];
 };
 
-const selectAnyTooltipItemUsesChartData = (state: RechartsRootState): boolean =>
-  selectAllGraphicalItemsSettings(state).some((item) => !item.data);
-
-const selectAllTooltipAppliedValues = (state: RechartsRootState) =>
-  combineAllAppliedValues(
-    selectTooltipDisplayedData(state),
-    selectTooltipAxis(state),
-    selectAllGraphicalItemsSettings(state),
-    selectChartDataWithIndexes(state),
-    selectAnyTooltipItemUsesChartData(state),
-    selectTooltipGraphicalItemsData(state),
-    selectChartLayout(state),
-    selectTooltipAxisType(state),
-  );
-
 const selectTooltipNumericalDomain = (state: RechartsRootState): NumberDomain | undefined =>
   combineNumericalDomain(
     selectTooltipAxis(state),
@@ -212,18 +194,57 @@ const selectTooltipNumericalDomain = (state: RechartsRootState): NumberDomain | 
     selectTooltipAxisType(state),
   );
 
-export const selectTooltipAxisDomain = (
+const selectTooltipAxisPredicate: (
   state: RechartsRootState,
-): NumberDomain | CategoricalDomain | undefined =>
-  combineAxisDomain(
-    selectTooltipAxis(state),
-    selectChartLayout(state),
-    selectTooltipDisplayedData(state),
-    selectAllTooltipAppliedValues(state),
-    selectStackOffsetType(state),
-    selectTooltipAxisType(state),
-    selectTooltipNumericalDomain(state),
-  );
+) => (item: GraphicalItemSettings) => boolean = createSelector(
+  [selectTooltipAxisType, selectTooltipAxisId],
+  itemAxisPredicate,
+);
+export const selectAllGraphicalItemsSettings: (
+  state: RechartsRootState,
+) => ReadonlyArray<GraphicalItemSettings> = createSelector(
+  [selectAllUnfilteredGraphicalItems, selectTooltipAxis, selectTooltipAxisPredicate],
+  combineGraphicalItemsSettings,
+);
+export const selectTooltipGraphicalItemsData: (state: RechartsRootState) => ChartData =
+  createSelector([selectAllGraphicalItemsSettings], combineGraphicalItemsData);
+const selectAnyTooltipItemUsesChartData: (state: RechartsRootState) => boolean = createSelector(
+  [selectAllGraphicalItemsSettings],
+  (items) => items.some((item) => !item.data),
+);
+export const selectTooltipDisplayedData: (state: RechartsRootState) => ChartData = createSelector(
+  [selectTooltipGraphicalItemsData, selectChartDataWithIndexes],
+  combineDisplayedData,
+);
+const selectAllTooltipAppliedValues: (
+  state: RechartsRootState,
+) => ReturnType<typeof combineAllAppliedValues> = createSelector(
+  [
+    selectTooltipDisplayedData,
+    selectTooltipAxis,
+    selectAllGraphicalItemsSettings,
+    selectChartDataWithIndexes,
+    selectAnyTooltipItemUsesChartData,
+    selectTooltipGraphicalItemsData,
+    selectChartLayout,
+    selectTooltipAxisType,
+  ],
+  combineAllAppliedValues,
+);
+export const selectTooltipAxisDomain: (
+  state: RechartsRootState,
+) => NumberDomain | CategoricalDomain | undefined = createSelector(
+  [
+    selectTooltipAxis,
+    selectChartLayout,
+    selectTooltipDisplayedData,
+    selectAllTooltipAppliedValues,
+    selectStackOffsetType,
+    selectTooltipAxisType,
+    selectTooltipNumericalDomain,
+  ],
+  combineAxisDomain,
+);
 
 const selectTooltipNiceTicks = (state: RechartsRootState): ReadonlyArray<number> | undefined =>
   combineNiceTicks(
@@ -240,23 +261,6 @@ export const selectTooltipAxisDomainIncludingNiceTicks: (
   // The domain and the nice ticks are new arrays on every read.
   { resultEqualityCheck: shallowEqual },
 );
-
-const selectTooltipAxisPredicate = (
-  state: RechartsRootState,
-): ((item: GraphicalItemSettings) => boolean) =>
-  itemAxisPredicate(selectTooltipAxisType(state), selectTooltipAxisId(state));
-
-export const selectAllGraphicalItemsSettings = (
-  state: RechartsRootState,
-): ReadonlyArray<GraphicalItemSettings> =>
-  combineGraphicalItemsSettings(
-    selectAllUnfilteredGraphicalItems(state),
-    selectTooltipAxis(state),
-    selectTooltipAxisPredicate(state),
-  );
-
-export const selectTooltipGraphicalItemsData = (state: RechartsRootState): ChartData =>
-  combineGraphicalItemsData(selectAllGraphicalItemsSettings(state));
 
 export const selectTooltipAxisRealScaleType = (
   state: RechartsRootState,
@@ -394,13 +398,16 @@ export const selectActiveIndex = (
   tooltipEventType: TooltipEventType | undefined,
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
-): TooltipIndex | null =>
-  combineActiveTooltipIndex(
-    selectTooltipInteractionState(state, tooltipEventType, trigger, defaultIndex),
+): TooltipIndex | null => {
+  const interaction = selectTooltipInteractionState(state, tooltipEventType, trigger, defaultIndex);
+  if (interaction.index == null) return null;
+  return combineActiveTooltipIndex(
+    interaction,
     selectTooltipDisplayedData(state),
     selectTooltipAxisDataKey(state),
     selectTooltipAxisDomain(state),
   );
+};
 
 export const selectTooltipPayloadConfigurations = (
   state: RechartsRootState,
@@ -421,16 +428,18 @@ export const selectCoordinateForDefaultIndex = (
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
 ): Coordinate | PolarCoordinate | undefined =>
-  combineCoordinateForDefaultIndex(
-    selectChartWidth(state),
-    selectChartHeight(state),
-    selectChartLayout(state),
-    selectChartOffsetInternal(state),
-    selectTooltipAxisTicks(state),
-    defaultIndex,
-    selectTooltipPayloadConfigurations(state, tooltipEventType, trigger, defaultIndex),
-    selectPolarViewBox(state),
-  );
+  defaultIndex == null
+    ? undefined
+    : combineCoordinateForDefaultIndex(
+        selectChartWidth(state),
+        selectChartHeight(state),
+        selectChartLayout(state),
+        selectChartOffsetInternal(state),
+        selectTooltipAxisTicks(state),
+        defaultIndex,
+        selectTooltipPayloadConfigurations(state, tooltipEventType, trigger, defaultIndex),
+        selectPolarViewBox(state),
+      );
 
 export const selectActiveCoordinate = (
   state: RechartsRootState,
@@ -450,31 +459,29 @@ export const selectActiveLabel = (
   tooltipEventType: TooltipEventType | undefined,
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
-): ActiveLabel =>
-  combineActiveLabel(
-    selectTooltipAxisTicks(state),
-    selectActiveIndex(state, tooltipEventType, trigger, defaultIndex),
-  );
+): ActiveLabel => {
+  const index = selectActiveIndex(state, tooltipEventType, trigger, defaultIndex);
+  return index == null ? undefined : combineActiveLabel(selectTooltipAxisTicks(state), index);
+};
 
 export const selectTooltipPayload = (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
   trigger: TooltipTrigger,
   defaultIndex: TooltipIndex | undefined,
-): TooltipPayload | undefined =>
-  combineTooltipPayload(
+): TooltipPayload | undefined => {
+  const index = selectActiveIndex(state, tooltipEventType, trigger, defaultIndex);
+  if (index == null) return undefined;
+  return combineTooltipPayload(
     selectTooltipPayloadConfigurations(state, tooltipEventType, trigger, defaultIndex),
-    selectActiveIndex(state, tooltipEventType, trigger, defaultIndex),
+    index,
     selectChartDataWithIndexes(state),
     selectTooltipAxisDataKey(state),
-    combineActiveTickValue(
-      selectTooltipAxisTicks(state),
-      selectActiveIndex(state, tooltipEventType, trigger, defaultIndex),
-    ),
+    combineActiveTickValue(selectTooltipAxisTicks(state), index),
     selectTooltipPayloadSearcher(state),
     tooltipEventType,
   );
-
+};
 export const selectIsTooltipActive = (
   state: RechartsRootState,
   tooltipEventType: TooltipEventType | undefined,
@@ -508,12 +515,11 @@ export const selectTooltipAxisTicks: (
   combineTicksOfTooltipAxis,
 );
 
-export const selectOrderedTooltipTicks = (
+export const selectOrderedTooltipTicks: (
   state: RechartsRootState,
-): ReadonlyArray<TickItem> | undefined => {
-  const ticks = selectTooltipAxisTicks(state);
-  return ticks == null ? undefined : sortBy(ticks, [(o: TickItem) => o.coordinate]);
-};
+) => ReadonlyArray<TickItem> | undefined = createSelector([selectTooltipAxisTicks], (ticks) =>
+  ticks == null ? undefined : sortBy(ticks, [(o: TickItem) => o.coordinate]),
+);
 
 const combineActivePolarProps = (
   chartEvent: RelativePointer,
@@ -619,13 +625,16 @@ const selectStoredTooltipInteractionState = (state: RechartsRootState): TooltipI
     state.tooltip.settings.defaultIndex,
   );
 
-export const selectActiveTooltipIndex = (state: RechartsRootState): TooltipIndex | null =>
-  combineActiveTooltipIndex(
-    selectStoredTooltipInteractionState(state),
+export const selectActiveTooltipIndex = (state: RechartsRootState): TooltipIndex | null => {
+  const interaction = selectStoredTooltipInteractionState(state);
+  if (interaction.index == null) return null;
+  return combineActiveTooltipIndex(
+    interaction,
     selectTooltipDisplayedData(state),
     selectTooltipAxisDataKey(state),
     selectTooltipAxisDomain(state),
   );
+};
 
 export const selectActiveTooltipPayload = (
   state: RechartsRootState,

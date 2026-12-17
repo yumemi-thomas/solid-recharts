@@ -84,12 +84,15 @@ export function ZIndexLayer(props: {
     },
   );
 
-  onSettled(() => () => {
-    registeredZIndexes.forEach((z) => {
-      zIndexActions?.unregisterZIndexPortal({ zIndex: z });
-    });
-    registeredZIndexes.clear();
-  });
+  createEffect(
+    () => undefined,
+    () => () => {
+      registeredZIndexes.forEach((z) => {
+        zIndexActions?.unregisterZIndexPortal({ zIndex: z });
+      });
+      registeredZIndexes.clear();
+    },
+  );
 
   const targetElement = createMemo(() => portalElement() ?? lastPortalElement);
 

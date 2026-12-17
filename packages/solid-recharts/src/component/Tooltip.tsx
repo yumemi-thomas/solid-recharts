@@ -177,8 +177,10 @@ export const Tooltip = (props: TooltipProps): JSX.Element => {
   );
 
   const tooltipEventType = useAppSelector((state) => selectTooltipEventType(state, merged.shared));
-  const activeState = useAppSelector((state) =>
-    selectIsTooltipActive(state, tooltipEventType(), merged.trigger, defaultIndexAsString()),
+  const activeState = useAppSelector(
+    (state) =>
+      selectIsTooltipActive(state, tooltipEventType(), merged.trigger, defaultIndexAsString()),
+    (a, b) => a.isActive === b.isActive && a.activeIndex === b.activeIndex,
   );
   const payloadFromState = useAppSelector((state) =>
     selectTooltipPayload(state, tooltipEventType(), merged.trigger, defaultIndexAsString()),

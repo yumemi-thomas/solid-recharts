@@ -3,7 +3,16 @@
 // Solid deviations: the RegisterGraphicalItemId and Set* dispatch components become effects that
 // add, replace, and remove (the same idiom as <Line>); element-form shapes are dropped; children mount
 // next to the bars instead of inside them, so that they survive every change of the rectangles.
-import { createEffect, createMemo, createSignal, For, merge, omit, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createProjection,
+  createSignal,
+  For,
+  merge,
+  omit,
+  Show,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { noop } from "../util/DataUtils";
 import { useAppSelector, useAppStore } from "../state/hooks";
@@ -982,53 +991,49 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
   ]);
 
   const activeTooltipIndex = useAppSelector(selectActiveTooltipIndex);
+  const selected = createProjection<Record<string, boolean>>(() => {
+    const index = merged.activeBar ? activeTooltipIndex() : null;
+    return index == null ? {} : { [index]: true };
+  }, {});
   const activeTooltipDataKey = useAppSelector(selectActiveTooltipDataKey);
-  const isEntryActive: ActiveBarPredicate = (entry, dataKey) => {
-    const idx = activeTooltipIndex();
-    if (idx == null) {
-      return false;
-    }
-    const dk = activeTooltipDataKey();
-    return String(entry.originalDataIndex) === idx && (dk == null || dataKey === dk);
-  };
-  const isAnotherBarActive: ActiveBarPredicate = (entry, dataKey) => {
-    const idx = activeTooltipIndex();
-    if (idx == null) {
-      return false;
-    }
-    const dk = activeTooltipDataKey();
-    return String(entry.originalDataIndex) !== idx || (dk != null && dataKey !== dk);
-  };
-
+  const isEntryActive: ActiveBarPredicate = (entry, dataKey) =>
+    selected[entry.originalDataIndex] === true &&
+    (activeTooltipDataKey() == null || activeTooltipDataKey() === dataKey);
+  const hasSelection = createMemo(() => activeTooltipIndex() != null, { lazy: true });
+  const isAnotherBarActive: ActiveBarPredicate = (entry, dataKey) =>
+    hasSelection() && !isEntryActive(entry, dataKey);
   // One LabelList entry per rectangle (its trapezoid viewBox + value/payload),
   // provided to LabelList via context.
   const shouldRenderBars = createMemo(() => !merged.hide && rectangles());
-  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(() => {
-    const rects = rectangles();
-    if (!rects) {
-      return [];
-    }
-    return rects.map((r) => {
-      const viewBox: TrapezoidViewBox = {
-        x: r.x,
-        y: r.y,
-        upperWidth: r.width,
-        lowerWidth: r.width,
-        width: r.width,
-        height: r.height,
-      };
-      return {
-        ...viewBox,
-        viewBox,
-        parentViewBox: r.parentViewBox,
-        value: r.value,
-        payload: r.payload,
-        fill: r.fill,
-        // rects skip bars without a size, so the position in rects is not the index of the data entry
-        originalDataIndex: r.originalDataIndex,
-      };
-    });
-  });
+  const labelListEntries = createMemo<ReadonlyArray<CartesianLabelListEntry>>(
+    () => {
+      const rects = rectangles();
+      if (!rects) {
+        return [];
+      }
+      return rects.map((r) => {
+        const viewBox: TrapezoidViewBox = {
+          x: r.x,
+          y: r.y,
+          upperWidth: r.width,
+          lowerWidth: r.width,
+          width: r.width,
+          height: r.height,
+        };
+        return {
+          ...viewBox,
+          viewBox,
+          parentViewBox: r.parentViewBox,
+          value: r.value,
+          payload: r.payload,
+          fill: r.fill,
+          // rects skip bars without a size, so the position in rects is not the index of the data entry
+          originalDataIndex: r.originalDataIndex,
+        };
+      });
+    },
+    { lazy: true },
+  );
   // The same color as in Tooltip and Legend.
   const labelColors: DataLabelColors = {
     hasFilledShapes: true,
@@ -1070,7 +1075,9 @@ export const Bar = <DataPointType = Record<string, unknown>, DataValueType = unk
     () => props.onAnimationStart?.(),
     () => props.onAnimationEnd?.(),
   );
-  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()));
+  const labelContextEntries = createMemo(() => (isAnimating() ? undefined : labelListEntries()), {
+    lazy: true,
+  });
 
   // Gate: render only in a cartesian layout AND when there are rectangles to draw.
   const renderableRects = createMemo<ReadonlyArray<BarRectangleItem> | undefined>(() => {

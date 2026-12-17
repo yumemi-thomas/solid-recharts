@@ -38,8 +38,12 @@ type AxisIdSource = AxisId | Accessor<AxisId>;
 const resolveAxisId = (id: AxisIdSource): AxisId => (typeof id === "function" ? id() : id);
 
 export function useNeedsClip(xAxisId: AxisIdSource, yAxisId: AxisIdSource): NeedsClip {
-  const xAxis = useAppSelector((state) => selectXAxisSettings(state, resolveAxisId(xAxisId)));
-  const yAxis = useAppSelector((state) => selectYAxisSettings(state, resolveAxisId(yAxisId)));
+  const xAxis = useAppSelector(
+    (state) => selectXAxisSettings(state, resolveAxisId(xAxisId))?.allowDataOverflow,
+  );
+  const yAxis = useAppSelector(
+    (state) => selectYAxisSettings(state, resolveAxisId(yAxisId))?.allowDataOverflow,
+  );
 
   /*
    * When a dimension is zoomed, the data is drawn into a stretched range that extends past the
@@ -49,10 +53,10 @@ export function useNeedsClip(xAxisId: AxisIdSource, yAxisId: AxisIdSource): Need
   const zoomedY = useAppSelector((state) => !isFullViewport(state.zoom.y));
 
   const needClipX = createMemo(
-    () => (xAxis()?.allowDataOverflow ?? implicitXAxis.allowDataOverflow) || (zoomedX() ?? false),
+    () => (xAxis() ?? implicitXAxis.allowDataOverflow) || (zoomedX() ?? false),
   );
   const needClipY = createMemo(
-    () => (yAxis()?.allowDataOverflow ?? implicitYAxis.allowDataOverflow) || (zoomedY() ?? false),
+    () => (yAxis() ?? implicitYAxis.allowDataOverflow) || (zoomedY() ?? false),
   );
   const needClip = createMemo(() => needClipX() || needClipY());
 

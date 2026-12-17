@@ -270,37 +270,41 @@ export function CursorInternal(props: CursorConnectedProps): JSX.Element {
     </Show>
   );
 
+  const kind = createMemo(() => cursorShape()?.kind);
   const defaultCursor = (): JSX.Element => (
-    <>
-      <Show when={rect()}>
-        {(r) => <Rectangle {...baseProps()} {...r()} {...ownProps()} class={cls()} />}
-      </Show>
-      <Show when={curvePoints()}>
-        {(pts) => <Curve {...baseProps()} points={pts()} {...ownProps()} class={cls()} />}
-      </Show>
-      <Show when={cross()}>
-        {(c) => <Cross {...baseProps()} x={c().x} y={c().y} {...ownProps()} class={cls()} />}
-      </Show>
-      <Show when={sector()}>
-        {(s) => (
-          <Sector
-            {...baseProps()}
-            cx={s().cx}
-            cy={s().cy}
-            startAngle={s().startAngle}
-            endAngle={s().endAngle}
-            innerRadius={s().radius}
-            outerRadius={s().radius}
-            {...ownProps()}
-            class={cls()}
-          />
-        )}
-      </Show>
-    </>
+    <Show when={kind()} keyed>
+      {(k) => {
+        switch (k) {
+          case "rect":
+            return <Rectangle {...baseProps()} {...rect()} {...ownProps()} class={cls()} />;
+          case "curve":
+            return (
+              <Curve {...baseProps()} points={curvePoints() ?? []} {...ownProps()} class={cls()} />
+            );
+          case "cross":
+            return (
+              <Cross {...baseProps()} x={cross()?.x} y={cross()?.y} {...ownProps()} class={cls()} />
+            );
+          case "sector":
+            return (
+              <Sector
+                {...baseProps()}
+                cx={sector()?.cx}
+                cy={sector()?.cy}
+                startAngle={sector()?.startAngle}
+                endAngle={sector()?.endAngle}
+                innerRadius={sector()?.radius}
+                outerRadius={sector()?.radius}
+                {...ownProps()}
+                class={cls()}
+              />
+            );
+        }
+      }}
+    </Show>
   );
-
   return (
-    <Show when={cursorShape()}>
+    <Show when={kind()}>
       <ZIndexLayer zIndex={props.zIndex ?? preferredZIndex()}>
         <Show when={isZoomed() ? clipPathId : undefined} fallback={cursorElement()}>
           {(id) => <g clip-path={`url(#${id()})`}>{cursorElement()}</g>}

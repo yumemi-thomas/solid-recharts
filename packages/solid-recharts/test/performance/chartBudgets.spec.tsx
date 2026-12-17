@@ -33,7 +33,9 @@
 //    2000-source backstop (`HUGE_FAN_IN`; a `<Show>` per row costs 2-4 sources).
 //  - an axis that shows every tick (`interval={0}`) updates in the same number of re-runs
 //    for 5 and 50 points: new data gives new tick objects with the same values, and the
-//    axis keeps the ticks it drew.
+//    axis keeps the ticks it drew. When one label of 1000 changes, only that tick renders again.
+//  - moving the active item of a 1000-point Pie, Scatter or Bar with an active shape only
+//    updates the two items that change: each item reads its own key of the selection.
 import { describe, expect, it, vi } from "vitest";
 import { createSignal, flush, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -338,4 +340,113 @@ describe("an axis that shows every tick", () => {
       assertBudgetFile(artifact, budgets);
     },
   );
+});
+
+describe(`moving between items of ${LARGE}-point series with an active shape`, () => {
+  const data = makeData(LARGE, 0);
+
+  async function captureItemMove(
+    scenario: string,
+    selector: string,
+    chart: () => JSX.Element,
+  ): Promise<DiagnosticsArtifact> {
+    mockGetBoundingClientRect({ width: 400, height: 400 });
+    const { container } = render(chart);
+    flush();
+    const items = container.querySelectorAll(selector);
+    const [first, second] = [items[0], items[1]];
+    if (first == null || second == null) {
+      throw new Error(`no ${selector} rendered`);
+    }
+    fireEvent.mouseEnter(first);
+    flush();
+    const { artifact } = await captureArtifact(
+      () => {
+        fireEvent.mouseLeave(first);
+        fireEvent.mouseEnter(second);
+        flush();
+      },
+      { scenario },
+    );
+    return artifact;
+  }
+
+  it("pie-chart/mouse-move-large stays within its budget", async () => {
+    const artifact = await captureItemMove(
+      "pie-chart/mouse-move-large",
+      ".recharts-pie-sector",
+      () => (
+        <PieChart width={400} height={400}>
+          <Tooltip />
+          <Pie data={data} dataKey="uv" activeShape={{ fill: "red" }} isAnimationActive={false} />
+        </PieChart>
+      ),
+    );
+    assertBudgetFile(artifact, budgets);
+  });
+
+  it("scatter-chart/mouse-move-large stays within its budget", async () => {
+    const artifact = await captureItemMove(
+      "scatter-chart/mouse-move-large",
+      ".recharts-scatter-symbol",
+      () => (
+        <ScatterChart width={400} height={400}>
+          <XAxis dataKey="uv" type="number" />
+          <YAxis dataKey="pv" type="number" />
+          <Tooltip />
+          <Scatter data={data} activeShape={{ fill: "red" }} isAnimationActive={false} />
+        </ScatterChart>
+      ),
+    );
+    assertBudgetFile(artifact, budgets);
+  });
+
+  it("bar-chart/mouse-move-large-active-bar stays within its budget", async () => {
+    mockGetBoundingClientRect({ width: 400, height: 400 });
+    const { container } = render(() => (
+      <BarChart width={400} height={400} data={data}>
+        <XAxis dataKey="name" />
+        <YAxis />
+        <Tooltip />
+        <Bar dataKey="uv" activeBar={{ fill: "red" }} isAnimationActive={false} />
+      </BarChart>
+    ));
+    flush();
+    const wrapper = container.querySelector(".recharts-wrapper");
+    if (wrapper == null) {
+      throw new Error("chart wrapper not rendered");
+    }
+    hover(wrapper, FIRST_POINT_X);
+    const { artifact } = await captureArtifact(
+      () => {
+        hover(wrapper, SECOND_POINT_X);
+      },
+      { scenario: "bar-chart/mouse-move-large-active-bar" },
+    );
+    assertBudgetFile(artifact, budgets);
+  });
+});
+
+describe(`one changed label on an axis that shows ${LARGE} ticks`, () => {
+  it("line-chart/one-label-update-dense-axis stays within its budget", async () => {
+    mockGetBoundingClientRect({ width: 400, height: 400 });
+    const initial = makeData(LARGE, 0);
+    const [data, setData] = createSignal(initial);
+    render(() => (
+      <LineChart width={400} height={400} data={data()}>
+        <XAxis dataKey="name" interval={0} />
+        <YAxis />
+        <Line dataKey="uv" dot={false} isAnimationActive={false} />
+      </LineChart>
+    ));
+    flush();
+    const { artifact } = await captureArtifact(
+      () => {
+        setData(initial.map((d, i) => (i === LARGE / 2 ? { ...d, name: "Changed" } : d)));
+        flush();
+      },
+      { scenario: "line-chart/one-label-update-dense-axis" },
+    );
+    assertBudgetFile(artifact, budgets);
+  });
 });
