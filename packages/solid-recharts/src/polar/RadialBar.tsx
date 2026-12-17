@@ -971,14 +971,13 @@ export function RadialBar<DataPointType = Record<string, unknown>, DataValueType
                           animationInterpolateFn={merged.animationInterpolateFn}
                           animationMatchBy={merged.animationMatchBy}
                           layout={untrack(() => polarLayout()) ?? "centric"}
+                          // Keyed by index: the sectors are new objects in every frame, and their
+                          // elements must stay mounted while they animate. No wrapping layer: the
+                          // sectors are children of the sectors layer, as in recharts.
                           renderFrame={(frame) => (
-                            <Layer>
-                              {/* Keyed by index: the sectors are new objects in every frame, and
-                                  their elements must stay mounted while they animate. */}
-                              <For each={frame().items} keyed={false}>
-                                {(entry, index) => <>{renderSector(entry, index, frame)}</>}
-                              </For>
-                            </Layer>
+                            <For each={frame().items} keyed={false}>
+                              {(entry, index) => <>{renderSector(entry, index, frame)}</>}
+                            </For>
                           )}
                         />
                         <LabelListFromLabelProp label={merged.label} />

@@ -36,6 +36,21 @@ describe("<RadialBar /> in RadialBarChart", () => {
     expect((first.getAttribute("d") ?? "").length).toBeGreaterThan(0);
   });
 
+  // recharts renders each sector's shape layer as a direct child of the sectors layer
+  // (RadialBar.tsx:216-266, 784-786), with no wrapping layer.
+  it("renders the sector shapes as direct children of the sectors layer", () => {
+    const { container } = render(() => (
+      <RadialBarChart width={500} height={500} data={PageData}>
+        <RadialBar dataKey="uv" isAnimationActive={false} />
+      </RadialBarChart>
+    ));
+    flush();
+
+    expect(
+      container.querySelectorAll(".recharts-radial-bar-sectors > g.recharts-shape"),
+    ).toHaveLength(PageData.length);
+  });
+
   it("renders nothing when hide is set", () => {
     const { container } = render(() => (
       <RadialBarChart width={500} height={500} data={PageData}>
