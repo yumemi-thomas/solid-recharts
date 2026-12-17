@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
-import { RadarChart, PolarRadiusAxis } from "../../src";
+import { PolarAngleAxis, PolarRadiusAxis, Radar, RadarChart } from "../../src";
 
 const data = [
   { subject: "Math", value: 120 },
@@ -39,7 +39,8 @@ describe("<PolarRadiusAxis /> in RadarChart", () => {
     }
   });
 
-  it("renders nothing when hide is set", () => {
+  // recharts never reads `hide` when it renders a polar axis (PolarRadiusAxis.tsx:397-418).
+  it("renders the axis even when hide is set, as recharts does", () => {
     const { container } = render(() => (
       <RadarChart width={500} height={500} data={data}>
         <PolarRadiusAxis domain={[0, 150]} allowDataOverflow hide />
@@ -47,6 +48,25 @@ describe("<PolarRadiusAxis /> in RadarChart", () => {
     ));
     flush();
 
-    expect(container.querySelectorAll(".recharts-polar-radius-axis-tick")).toHaveLength(0);
+    expect(container.querySelectorAll(".recharts-polar-radius-axis-tick").length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  // recharts never reads `hide` when it renders a polar axis (PolarAngleAxis.tsx:476).
+  it("renders a PolarAngleAxis even when hide is set, as recharts does", () => {
+    const { container } = render(() => (
+      <RadarChart width={500} height={500} data={data}>
+        <PolarAngleAxis dataKey="subject" hide />
+        <PolarRadiusAxis hide />
+        <Radar dataKey="value" isAnimationActive={false} />
+      </RadarChart>
+    ));
+    flush();
+
+    expect(container.querySelectorAll(".recharts-polar-angle-axis-tick")).toHaveLength(data.length);
+    expect(container.querySelectorAll(".recharts-polar-radius-axis-tick").length).toBeGreaterThan(
+      0,
+    );
   });
 });

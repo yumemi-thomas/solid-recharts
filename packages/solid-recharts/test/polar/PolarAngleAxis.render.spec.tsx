@@ -66,7 +66,8 @@ describe("<PolarAngleAxis /> in RadarChart", () => {
     }
   });
 
-  it("renders nothing when hide is set", () => {
+  // recharts never reads `hide` when it renders a polar axis (PolarAngleAxis.tsx:476).
+  it("renders the axis even when hide is set, as recharts does", () => {
     const { container } = render(() => (
       <RadarChart width={500} height={500} data={data}>
         <PolarAngleAxis dataKey="subject" hide />
@@ -74,6 +75,6 @@ describe("<PolarAngleAxis /> in RadarChart", () => {
     ));
     flush();
 
-    expect(container.querySelectorAll(".recharts-polar-angle-axis-tick")).toHaveLength(0);
+    expect(container.querySelectorAll(".recharts-polar-angle-axis-tick")).toHaveLength(4);
   });
 });

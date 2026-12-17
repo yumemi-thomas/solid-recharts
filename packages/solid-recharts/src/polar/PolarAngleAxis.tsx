@@ -400,7 +400,9 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
   } | null => {
     const vb = viewBox();
     const t = ticks();
-    if (vb == null || scale() == null || t == null || t.length === 0 || merged.hide) {
+    // recharts does not read `hide` here: a hidden polar axis is still drawn
+    // (PolarAngleAxis.tsx:476, PolarRadiusAxis.tsx:397-418).
+    if (vb == null || scale() == null || t == null || t.length === 0) {
       return null;
     }
     return { cx: vb.cx, cy: vb.cy, radius: vb.outerRadius, ticks: t };

@@ -314,7 +314,9 @@ export function PolarRadiusAxis<DataPointType = unknown, DataValueType = unknown
   const renderData = (): { cx: number; cy: number; ticks: ReadonlyArray<TickItem> } | null => {
     const vb = viewBox();
     const t = ticks();
-    if (vb == null || scale() == null || t == null || t.length === 0 || merged.hide) {
+    // recharts does not read `hide` here: a hidden polar axis is still drawn
+    // (PolarAngleAxis.tsx:476, PolarRadiusAxis.tsx:397-418).
+    if (vb == null || scale() == null || t == null || t.length === 0) {
       return null;
     }
     return { cx: vb.cx, cy: vb.cy, ticks: t };
