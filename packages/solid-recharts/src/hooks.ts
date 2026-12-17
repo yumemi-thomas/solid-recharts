@@ -310,4 +310,11 @@ export const useIsTooltipActive = (): Accessor<boolean> => {
  * there is no active interaction (or used outside a chart context). @since 3.7
  */
 export const useActiveTooltipCoordinate = (): Accessor<Coordinate | undefined> =>
-  useAppSelector(selectActiveTooltipCoordinate);
+  // recharts returns `{ x, y }` only: a polar coordinate also carries cx, cy, radius, angle, ….
+  useAppSelector(
+    (state): Coordinate | undefined => {
+      const coordinate = selectActiveTooltipCoordinate(state);
+      return coordinate == null ? undefined : { x: coordinate.x, y: coordinate.y };
+    },
+    (a, b) => a === b || (a != null && b != null && a.x === b.x && a.y === b.y),
+  );

@@ -6,6 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Area,
   AreaChart,
+  PolarAngleAxis,
+  Radar,
+  RadarChart,
   Tooltip,
   XAxis,
   useActiveTooltipCoordinate,
@@ -19,6 +22,7 @@ import { areaChartMouseHoverTooltipSelector } from "../component/Tooltip/tooltip
 import { mockGetBoundingClientRect } from "../helper/mockGetBoundingClientRect";
 import { expectLastCalledWith } from "../helper/expectLastCalledWith";
 import { render } from "@solidjs/testing-library";
+import { createEffect, flush } from "solid-js";
 
 describe("public tooltip-state hooks", () => {
   beforeEach(() => {
@@ -105,5 +109,29 @@ describe("public tooltip-state hooks", () => {
         expect(typeof coordinate.y).toBe("number");
       });
     });
+  });
+
+  // recharts hooks.ts:516-525 returns a fresh `{ x, y }`, not the polar coordinate with its
+  // cx, cy, radius, angle, … keys.
+  it("useActiveTooltipCoordinate returns only x and y in a polar chart", () => {
+    const spy = vi.fn();
+    const Probe = (): null => {
+      const coordinate = useActiveTooltipCoordinate();
+      createEffect(coordinate, (value) => {
+        spy(value);
+      });
+      return null;
+    };
+    render(() => (
+      <RadarChart width={300} height={200} data={PageData}>
+        <PolarAngleAxis dataKey="name" />
+        <Radar dataKey="uv" isAnimationActive={false} />
+        <Tooltip defaultIndex={1} />
+        <Probe />
+      </RadarChart>
+    ));
+    flush();
+    const coordinate = spy.mock.lastCall?.[0];
+    expect(Object.keys(coordinate ?? {}).sort()).toEqual(["x", "y"]);
   });
 });
