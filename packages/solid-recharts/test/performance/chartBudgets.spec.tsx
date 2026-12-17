@@ -43,6 +43,7 @@ import { assertBudgetFile, captureArtifact, parseBudgetFile } from "@solidjs/dia
 import type { DiagnosticsArtifact } from "@solidjs/diagnostics";
 import { fireEvent, render } from "@solidjs/testing-library";
 import {
+  Cell,
   Funnel,
   FunnelChart,
   Area,
@@ -317,6 +318,22 @@ describe(`${LARGE}-point charts`, () => {
       <PieChart width={400} height={400}>
         <Tooltip />
         <Pie data={data} dataKey="uv" isAnimationActive={false} />
+      </PieChart>
+    ));
+    assertBudgetFile(artifact, budgets);
+  });
+
+  // One <Cell> per sector, each fill a reactive getter: the cells are collected before the sectors are
+  // drawn (so they are drawn once), and their props are copied in chunks, so no computation subscribes
+  // to every cell (no `HUGE_FAN_IN`).
+  it("pie-chart/mount-large-cells stays within its budget", async () => {
+    const colors = ["#ff0000", "#00ff00", "#0000ff"];
+    const artifact = await captureMount("pie-chart/mount-large-cells", () => (
+      <PieChart width={400} height={400}>
+        <Tooltip />
+        <Pie data={data} dataKey="uv" isAnimationActive={false}>
+          <For each={data}>{(_entry, index) => <Cell fill={colors[index() % 3]} />}</For>
+        </Pie>
       </PieChart>
     ));
     assertBudgetFile(artifact, budgets);

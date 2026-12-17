@@ -164,6 +164,11 @@
       "maxReruns": 37,
       "maxWastedRuns": 2
     },
+    "pie-chart/mount-large-cells": {
+      "allow": ["EFFECT_RELAY_TEAR", "IMMUTABLE_UPDATE_IN_STORE"],
+      "maxReruns": 57,
+      "maxWastedRuns": 4
+    },
     "line-chart/data-update-dense-axis": {
       "allow": [],
       "maxReruns": 21,

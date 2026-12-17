@@ -1,14 +1,8 @@
 // Ported from recharts 3.11.3 src/util/useCells.ts.
 import { type Accessor, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { type CellProps, collectCells } from "../component/Cell";
+import { type CellProps, collectCells, snapshotCells } from "../component/Cell";
 import { propsAreEqual } from "./propsAreEqual";
-
-/**
- * A single shared reference for "this graphical item has no Cell children",
- * which is by far the most common case.
- */
-const noCells: ReadonlyArray<CellProps> = [];
 
 function cellsAreEqual(a: ReadonlyArray<CellProps>, b: ReadonlyArray<CellProps>): boolean {
   if (a === b) {
@@ -34,6 +28,8 @@ function cellsAreEqual(a: ReadonlyArray<CellProps>, b: ReadonlyArray<CellProps>)
  *
  * The cells are snapshots of the Cell props: an older Cell must not be kept for its getters,
  * because they may read from an owner that is already disposed. A prop that changes yields a new array.
+ * The snapshots are taken in chunks ({@link snapshotCells}), so that no one computation subscribes to
+ * the props of every cell.
  *
  * Evaluates the children, so call it once per graphical item.
  *
@@ -42,11 +38,6 @@ function cellsAreEqual(a: ReadonlyArray<CellProps>, b: ReadonlyArray<CellProps>)
  */
 export function useCells(getChildren: Accessor<JSX.Element>): Accessor<ReadonlyArray<CellProps>> {
   const cells = collectCells(getChildren);
-  return createMemo(
-    () => {
-      const current = cells();
-      return current.length === 0 ? noCells : current.map((cell) => ({ ...cell }));
-    },
-    { equals: cellsAreEqual },
-  );
+  const snapshots = createMemo(() => snapshotCells(cells()));
+  return createMemo(() => snapshots()(), { equals: cellsAreEqual });
 }

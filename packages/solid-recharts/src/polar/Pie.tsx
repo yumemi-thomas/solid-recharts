@@ -76,7 +76,7 @@ import {
 import { resolvePartialDefaultProps } from "../util/resolveDefaultProps";
 import { Shape } from "../util/ActiveShapeUtils";
 import type { ActiveShape, ShapeAnimationProps } from "../util/types";
-import { CellReader, type CellProps } from "../component/Cell";
+import { CellReader, cellListsAreEqual, type CellProps } from "../component/Cell";
 import { selectPieSectors, selectPieLegend } from "../state/selectors/pieSelectors";
 import {} from "../state/selectors/tooltipSelectors";
 import {
@@ -844,7 +844,7 @@ function PieChildren(props: {
   firstSector: PieSectorDataItem | undefined;
   startAngle: number;
   endAngle: number;
-  onCells: (cells: ReadonlyArray<CellProps>) => void;
+  onCells: (cells: Accessor<ReadonlyArray<CellProps>>) => void;
   children: JSX.Element;
 }): JSX.Element {
   return (
@@ -955,33 +955,22 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
     );
   }
 
-  // Per-slice <Cell> overrides are registered while children render under the
-  // Pie's own polar label context. `ownedWrite` is narrowly scoped to this
-  // internal child-registration channel.
-  const [cells, setCells] = createSignal<ReadonlyArray<CellProps>>([], { ownedWrite: true });
-  let lastCells: ReadonlyArray<CellProps> = [];
-  const cellPropsAreEqual = (left: CellProps, right: CellProps): boolean => {
-    const leftEntries = Object.entries(left);
-    const rightEntries = Object.entries(right);
-    return (
-      leftEntries.length === rightEntries.length &&
-      leftEntries.every(
-        ([key, value]) => Object.hasOwn(right, key) && Object.is(value, Reflect.get(right, key)),
-      )
-    );
-  };
-  const updateCells = (next: ReadonlyArray<CellProps>): void => {
-    if (
-      next.length === lastCells.length &&
-      next.every((cell, index) => {
-        const previous = lastCells[index];
-        return previous != null && cellPropsAreEqual(cell, previous);
-      })
-    ) {
-      return;
+  // Per-slice <Cell> overrides are collected while the children render under the Pie's own polar
+  // label context (CellReader), which hands over an accessor of their props. `ownedWrite` is narrowly
+  // scoped to this internal child-registration channel. Until the children have been read once, the
+  // cells are unknown: the sectors are not drawn before then (see `cellsCollected` below), as
+  // recharts reads the cells before it computes the sectors (src/polar/Pie.tsx:627, 1119).
+  const [cellsSource, setCellsSource] = createSignal<
+    { cells: Accessor<ReadonlyArray<CellProps>> } | undefined
+  >(undefined, { ownedWrite: true });
+  // Without children there are no cells to wait for (`in` does not evaluate the children).
+  const hasChildren = (): boolean => "children" in props;
+  const cellsCollected = (): boolean => !hasChildren() || cellsSource() != null;
+  const cells = createMemo(() => cellsSource()?.cells() ?? [], { equals: cellListsAreEqual });
+  const updateCells = (next: Accessor<ReadonlyArray<CellProps>>): void => {
+    if (hasChildren()) {
+      setCellsSource({ cells: next });
     }
-    lastCells = next;
-    setCells(next);
   };
   const sectors = useAppSelector((state) => selectPieSectors(state, id, cells()));
   const themedSectors = createMemo<ReadonlyArray<PieSectorDataItem>>(() =>
@@ -1297,47 +1286,54 @@ export function Pie<DataPointType = Record<string, unknown>, DataValueType = unk
               <DataLabelThemeContextProvider value={resolveLabelTheme}>
                 <DataLabelColorsContextProvider value={filledShapeLabelColors}>
                   <PolarLabelListContextProvider value={labelListEntries}>
-                    <AnimatedItems
-                      animationInput={secs()}
-                      animationIdPrefix="recharts-pie-"
-                      items={themedSectors()}
-                      previousItemsRef={previousSectorsRef}
-                      isAnimationActive={merged.isAnimationActive}
-                      animationBegin={merged.animationBegin}
-                      animationDuration={merged.animationDuration}
-                      animationEasing={merged.animationEasing}
-                      onAnimationStart={handleAnimationStart}
-                      onAnimationEnd={handleAnimationEnd}
-                      animationInterpolateFn={merged.animationInterpolateFn}
-                      animationMatchBy={merged.animationMatchBy}
-                      layout={untrack(() => polarLayout()) ?? "centric"}
-                      renderFrame={(frame) => (
-                        <Layer>
-                          <For each={visibleFrameSectors(frame())} keyed={(sector) => sector.index}>
-                            {(sector) =>
-                              renderSector(() => sector().entry, untrack(sector).index, frame)
-                            }
-                          </For>
-                        </Layer>
-                      )}
-                    />
-                    <Show
-                      when={isLabelListLabel(merged.label)}
-                      fallback={
-                        <Show when={merged.label && !isAnimating()}>
-                          <PieLabels
-                            sectors={themedSectors()}
-                            presentationProps={presentationProps()}
-                            label={merged.label}
-                            labelLine={merged.labelLine}
-                            dataKey={merged.dataKey}
-                          />
-                        </Show>
-                      }
-                    >
-                      <LabelListFromLabelProp
-                        label={isLabelListLabel(merged.label) ? merged.label : undefined}
+                    {/* The sectors and labels wait for the cells of the children below: drawn
+                        before, they would be drawn again once the cells arrive. */}
+                    <Show when={cellsCollected()}>
+                      <AnimatedItems
+                        animationInput={secs()}
+                        animationIdPrefix="recharts-pie-"
+                        items={themedSectors()}
+                        previousItemsRef={previousSectorsRef}
+                        isAnimationActive={merged.isAnimationActive}
+                        animationBegin={merged.animationBegin}
+                        animationDuration={merged.animationDuration}
+                        animationEasing={merged.animationEasing}
+                        onAnimationStart={handleAnimationStart}
+                        onAnimationEnd={handleAnimationEnd}
+                        animationInterpolateFn={merged.animationInterpolateFn}
+                        animationMatchBy={merged.animationMatchBy}
+                        layout={untrack(() => polarLayout()) ?? "centric"}
+                        renderFrame={(frame) => (
+                          <Layer>
+                            <For
+                              each={visibleFrameSectors(frame())}
+                              keyed={(sector) => sector.index}
+                            >
+                              {(sector) =>
+                                renderSector(() => sector().entry, untrack(sector).index, frame)
+                              }
+                            </For>
+                          </Layer>
+                        )}
                       />
+                      <Show
+                        when={isLabelListLabel(merged.label)}
+                        fallback={
+                          <Show when={merged.label && !isAnimating()}>
+                            <PieLabels
+                              sectors={themedSectors()}
+                              presentationProps={presentationProps()}
+                              label={merged.label}
+                              labelLine={merged.labelLine}
+                              dataKey={merged.dataKey}
+                            />
+                          </Show>
+                        }
+                      >
+                        <LabelListFromLabelProp
+                          label={isLabelListLabel(merged.label) ? merged.label : undefined}
+                        />
+                      </Show>
                     </Show>
                     <PieChildren
                       firstSector={secs()[0]}
