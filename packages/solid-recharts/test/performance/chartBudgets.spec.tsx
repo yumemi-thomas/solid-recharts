@@ -466,7 +466,8 @@ describe(`moving between items of ${LARGE}-point series with an active shape`, (
 
   // The selection is written as a draft (`createSelection`): moving the active sector of a 20 000-slice
   // Pie touches two keys, where a returned selection object was reconciled against every slice.
-  it("pie-chart/mouse-move-20k stays within its budget", async () => {
+  // 20,000 sectors take about 2 s to mount alone; give the full parallel suite room.
+  it("pie-chart/mouse-move-20k stays within its budget", { timeout: 30_000 }, async () => {
     const slices = makeData(20_000, 0);
     const artifact = await captureItemMove(
       "pie-chart/mouse-move-20k",
