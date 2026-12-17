@@ -33,6 +33,7 @@ import { NiceTicksAlgorithm } from "../state/cartesianAxisSlice";
 import { AngleAxisSettings } from "../state/polarAxisSlice";
 import { degreeToRadian, polarToCartesian } from "../util/PolarUtils";
 import { isNumOrStr } from "../util/DataUtils";
+import { reuseEqualItems, shallowEqual } from "../util/ShallowEqual";
 import {
   selectPolarAngleAxisTicks,
   selectPolarAxisScale,
@@ -394,38 +395,40 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
   const scale = useAppSelector((state) =>
     selectPolarAxisScale(state, "angleAxis", merged.angleAxisId),
   );
-  const ticks = useAppSelector((state) =>
+  const selectedTicks = useAppSelector((state) =>
     selectPolarAngleAxisTicks(state, "angleAxis", merged.angleAxisId, isPanorama),
   );
+  // The ticks are built anew on each data change. A tick equal to the one at the same position before is kept,
+  // so the ticks that did not change are not updated (F7).
+  const ticks = createMemo<ReadonlyArray<TickItem> | undefined>((previous) => {
+    const next = selectedTicks();
+    return next == null ? undefined : reuseEqualItems(previous, next, shallowEqual);
+  });
 
-  const renderData = (): {
-    cx: number;
-    cy: number;
-    radius: number;
-    ticks: ReadonlyArray<TickItem>;
-  } | null => {
-    const vb = viewBox();
-    const t = ticks();
-    // recharts does not read `hide` here: a hidden polar axis is still drawn
-    // (PolarAngleAxis.tsx:476, PolarRadiusAxis.tsx:397-418).
-    if (vb == null || scale() == null || t == null || t.length === 0) {
-      return null;
-    }
-    return { cx: vb.cx, cy: vb.cy, radius: vb.outerRadius, ticks: t };
-  };
+  // The geometry the axis is drawn at, or null when it is not drawn. It does not hold the ticks and keeps its
+  // value while the centre and radius stay the same, so a data change does not move every tick (F7).
+  const renderData = createMemo(
+    (): { cx: number; cy: number; radius: number } | null => {
+      const vb = viewBox();
+      const t = ticks();
+      // recharts does not read `hide` here: a hidden polar axis is still drawn
+      // (PolarAngleAxis.tsx:476, PolarRadiusAxis.tsx:397-418).
+      if (vb == null || scale() == null || t == null || t.length === 0) {
+        return null;
+      }
+      return { cx: vb.cx, cy: vb.cy, radius: vb.outerRadius };
+    },
+    { equals: shallowEqual },
+  );
+  const drawnTicks = (): ReadonlyArray<TickItem> => ticks() ?? [];
 
   const axisClass = (): string =>
     ["recharts-polar-angle-axis", "angleAxis", merged.class]
       .filter((c): c is string => Boolean(c))
       .join(" ");
 
-  const axisLinePoints = (rd: {
-    cx: number;
-    cy: number;
-    radius: number;
-    ticks: ReadonlyArray<TickItem>;
-  }): Coordinate[] =>
-    rd.ticks.map((entry) => polarToCartesian(rd.cx, rd.cy, rd.radius, entry.coordinate));
+  const axisLinePoints = (rd: { cx: number; cy: number; radius: number }): Coordinate[] =>
+    drawnTicks().map((entry) => polarToCartesian(rd.cx, rd.cy, rd.radius, entry.coordinate));
 
   return (
     <Show when={renderData()}>
@@ -466,11 +469,11 @@ export function PolarAngleAxis<DataPointType = unknown, DataValueType = unknown>
               </Show>
             </Show>
             <Layer class="recharts-polar-angle-axis-ticks">
-              <For each={rd().ticks}>
+              <For each={drawnTicks()} keyed={false}>
                 {(entry, i) => (
                   <AngleAxisTick
-                    entry={entry}
-                    index={i()}
+                    entry={entry()}
+                    index={i}
                     cx={rd().cx}
                     cy={rd().cy}
                     radius={rd().radius}

@@ -53,6 +53,9 @@ import {
   LineChart,
   Pie,
   PieChart,
+  PolarAngleAxis,
+  Radar,
+  RadarChart,
   RadialBar,
   RadialBarChart,
   Sankey,
@@ -625,6 +628,29 @@ it("line-chart/label-one-value-update updates only the changed label", async () 
   const texts = container.querySelectorAll(".recharts-label-list text");
   expect(texts).toHaveLength(100);
   expect(texts[50]?.textContent).toBe(String((initial[50]?.uv ?? 0) + 1));
+  assertBudgetFile(artifact, budgets);
+});
+
+it("radar-chart/one-value-update keeps the angle-axis ticks", async () => {
+  mockGetBoundingClientRect({ width: 400, height: 400 });
+  const initial = makeData(100, 0);
+  const [data, setData] = createSignal(initial);
+  const { container } = render(() => (
+    <RadarChart width={400} height={400} data={data()}>
+      <PolarAngleAxis dataKey="name" />
+      <Radar dataKey="uv" isAnimationActive={false} />
+    </RadarChart>
+  ));
+  flush();
+  const tick = container.querySelectorAll(".recharts-polar-angle-axis-tick")[50];
+  const { artifact } = await captureArtifact(
+    () => {
+      setData(initial.map((d, i) => (i === 50 ? { ...d, uv: d.uv + 1 } : d)));
+      flush();
+    },
+    { scenario: "radar-chart/one-value-update", attribution: { historyLimit: 8000 } },
+  );
+  expect(container.querySelectorAll(".recharts-polar-angle-axis-tick")[50]).toBe(tick);
   assertBudgetFile(artifact, budgets);
 });
 

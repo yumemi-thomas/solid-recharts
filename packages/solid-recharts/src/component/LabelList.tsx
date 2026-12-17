@@ -31,7 +31,7 @@ import {
   TrapezoidViewBox,
 } from "../util/types";
 import { isNullish } from "../util/DataUtils";
-import { shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
+import { reuseEqualItems, shallowEqual, shallowEqualItems } from "../util/ShallowEqual";
 import {
   isRenderableText,
   type RenderableText,
@@ -349,12 +349,6 @@ function isClippedAway(
   );
 }
 
-/**
- * Renders a list of labels, one per entry that the surrounding graphical item provides.
- *
- * @consumes CartesianLabelListContext
- * @consumes PolarLabelListContext
- */
 /** Whether two values of a label entry are equal: the view boxes and a range value by their items. */
 function entryValuesEqual(key: string, a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) {
@@ -378,26 +372,12 @@ function labelEntriesEqual(a: object, b: object): boolean {
   );
 }
 
-/** The new entries, with each one that equals the entry at its position before replaced by that one. */
-function reuseEqualEntries<Entry extends object>(
-  previous: ReadonlyArray<Entry> | undefined,
-  next: ReadonlyArray<Entry>,
-): ReadonlyArray<Entry> {
-  if (previous == null) {
-    return next;
-  }
-  let changed = previous.length !== next.length;
-  const result = next.map((entry, i) => {
-    const before = previous[i];
-    if (before !== undefined && labelEntriesEqual(before, entry)) {
-      return before;
-    }
-    changed = true;
-    return entry;
-  });
-  return changed ? result : previous;
-}
-
+/**
+ * Renders a list of labels, one per entry that the surrounding graphical item provides.
+ *
+ * @consumes CartesianLabelListContext
+ * @consumes PolarLabelListContext
+ */
 export function LabelList(props: Props): JSX.Element {
   const cartesianData = useContext(CartesianLabelListContext);
   const polarData = useContext(PolarLabelListContext);
@@ -412,7 +392,9 @@ export function LabelList(props: Props): JSX.Element {
     ReadonlyArray<CartesianLabelListEntry | PolarLabelListEntry> | undefined
   >((previous) => {
     const list = cartesianData?.() ?? polarData?.();
-    return list != null && list.length > 0 ? reuseEqualEntries(previous, list) : undefined;
+    return list != null && list.length > 0
+      ? reuseEqualItems(previous, list, labelEntriesEqual)
+      : undefined;
   });
   const labelZIndex = createMemo(() => props.zIndex ?? DefaultZIndexes.label);
   const others = omit(
