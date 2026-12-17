@@ -381,42 +381,56 @@ export const DefaultLegendContent = (props: Props): JSX.Element => {
     "overflow-wrap": labelStyle()["overflow-wrap"] ?? "break-word",
   });
 
+  /*
+   * The items that draw, with the index of their entry in the payload: recharts renders nothing for an
+   * entry of type `none`, and keys and numbers the items by that index (DefaultLegendContent.tsx:440-480).
+   */
+  const items = createMemo<ReadonlyArray<{ entry: LegendPayload; index: number }>>(
+    () =>
+      merged.payload?.flatMap((entry, index) =>
+        entry.type === "none" ? [] : [{ entry, index }],
+      ) ?? [],
+  );
+
   return (
     <Show when={merged.payload && merged.payload.length}>
       <ul class="recharts-default-legend" style={listStyle()}>
         {/* Keyed by index, so an item keeps its element (hover, focus) when the payload changes. */}
-        <For each={merged.payload} keyed={false}>
-          {(entry, i) => (
-            <Show when={entry().type !== "none"}>
-              <li
-                class={[
-                  "recharts-legend-item",
-                  `legend-item-${i}`,
-                  entry().inactive ? "inactive" : undefined,
-                ]}
-                style={itemStyle()}
-                {...adaptEventsOfChild(props, entry, () => i, [])}
+        <For each={items()} keyed={(item) => item.index}>
+          {(item) => (
+            <li
+              class={[
+                "recharts-legend-item",
+                `legend-item-${item().index}`,
+                item().entry.inactive ? "inactive" : undefined,
+              ]}
+              style={itemStyle()}
+              {...adaptEventsOfChild(
+                props,
+                () => item().entry,
+                () => item().index,
+                [],
+              )}
+            >
+              <Surface
+                width={merged.iconSize}
+                height={merged.iconSize}
+                viewBox={{ x: 0, y: 0, width: SIZE, height: SIZE }}
+                style={svgStyle}
+                aria-label={
+                  item().entry.value == null ? "legend icon" : `${item().entry.value} legend icon`
+                }
               >
-                <Surface
-                  width={merged.iconSize}
-                  height={merged.iconSize}
-                  viewBox={{ x: 0, y: 0, width: SIZE, height: SIZE }}
-                  style={svgStyle}
-                  aria-label={
-                    entry().value == null ? "legend icon" : `${entry().value} legend icon`
-                  }
-                >
-                  <LegendIcon
-                    data={entry()}
-                    iconType={merged.iconType}
-                    inactiveColor={merged.inactiveColor}
-                  />
-                </Surface>
-                <span class="recharts-legend-item-text" style={labelStyleOf(entry())}>
-                  {valueOf(entry(), i)}
-                </span>
-              </li>
-            </Show>
+                <LegendIcon
+                  data={item().entry}
+                  iconType={merged.iconType}
+                  inactiveColor={merged.inactiveColor}
+                />
+              </Surface>
+              <span class="recharts-legend-item-text" style={labelStyleOf(item().entry)}>
+                {valueOf(item().entry, item().index)}
+              </span>
+            </li>
           )}
         </For>
       </ul>
